@@ -1,0 +1,84 @@
+// One HTTP server: the page, the world's ui/ and screen/ assets, one WebSocket,
+// and a tiny local API for bin/screen. Bound to localhost only.
+
+import { createServer } from "node:http";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { extname, join, normalize, sep } from "node:path";
+import { createRequire } from "node:module";
+import { WebSocketServer } from "ws";
+
+const require = createRequire(import.meta.url);
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".gif": "image/gif", ".webp": "image/webp", ".woff2": "font/woff2", ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
+};
+
+export function createHost({ root, world, screen, api, onPage }) {
+  const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
+  const mounts = [
+    ["/page/", join(root, "page")],
+    ["/ui/", world.path("ui")],
+    ["/screen/", world.path("screen")],
+    ["/fonts/", join(pkgDir("geist"), "dist", "fonts")],
+  ];
+  const vendor = {
+    "/vendor/idiomorph.js": join(pkgDir("idiomorph"), "dist", "idiomorph.esm.js"),
+    "/vendor/basecoat.css": join(pkgDir("basecoat-css"), "dist", "basecoat.cdn.min.css"),
+    "/vendor/basecoat.js": join(pkgDir("basecoat-css"), "dist", "js", "all.min.js"),
+    "/vendor/tailwind.js": join(pkgDir("@tailwindcss/browser"), "dist", "index.global.js"),
+  };
+
+  function file(res, path, cache = "no-cache") {
+    if (!path || !existsSync(path) || !statSync(path).isFile()) { res.writeHead(404).end("not found"); return; }
+    res.writeHead(200, { "content-type": TYPES[extname(path)] || "application/octet-stream", "cache-control": cache });
+    createReadStream(path).pipe(res);
+  }
+  const inside = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) || p === base ? p : null; };
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const p = decodeURIComponent(url.pathname);
+
+    if (p.startsWith("/api/")) {
+      const body = await new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b)); });
+      try {
+        const out = await api(p.slice(5), body ? JSON.parse(body) : {}, url.searchParams);
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
+      } catch (e) {
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: e.message }));
+      }
+      return;
+    }
+    if (p === "/" || p === "/index.html") return file(res, join(root, "page", "index.html"));
+    if (vendor[p]) return file(res, vendor[p], "max-age=86400");
+    const comp = /^\/components\/(m-[a-z0-9-]+)\.js$/.exec(p);
+    if (comp) {
+      const n = comp[1], at = [["screen", "local", n, `${n}.js`], ["screen", "local", `${n}.js`], ["ui", "components", n, `${n}.js`]];
+      return file(res, at.map((parts) => world.path(...parts)).find(existsSync) ?? world.path(...at[2]));
+    }
+    for (const [prefix, base] of mounts) {
+      if (p.startsWith(prefix)) return file(res, inside(base, p.slice(prefix.length)), prefix === "/fonts/" ? "max-age=86400" : "no-cache");
+    }
+    res.writeHead(404).end("not found");
+  });
+
+  const wss = new WebSocketServer({ server, path: "/ws" });
+  wss.on("connection", (ws) => {
+    const page = { send: (s) => ws.readyState === 1 && ws.send(s), shot: false };
+    let detach = () => {};
+    ws.on("message", (raw) => {
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return; }
+      if (msg.type === "hello") {
+        page.shot = !!msg.shot;
+        screen.setViewport(msg.viewport, page);
+        detach = screen.attach(page);
+      }
+      onPage(msg, page);
+    });
+    ws.on("close", () => detach());
+  });
+
+  return server;
+}

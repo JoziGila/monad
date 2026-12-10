@@ -1,0 +1,135 @@
+// The screen: what the person sees. screen/view.html is the agent's draft; only `present`
+// copies it here and sends it to every page, so each change arrives whole. data.json is
+// live: values change on screen as soon as the file does. Pages report back how it rendered.
+
+import { readFileSync } from "node:fs";
+
+export function createScreen(world) {
+  const pages = new Set();
+  let html = "", dataText = "", data = {}, v = 0, dataError = null;
+  let viewport = { width: 1280, height: 640, window: [1440, 900], scheme: "dark" };
+  const reports = new Map();          // version -> { promise, resolve }
+  let lastReport = { v: 0, problems: [] };
+  let overlay = null;                 // a system screen (sign-in) shown over the world's own
+  let shownClass = null;              // the kind of screen the last present was seen on
+
+  const read = (f) => { try { return readFileSync(world.path("screen", f), "utf8"); } catch { return ""; } };
+  const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
+  const live = () => ({ type: "view", v, html, data });
+
+  function slot(version) {
+    if (!reports.has(version)) {
+      let resolve;
+      const promise = new Promise((r) => (resolve = r));
+      reports.set(version, { promise, resolve });
+      if (reports.size > 50) reports.delete(reports.keys().next().value);
+    }
+    return reports.get(version);
+  }
+
+  /** Read data.json; true if the values changed. A broken file keeps the last good values. */
+  function readData() {
+    const next = read("data.json");
+    if (next === dataText) return false;
+    dataText = next;
+    try { data = next.trim() ? JSON.parse(next) : {}; dataError = null; return true; }
+    catch (e) { dataError = `data.json is not valid JSON (${e.message}). The screen kept the last good values.`; return false; }
+  }
+
+  return {
+    /** On start: pick up where the last run left off, at the version that was presented last. */
+    restore() {
+      const last = world.lastLines(100_000).filter((e) => e.type === "screen").at(-1);
+      const shown = last?.commit ? world.screenAt(last.commit) : null;
+      v = last?.v ?? 0;
+      html = shown?.html ?? read("view.html");
+      readData();                      // data.json is live, so the file is the truth
+      if (!last) { v = 1; }
+      shownClass = null;               // learnt from the first page that shows it
+      slot(v);
+    },
+
+    /** Show the draft: every page gets screen/view.html and data.json as they are now. */
+    present() {
+      readData();
+      html = read("view.html"); v += 1;
+      shownClass = sizeClass(viewport);
+      slot(v);
+      if (!overlay) broadcast(live());
+      return v;
+    },
+
+    /** data.json changed on disk: its values go out at once. */
+    syncData() {
+      if (readData() && !overlay) broadcast({ type: "data", data });
+    },
+
+    /** How a version rendered for the person: overflow, errors, missing pieces. Waits briefly. */
+    reportFor(version) {
+      const own = [dataError].filter(Boolean);
+      if (![...pages].some((p) => !p.shot)) return Promise.resolve({ v: version, problems: own, unseen: true });
+      const timeout = new Promise((r) => setTimeout(() => r({ v: version, problems: [] }), 2500));
+      return Promise.race([slot(version).promise, timeout]).then((r) => ({ ...r, problems: [...own, ...r.problems] }));
+    },
+
+    get version() { return v; },
+    get shownClass() { return shownClass; },
+    set shownClass(c) { shownClass = c; },
+    get dataText() { return dataText; },
+    get dataError() { return dataError; },
+    get viewport() { return viewport; },
+    get lastReport() { return lastReport; },
+    get html() { return html; },
+    broadcast,
+
+    attach(page) {
+      pages.add(page);
+      page.send(JSON.stringify(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live()));
+      return () => pages.delete(page);
+    },
+
+    /** A page told us how a version rendered. */
+    rendered(report, page) {
+      if (page.shot) return;
+      if (report.viewport) viewport = report.viewport;
+      shownClass ??= sizeClass(viewport);
+      lastReport = report;
+      if (report.v === v) slot(v).resolve(report);
+    },
+
+    setViewport(vp, page) { if (!page.shot && vp) viewport = vp; },
+
+    /** Show a system screen over the world's, or pass null to hand the screen back. */
+    setOverlay(next) {
+      overlay = next;
+      broadcast(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live());
+    },
+    get overlaid() { return overlay !== null; },
+  };
+}
+
+/** The kind of screen, which can call for a different composition: phone, tablet or desktop. */
+export function sizeClass(viewport) {
+  const w = viewport?.window?.[0] ?? viewport?.width ?? 1440;
+  return w < 640 ? "phone" : w < 1024 ? "tablet" : "desktop";
+}
+
+function safeJson(text) { try { return JSON.parse(text || "{}"); } catch { return {}; } }
+
+/** Replace the element with the given id in an HTML string, keeping everything else byte for byte. */
+export function patchById(source, id, replacement) {
+  const open = new RegExp(`<([a-zA-Z][\\w-]*)\\b[^>]*\\bid\\s*=\\s*["']${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'][^>]*>`);
+  const m = open.exec(source);
+  if (!m) return null;
+  const tag = m[1].toLowerCase(), start = m.index;
+  const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+  if (VOID.has(tag) || m[0].endsWith("/>")) return source.slice(0, start) + replacement + source.slice(start + m[0].length);
+  const re = new RegExp(`<(/?)${tag}\\b[^>]*?(/?)>`, "gi");
+  re.lastIndex = start + m[0].length;
+  let depth = 1, t;
+  while ((t = re.exec(source))) {
+    if (t[1]) depth -= 1; else if (!t[2]) depth += 1;
+    if (depth === 0) return source.slice(0, start) + replacement + source.slice(t.index + t[0].length);
+  }
+  return null;
+}

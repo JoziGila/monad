@@ -1,0 +1,257 @@
+// End to end with a scripted model: the real host, the real page in a headless browser.
+// Run: npm test   (the page tests need Playwright with Chromium; they skip without it)
+
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, cpSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { patchById, createScreen } from "../host/screen.js";
+import { openWorld } from "../host/world.js";
+import { startMonad } from "../host/monad.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
+
+const here = new URL("..", import.meta.url).pathname;
+const present = (args = {}) => fauxToolCall("present", args);
+const run = promisify(execFile);
+
+test("patchById replaces one element and keeps the rest byte for byte", () => {
+  const src = `<main>\n  <div id="a"><div>x</div><div>y</div></div>\n  <p id="b">keep</p>\n  <img id="c" src="1.png">\n</main>`;
+  assert.equal(patchById(src, "a", `<b id="a">new</b>`), `<main>\n  <b id="a">new</b>\n  <p id="b">keep</p>\n  <img id="c" src="1.png">\n</main>`);
+  assert.equal(patchById(src, "c", `<img id="c" src="2.png">`).includes(`src="2.png"`), true);
+  assert.equal(patchById(src, "nope", "x"), null);
+});
+
+test("a world keeps an append-only log and versions its screen", () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-world-"));
+  const world = openWorld(dir, join(here, "world"));
+  world.log({ type: "say", text: "hi" });
+  world.log({ type: "say", text: "again" });
+  assert.deepEqual(world.lastLines().map((e) => e.text), ["hi", "again"]);
+  assert.equal(world.commit("nothing"), null);
+  writeFileSync(world.path("screen", "view.html"), "<h1>v2</h1>");
+  const commit = world.commit("changed");
+  assert.match(commit, /^[0-9a-f]{7,}$/);
+  assert.equal(world.screenAt(commit).html, "<h1>v2</h1>");
+});
+
+test("an update refreshes Monad's files in a world but never what was changed there", () => {
+  const old = mkdtempSync(join(tmpdir(), "monad-tpl-"));
+  cpSync(join(here, "world"), old, { recursive: true });
+  writeFileSync(join(old, "ui", "gone.md"), "old piece");
+  writeFileSync(join(old, "AGENTS.md"), "old prompt");
+  writeFileSync(join(old, "ui", "theme.css"), "old theme");
+  const dir = mkdtempSync(join(tmpdir(), "monad-up-"));
+  openWorld(dir, old);
+  writeFileSync(join(dir, "ui", "theme.css"), "my theme");      // changed in the world
+  rmSync(join(dir, ".monad", "template.json"));                 // an older world: falls back to the first commit
+  openWorld(dir, join(here, "world"));
+  assert.equal(readFileSync(join(dir, "AGENTS.md"), "utf8"), readFileSync(join(here, "world", "AGENTS.md"), "utf8"));
+  assert.equal(readFileSync(join(dir, "ui", "theme.css"), "utf8"), "my theme");
+  assert.equal(existsSync(join(dir, "ui", "gone.md")), false);
+  assert.match(execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" }), /^Monad update$/m);
+});
+
+test("after a restart the screen carries on from the version last presented", () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
+  const world = openWorld(dir, join(here, "world"));
+  writeFileSync(world.path("screen", "view.html"), "<h1>seven</h1>");
+  world.log({ type: "screen", v: 7, commit: world.commit("v7") });
+  writeFileSync(world.path("screen", "view.html"), "<h1>an unpresented draft</h1>");
+  const screen = createScreen(world);
+  screen.restore();
+  assert.equal(screen.version, 7);
+  assert.equal(screen.html, "<h1>seven</h1>");
+  assert.equal(screen.present(), 8);
+});
+
+// ---------------------------------------------------------------- end to end
+
+let app, faux, browser, page;
+const chromium = await import("playwright").then((m) => m.chromium, () => null);
+const script = [];        // (ctx) => message, consumed in order of what the model is asked
+const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
+const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await app.agent.session.waitForIdle(); await new Promise((r) => setTimeout(r, 400)); };
+const log = () => readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type !== "turn");   // turn timings aside
+const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
+
+// one host, one page and one scripted model for every end-to-end test, in order
+describe("end to end", { skip: !chromium && "Playwright is not installed" }, () => {
+
+before(async () => {
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  faux = f.faux;
+  faux.setResponses(Array.from({ length: 100 }, () => (ctx) => {
+    if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage([]);
+    const next = script.shift();
+    return next ? next(ctx) : fauxAssistantMessage([]);
+  }));
+  app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-e2e-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (e) => { throw e; });
+  if (process.env.DEBUG_WS) page.on("websocket", (ws) => { ws.on("framesent", (f) => console.log(">", f.payload.slice(0, 90))); ws.on("framereceived", (f) => console.log("<", f.payload.slice(0, 90))); });
+  await page.goto(app.url);
+  await page.waitForSelector("#stage m-clock");
+});
+
+after(async () => { await browser?.close(); await app?.close(); });
+
+const e2e = test;
+
+e2e("the person speaks, the agent writes, the screen morphs, the run is committed", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Hello</h1><button id="go" class="btn" data-variant="outline" data-action="go" data-target="x" data-pick="big">Go</button></main>` }), present()]));
+  await said("hello");
+  await page.waitForSelector("#t");
+  await settle();
+  const entries = log();
+  assert.deepEqual(entries.map((e) => e.type), ["say", "screen"]);
+  const commits = execFileSync("git", ["log", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
+  assert.match(commits, /^hello$/m);
+});
+
+e2e("a tap reaches the agent as a ui_event and is logged", async () => {
+  let seen = "";
+  script.push((ctx) => { seen = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "screen/view.html", edits: [{ oldText: "Hello", newText: "Going" }] }), present()]); });
+  await page.click("#go");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Going");
+  await settle();
+  assert.match(seen, /ui_event .*"action":"go".*"target":"x".*"pick":"big"/);
+  assert.doesNotMatch(seen, /variant/);   // styling attributes aren't the agent's values
+  assert.equal(log().at(-2).action, "go");
+});
+
+e2e("data.json values bind into the view and tween", async () => {
+  script.push(() => fauxAssistantMessage([
+    fauxToolCall("write", { path: "screen/data.json", content: `{"n": 1200}` }),
+    fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t"><span id="n" data-bind="/n" data-format="int">0</span></h1></main>` }),
+    present(),
+  ]));
+  await said("show n");
+  await page.waitForFunction(() => document.querySelector("#n")?.textContent.replace(/\D/g, "") === "1200");
+  await settle();
+  writeFileSync(app.world.path("screen", "data.json"), `{"n": 1500}`);
+  await page.waitForFunction(() => document.querySelector("#n")?.textContent.replace(/\D/g, "") === "1500");
+});
+
+e2e("an overflowing screen is reported back in the tool result", async () => {
+  const tall = Array.from({ length: 60 }, (_, i) => `<p>line ${i}</p>`).join("");
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="stack">${tall}</main>` }), present()]));
+  await said("too much");
+  await settle();
+  assert.match(toolResults().at(-1), /overflow: the view is \d+px too tall/);
+});
+
+e2e("text is private thought: it is logged, and a turn that never presents is nudged once", async () => {
+  script.push(() => fauxAssistantMessage("Here is the answer in prose."));
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">On screen</h1></main>` }), present()]));
+  await said("answer in text");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "On screen");
+  await settle();
+  const nudges = app.agent.session.messages.filter((m) => m.customType === "monad_nudge");
+  assert.equal(nudges.length, 1);
+  assert.equal(log().filter((e) => e.type === "thought").at(-1).text, "Here is the answer in prose.");
+});
+
+e2e("old copies of the screen shrink to stubs in the model's context", async () => {
+  let ctxSeen;
+  script.push((ctx) => { ctxSeen = ctx; return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Latest</h1></main>` }), present()]); });
+  await said("again");
+  await settle();
+  const writes = ctxSeen.messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((c) => c.type === "toolCall" && c.name === "write" && /view\.html$/.test(c.arguments.path));
+  assert.ok(writes.length >= 3);
+  assert.ok(writes.slice(0, -1).every((c) => c.arguments.content.startsWith("[an earlier draft")));
+  assert.ok(!writes.at(-1).arguments.content.startsWith("[an earlier draft"));
+  const pictures = ctxSeen.messages.filter((m) => m.role === "toolResult" && m.toolName === "present" && m.content.some((c) => c.type === "image"));
+  assert.ok(pictures.length <= 1);   // only the latest look costs tokens
+});
+
+e2e("tapping a card with detail opens it in place without waking the agent", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="grid"><article id="card"><h3>Card</h3><div class="detail"><p id="deep">Deep detail</p></div></article></main>` }), present()]));
+  await said("card");
+  await page.waitForSelector("#card");
+  await settle();
+  const calls = faux.state.callCount;
+  await page.click("#card h3");
+  await page.waitForSelector("#zoom:not([hidden]) .zoomed .detail p");
+  await page.waitForTimeout(300);
+  assert.equal(faux.state.callCount, calls);
+  assert.equal(log().at(-1).action, "zoom");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#zoom[hidden]", { state: "attached" });
+});
+
+e2e("looking back shows an earlier screen and returns to the live one", async () => {
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.waitForSelector("#stage[data-past]");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#stage:not([data-past]) #card");
+});
+
+e2e("the draft stays private until present, which shows it whole and returns what they see", async () => {
+  writeFileSync(app.world.path("screen", "view.html"), `<main id="m"><h1 id="t">Draft only</h1></main>`);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.notEqual(await page.textContent("#stage"), "Draft only");
+  script.push(() => fauxAssistantMessage([present()]));
+  await said("show me");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Draft only");
+  await settle();
+  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  assert.match(result.content[0].text, /They now see v\d+ on a (desktop|tablet|phone) \(\d+×\d+ stage, (dark|light)\)/);
+  assert.equal(result.content.at(-1).type, "image");
+  assert.equal(log().at(-1).type, "screen");
+});
+
+e2e("pieces are offered as skills, and present can set a wake-up", async () => {
+  let prompt = "";
+  script.push((ctx) => {
+    prompt = JSON.stringify(ctx);
+    return fauxAssistantMessage([
+      fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Timer set</h1></main>` }),
+      present({ wake_in_minutes: 30, why: "see if the tea is ready" }),
+    ]);
+  });
+  await said("remind me about the tea");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Timer set");
+  await settle();
+  assert.match(prompt, /m-chart\/SKILL\.md/);
+  assert.match(prompt, /shadcn\/SKILL\.md/);
+  assert.ok(existsSync(app.world.path(".monad", "wake.json")));
+  await page.waitForFunction(() => /back/.test(document.querySelector("#status")?.textContent || ""));
+
+  let woke = "";
+  script.push((ctx) => { woke = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "screen/view.html", edits: [{ oldText: "Timer set", newText: "Tea is ready" }] }), present()]); });
+  app.agent.wakeNow();
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Tea is ready");
+  await settle();
+  assert.match(woke, /wake: .*tea is ready/);
+  assert.equal(existsSync(app.world.path(".monad", "wake.json")), false);
+  assert.equal(log().filter((e) => e.type === "wake").length, 1);
+});
+
+e2e("a resize reflows by itself; only a new kind of screen wakes the agent", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="grid grid-cols-3 gap-4"><article id="a">a</article><article id="b">b</article><article id="c">c</article></main>` }), present()]));
+  await said("three across");
+  await page.waitForSelector("#c");
+  await settle();
+  const calls = faux.state.callCount;
+  await page.setViewportSize({ width: 1100, height: 700 });          // still a desktop: no turn
+  await page.waitForTimeout(1500);
+  assert.equal(faux.state.callCount, calls);
+
+  let note = "";
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present()]); });
+  await page.setViewportSize({ width: 400, height: 800 });           // a phone
+  const columns = await page.evaluate(() => getComputedStyle(document.querySelector("#m")).gridTemplateColumns.split(" ").length);
+  assert.equal(columns, 1);                                           // already one column, before any turn
+  await page.waitForFunction(() => true);
+  await new Promise((r) => setTimeout(r, 1500));
+  await settle();
+  assert.match(note, /from desktop to phone/);
+  assert.equal(log().filter((e) => e.type === "window").length, 1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+});

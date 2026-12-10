@@ -1,47 +1,95 @@
 # Architecture
 
-> Draft. The detailed implementation plan is still being written and will land here.
+Monad is three small parts around a stock pi agent. The agent has one verb of its own,
+`present`. Text is thought; present is speech.
 
 ## Parts
 
-1. **Host** (`host/`). One Node process. Embeds the pi agent SDK with the
-   `world/` folder as its working directory, appends every user message, tap
-   and screen version to `log/thread.jsonl`, watches `screen/` for changes and
-   pushes them to the page over a WebSocket.
-2. **Page** (`page/`). A fixed-size stage with `overflow: hidden`. Applies each
-   new view with Idiomorph inside a View Transition, tweens `data-bind` values,
-   marks what changed, and reports overflow and errors back to the host.
-3. **World** (`world/`). The agent's folder. See the README for its layout.
+1. **Host** (`host/`). One Node process.
+   - `monad.js` is the CLI and wires everything together.
+   - `agent.js` embeds the pi SDK with the world folder as `cwd`, plus one small extension:
+     - **present.** `screen/view.html` is the agent's private draft. `present` shows it to the person whole, waits for their browser to report how it rendered, and returns what they now see: a picture at their window size and light or dark (from the camera), plus anything cut off or broken. Each present is a git commit, a log line and a pi custom entry, so the history, scrubbing and pi's tree all line up. It can also ask to be woken later (a countdown, a recheck, a promised nudge), and that survives restarts.
+     - **Thought.** Plain text is the agent's inner voice. It stays in its context and goes to the log, and never reaches the screen. Nothing is forced or blocked. If a turn ends without a present, the agent is nudged once ("Nothing reached them this turn; your words are private…").
+     - **Run setup.** Every run starts with the stage size and theme, the time, `mind.md` (with its age), the recent story, and the pieces listed as pi skills from `ui/` and `screen/local/`.
+     - **Context.** Old drafts of the screen and all but the latest picture shrink to stubs, and only the last few exchanges stay verbatim. Compaction keeps `mind.md` and the recent story instead of a model-written summary.
+   - `connect.js` is the in-page sign-in. It drives pi's own `ModelRuntime.login`, so OAuth device codes, paste-back URLs and API keys all render as screens.
+   - `claude-code.js` signs in to a Claude plan through Claude Code's own `auth login`, for pi-claude-bridge.
+   - `screen.js` holds what the person sees (the last presented version plus live data) and fans it out to pages.
+   - `world.js` copies the template, keeps the log and runs git. On start it brings the world's copy of Monad's files up to date, but only files nobody has changed.
+   - `camera.js` is a headless page that mirrors the person's window size and theme, for the picture `present` returns.
+   - `server.js` serves the page, the world's `ui/` and `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
+2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).
+   - `monad.js` morphs each presented view with Idiomorph, so focus, values and scroll survive.
+   - Each present lands as one view transition scoped to the stage: elements with an id move and
+     resize into place, new ones fade in, removed ones fade out. The dock stays live.
+   - It marks what changed and tweens `data-bind` numbers.
+   - It runs the agent's scripts.
+   - It reports overflow and errors back to the host.
+   - It follows the system's light or dark mode.
+   - `Alt T` shows the agent's inner voice faintly at the edge. It is off by default.
+3. **World** (`world/`). The agent's folder and its git repo. See the README for its layout.
 
 ## The loop
 
-1. You type. The host logs it and prompts (or steers) the agent.
-2. The agent edits files under `screen/`. The watcher pushes the new view to the page.
-3. The page morphs in place and reports render problems, which the host feeds back to the agent.
-4. When the agent settles, the host commits `screen/` and logs the version.
-5. You tap something with `data-action`. The page sends a `ui_event`; the host logs it and wakes the agent.
+1. You type. The host logs it and prompts the agent (or steers it, if it is mid-turn).
+2. The agent thinks, reads, runs things and drafts `screen/view.html`. You see the orb working; nothing on the stage moves yet.
+3. It calls `present`. Your page morphs to the new version, reports how it rendered, and the agent gets back a picture of what you see plus any problems.
+4. If it isn't right, the agent edits and presents again. When it stops calling tools, the turn is over.
+5. You tap something with `data-action`, submit a form, or a script calls `monad.send()`. The host logs a `ui_event` and wakes the agent. With `data-deliver="later"`, the event waits for your next message instead.
+
+`screen/data.json` is live, not drafted. Values change on screen as soon as the file does, so a background script can keep numbers moving between turns.
+
+## Depth without a round trip
+
+Any element with `data-zoom`, or with a `.detail` child, opens in place as a
+larger card when tapped. The agent is not called. The page tells it quietly
+(`zoom`, delivered later), and the composer offers "Ask about this", so a
+question you type there is about that card.
+
+## Time
+
+Every presented screen is a commit. `Alt ←` and `Alt →` scrub through them, and
+the page dims while it shows a past screen. `Esc` returns to the live one.
+`bin/screen history` lists the versions for the agent.
+
+## Context
+
+pi's session file holds the full history; `log/session.jsonl` links to it. The
+model only sees the last few exchanges, plus `mind.md`, which the agent keeps up
+to date itself. So long sessions stay cheap, and the agent's picture of you is a
+file you can read and edit.
+
+## Why not force tool calls
+
+Providers can require a tool call on every step (`tool_choice: required`), and
+an earlier version did, with a `done` tool to end the turn. It was dropped:
+Anthropic refuses forced tool use while extended thinking is on, and a `done`
+call costs an extra round trip every turn. With `present` as the only path to
+the person, stray text is harmless. It becomes thought.
+
+## Changing windows
+
+A screen fits any size by itself, so resizing costs no turn. The stage is a CSS
+size container: Tailwind's `@container` variants and `cq` units follow it, type
+is fluid (`clamp` on `cqmin`), and on a phone-sized stage plain grids fall into
+one column and rows wrap. The prompt says once, as a fact, that the screen can
+be any size and can change mid-conversation.
+
+The page reports its size and theme, and `present` tells the agent what kind of
+screen it landed on (phone, tablet or desktop, with the stage size). The idle
+agent is woken only when the kind changes, after the window settles, and is
+told the screen has already reflowed, so it recomposes only if that kind of
+screen deserves a different layout.
 
 ## Stack
 
 | Part | Choice |
 | --- | --- |
-| Agent | pi coding agent SDK, embedded in the host, `cwd` = the world folder |
-| Watcher | chokidar on `screen/` and `ui/`, so writes from any bash command count |
-| Versions | git, one commit of `screen/` per turn; the agent can run `git log -p screen/` |
-| Transport | one WebSocket between host and page |
-| Morph | Idiomorph, wrapped in same-document View Transitions |
-| Components | vanilla custom elements plus a tiny autoloader for `ui/components/` |
-| Self-check | headless Playwright behind `bin/screen shot` |
-| Shell | a local web page first; Tauri or Electron later |
-
-## Tools
-
-Start with pi's standard file tools plus `bash`. Move to `bash` alone once a
-quick eval shows it holds up with the chosen model. Minimal harnesses only beat
-vendor harnesses with frontier models, so that eval decides.
-
-## Open questions
-
-- May the agent ship its own `<script>` on the screen, or only use prebuilt pieces?
-- One surface, or a stage plus a small persistent status strip?
-- Should `<m-say>` speak aloud, or stay a caption?
+| Agent | pi coding agent SDK 1.9: tools `read`, `bash`, `edit`, `write`, `present` |
+| Models | anything pi supports; sign-in on the page via pi's providers, Claude plans via pi-claude-bridge |
+| Look | shadcn/ui as plain HTML ([Basecoat](https://basecoatui.com), MIT), `@tailwindcss/browser`, Geist |
+| Morph | Idiomorph inside a stage-scoped view transition |
+| Components | optional vanilla custom elements as pi skills, autoloaded from `ui/components/` or `screen/local/` |
+| Versions | git in the world folder, one commit per present |
+| Seeing | headless Playwright mirroring the person's window (optional dependency) |
+| Tests | pi's scripted faux model plus Playwright, `npm test` |

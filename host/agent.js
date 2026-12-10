@@ -1,0 +1,313 @@
+// The agent: a stock pi session with the world as its working directory, plus one small
+// extension that gives it one verb of its own, `present`. Text is thought; present is speech.
+//   present   screen/view.html is a private draft until the agent presents it. Presenting shows
+//             it to the person whole, hands back what they now see (a picture at their window
+//             and theme, plus anything cut off or broken), and commits it as a version. The
+//             agent refines by presenting again, and its turn ends when it stops calling tools.
+//   thought   plain text is the agent's inner voice: it stays in its context and in the log,
+//             and never reaches the person. A turn that ends without presenting is nudged once.
+//   context   past copies of the screen and past pictures shrink to stubs, only recent
+//             exchanges stay, and compaction keeps the agent's own mind.md instead of a summary
+
+import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
+  formatSkillsForPrompt, loadSkillsFromDir,
+} from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { sizeClass } from "./screen.js";
+
+const VIEW = /(^|\/)screen\/view\.html$/;
+const DATA = /(^|\/)screen\/data\.json$/;
+const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
+const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
+const NUDGE = "Nothing reached them this turn; your words are private. If the screen should change, present it. If not, you can stop.";
+const MAX_WAKE = 24 * 60;  // minutes
+const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
+
+export async function createAgent({ world, screen, camera, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
+  // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
+  const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
+
+  // pieces are pi skills: ui/ (Monad's) and screen/local/ (the agent's own), rescanned every run
+  const skills = () => formatSkillsForPrompt(["ui", join("screen", "local")]
+    .flatMap((d) => existsSync(world.path(d)) ? loadSkillsFromDir({ dir: world.path(d), source: "world" }).skills : []), "read").trim();
+
+  // working memory, with how fresh it is, so the agent can judge when it's due a rewrite
+  const mind = () => {
+    const text = read(world.path("mind.md"));
+    if (!text) return "(empty: write mind.md)";
+    let age = "";
+    try {
+      const t = statSync(world.path("mind.md")).mtimeMs;
+      const since = world.lastLines(400).filter((e) => (e.type === "say" || e.type === "event") && Date.parse(e.at) > t).length;
+      age = `\n\n(mind.md last changed ${clock(t)}, ${since} exchange${since === 1 ? "" : "s"} ago)`;
+    } catch {}
+    return text + age;
+  };
+
+  let cycle = freshCycle();
+  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0 }; }
+
+  // a wake-up the agent asked for when presenting; survives restarts in .monad/wake.json
+  const wakeFile = world.path(".monad", "wake.json");
+  let wake = null, wakeTimer = null;
+  const setWake = (next) => {
+    clearTimeout(wakeTimer); wakeTimer = null; wake = next;
+    if (next) { writeFileSync(wakeFile, JSON.stringify(next)); wakeTimer = setTimeout(fireWake, Math.max(0, next.at - Date.now())); }
+    else rmSync(wakeFile, { force: true });
+  };
+  let fireWake = () => {};
+  let session;
+
+  const extension = (pi) => {
+    // every run starts from the same things: the world's facts, my mind, the recent story, my pieces
+    pi.on("before_agent_start", (e) => {
+      const { width, height, scheme = "dark" } = screen.viewport;
+      const sections = e.systemPromptOptions.sections;
+      sections.world =
+        `Stage: ${width}×${height} px, a ${sizeClass(screen.viewport)}, in ${scheme} mode. ` +
+        `Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
+        `They see screen v${screen.version}.`;
+      sections.mind = mind();
+      sections.recent = world.lastLines(14).map(line).join("\n") || "(nothing yet)";
+      sections.skills = skills();
+    });
+
+    // speech: the one way anything reaches the person
+    pi.registerTool({
+      name: "present",
+      label: "Present",
+      description:
+        "Show the person screen/view.html as it is now; until then it is your private draft. " +
+        "Returns what they now see: a picture at their window size and theme, and anything cut off or broken. " +
+        "Present again to refine. Optionally ask to be woken later, without them asking.",
+      promptSnippet: "Show the draft screen to the person and see what they see",
+      executionMode: "sequential",   // a write in the same batch lands first
+      parameters: Type.Object({
+        wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Come back to this after so many minutes: a countdown ending, a price to recheck, a nudge you promised." })),
+        why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
+      }),
+      async execute(_id, params) {
+        cycle.presented = true; cycle.presents += 1;
+        const t0 = Date.now();
+        const v = screen.present();
+        const report = await screen.reportFor(v);
+        const commit = world.commit(cycle.trigger || `v${v}`) ?? world.head();
+        world.log({ type: "screen", v, commit });
+        pi.appendEntry("monad_screen", { v, commit });      // pi's tree can replay the screen too
+
+        const minutes = Number(params.wake_in_minutes);
+        if (minutes > 0) setWake({ at: Date.now() + Math.min(minutes, MAX_WAKE) * 60_000, why: String(params.why || "").slice(0, 300) });
+
+        const { width, height, scheme = "dark" } = screen.viewport;
+        const lines = [report.unseen
+          ? `v${v} is up, but Monad isn't open right now; they'll see it when they come back.`
+          : `They now see v${v} on a ${sizeClass(screen.viewport)} (${width}×${height} stage, ${scheme}).`];
+        lines.push(...report.problems);
+        if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
+        if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
+        const picture = !report.unseen && session?.model?.input?.includes("image") ? await camera?.look() : null;
+        cycle.presentS += (Date.now() - t0) / 1000;
+        return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
+      },
+    });
+
+    // data.json is live; a broken edit is worth knowing about at once
+    pi.on("tool_result", (e) => {
+      if (!["write", "edit"].includes(e.toolName) || !DATA.test(e.input?.path || "")) return;
+      screen.syncData();
+      if (screen.dataError) return { content: [...e.content, { type: "text", text: `\n${screen.dataError}` }] };
+    });
+
+    // thought: kept, logged, never shown (unless the person opens the inner-voice view)
+    pi.on("message_end", (e) => {
+      const m = e.message;
+      if (m.role !== "assistant") return;
+      cycle.steps.push(Math.round((m.durationMs ?? 0) / 100) / 10);          // seconds per model call, for the turn record
+      cycle.tools += (m.content || []).filter((c) => c.type === "toolCall").length;
+      const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+      if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
+      if (m.stopReason === "error" && m.errorMessage) {
+        if (AUTH.test(m.errorMessage)) onNeedsAuth(m.errorMessage);
+        else onNotice({ level: "error", text: friendly(m.errorMessage) });
+      }
+    });
+
+    // a turn that never presented gets one gentle reminder
+    pi.on("agent_before_settle", (e) => {
+      if (cycle.presented || cycle.nudged || !cycle.trigger) return;
+      cycle.nudged = true;
+      return {
+        entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content: NUDGE, display: false }],
+        continue: true,
+      };
+    });
+
+    pi.on("agent_settled", () => {
+      world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
+      // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
+      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, model: session?.model?.id, thinking: session?.thinkingLevel });
+      cycle = freshCycle();
+      onState("idle", wake);
+    });
+
+    // compaction keeps what the agent chose to remember, not a third party's summary
+    pi.on("session_before_compact", (e) => ({
+      compaction: {
+        summary: `Your working memory (mind.md) when the transcript was compacted:\n\n${mind()}\n\nThe story just before:\n${world.lastLines(30).map(line).join("\n")}`,
+        firstKeptEntryId: e.preparation.firstKeptEntryId,
+        tokensBefore: e.preparation.tokensBefore,
+      },
+    }));
+
+    // context: only the current draft and the latest picture cost tokens
+    pi.on("context", (e) => {
+      const calls = [];
+      let lastLook = null;
+      for (const m of e.messages) {
+        if (m.role === "assistant") {
+          for (const c of m.content || []) if (c.type === "toolCall" && VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) calls.push(c);
+        }
+        if (m.role === "toolResult" && m.toolName === "present" && m.content?.some((c) => c.type === "image")) lastLook = m;
+      }
+      // keep the last few exchanges verbatim; cut only where an exchange begins, so tool calls stay paired
+      const starts = e.messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
+      const cut = starts.length > WINDOW ? starts[starts.length - WINDOW] : 0;
+      const stale = calls.slice(0, -1);
+      let n = 0;
+      const messages = e.messages.map((m) => {
+        if (m.role === "assistant" && stale.length) {
+          return { ...m, content: m.content.map((c) => {
+            if (!stale.includes(c) || c.name !== "write") return c;
+            n++;
+            return { ...c, arguments: { ...c.arguments, content: `[an earlier draft, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
+          }) };
+        }
+        if (m.role === "toolResult" && stale.some((c) => c.id === m.toolCallId && c.name === "read")) {
+          n++;
+          return { ...m, content: [{ type: "text", text: "[an earlier read of the draft; superseded, see screen/view.html]" }] };
+        }
+        if (m.role === "toolResult" && m.toolName === "present" && m !== lastLook && m.content?.some((c) => c.type === "image")) {
+          n++;
+          return { ...m, content: [...m.content.filter((c) => c.type !== "image"), { type: "text", text: "[picture of an earlier version]" }] };
+        }
+        return m;
+      });
+      return n || cut ? { messages: messages.slice(cut) } : undefined;
+    });
+  };
+
+  const agentDir = getAgentDir();
+  const loader = new DefaultResourceLoader({
+    cwd: world.dir, agentDir,
+    noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    systemPromptOverride: () => prompt(),
+    appendSystemPromptOverride: () => [],
+    extensionFactories: [extension],
+  });
+  await loader.reload();
+
+  const runtime = modelRuntime ?? await ModelRuntime.create();
+  ({ session } = await createAgentSession({
+    cwd: world.dir, agentDir,
+    modelRuntime: runtime,
+    resourceLoader: loader,
+    tools: ["read", "bash", "edit", "write", "present"],
+    sessionManager: SessionManager.continueRecent(world.dir, world.path(".monad", "sessions")),
+  }));
+  await session.bindExtensions?.({});
+  if (thinking && session.model) { try { session.setThinkingLevel(thinking); } catch {} }
+
+  // Resolve the model only now: extension providers (such as claude-bridge) register on bind.
+  if (modelSpec) {
+    const [provider, ...rest] = modelSpec.split("/");
+    const model = runtime.getModel(provider, rest.join("/"));
+    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
+    await session.setModel(model);
+  }
+
+  // pi's own session file is the full transcript; link it into the world so the agent can grep it
+  const file = session.sessionManager?.getSessionFile?.();
+  if (file) {
+    const link = world.path("log", "session.jsonl");
+    try { rmSync(link, { force: true }); symlinkSync(file, link); } catch {}
+  }
+
+  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
+
+  fireWake = () => {
+    const w = wake; setWake(null);
+    if (!w) return;
+    world.log({ type: "wake", why: w.why });
+    if (session.isStreaming) return;
+    cycle.trigger ||= `wake: ${w.why || "check in"}`;
+    onState("working");
+    run(session.sendCustomMessage({ customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, display: true, details: w }, { deliverAs: "steer", triggerTurn: true }));
+  };
+  try { setWake(JSON.parse(readFileSync(wakeFile, "utf8"))); } catch {}
+
+  const run = (p) => p.catch((err) => {
+    if (AUTH.test(err.message)) onNeedsAuth(err.message); else onNotice({ level: "error", text: friendly(err.message) });
+    onState("idle", wake);
+  });
+
+  return {
+    session,
+    runtime,
+    get model() { return session.model?.provider && session.model.provider !== "unknown" ? `${session.model.provider}/${session.model.id}` : "not connected yet (sign in on the page)"; },
+
+    /** The person spoke. */
+    say(text) {
+      cycle.trigger ||= text;
+      if (session.isStreaming) return run(session.steer(text));
+      onState("working");
+      return run(session.prompt(text));
+    },
+
+    /** The person tapped. A tap is the person speaking, in a structured way. */
+    event(ev) {
+      const { action, target, label, values } = ev;
+      const body = JSON.stringify(Object.fromEntries(Object.entries({ action, target, label, values }).filter(([, v]) => v !== undefined && !(typeof v === "object" && !Object.keys(v).length))));
+      const message = { customType: "ui_event", content: `ui_event ${body}`, display: true, details: ev };
+      if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));
+      cycle.trigger ||= `tap: ${label || action}`;
+      onState("working");
+      return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
+    },
+
+    /** The stage changed under a finished screen. */
+    window(note) {
+      if (session.isStreaming) return;
+      cycle.trigger ||= "window resized";
+      onState("working");
+      return run(session.sendCustomMessage({ customType: "monad_window", content: note, display: true }, { deliverAs: "steer", triggerTurn: true }));
+    },
+
+    get wake() { return wake; },
+    wakeNow() { fireWake(); },
+    stop() { return session.abort(); },
+    dispose() { clearTimeout(wakeTimer); session.dispose(); },
+  };
+}
+
+const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
+const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** One log entry as a short line for the prompt. */
+function line(e) {
+  const t = new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (e.type === "say") return `${t} they said: ${e.text.slice(0, 200)}${e.about ? ` (looking at ${e.about.label})` : ""}`;
+  if (e.type === "event") return `${t} they ${e.action === "zoom" ? "opened" : "tapped"} ${e.label || e.action}${e.target ? ` [${e.target}]` : ""}`;
+  if (e.type === "screen") return `${t} screen v${e.v} (${e.commit})`;
+  if (e.type === "window") return `${t} their screen changed from ${e.from} to ${e.to} (${e.size})`;
+  if (e.type === "wake") return `${t} you woke${e.why ? `: ${e.why}` : ""}`;
+  if (e.type === "turn") return `${t} that turn took ${e.s}s`;
+  if (e.type === "thought") return `${t} you thought: ${e.text.replace(/\s+/g, " ").slice(0, 160)}`;
+  return `${t} ${e.type}`;
+}
+
+function friendly(message = "") {
+  return message.split("\n")[0].slice(0, 240);
+}

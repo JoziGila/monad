@@ -1,0 +1,7 @@
+#!/bin/sh
+# screen: the agent's helper for its own screen.
+#   screen shot          save a PNG of the current screen and print its path
+#   screen patch <id>    replace one element by id (reads HTML from stdin)
+# Not implemented yet; see docs/architecture.md.
+echo "screen: not implemented yet" >&2
+exit 1

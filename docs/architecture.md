@@ -20,7 +20,8 @@ Monad is three small parts around a stock pi agent. The agent has one verb of it
    - `server.js` serves the page, the world's `ui/` and `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
 2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).
    - `monad.js` morphs each presented view with Idiomorph, so focus, values and scroll survive.
-   - It glides moved elements (FLIP), fades new ones in and ghosts removed ones out.
+   - Each present lands as one view transition scoped to the stage: elements with an id move and
+     resize into place, new ones fade in, removed ones fade out. The dock stays live.
    - It marks what changed and tweens `data-bind` numbers.
    - It runs the agent's scripts.
    - It reports overflow and errors back to the host.
@@ -79,7 +80,7 @@ out.
 | Agent | pi coding agent SDK 1.9: tools `read`, `bash`, `edit`, `write`, `present` |
 | Models | anything pi supports; sign-in on the page via pi's providers, Claude plans via pi-claude-bridge |
 | Look | shadcn/ui as plain HTML ([Basecoat](https://basecoatui.com), MIT), `@tailwindcss/browser`, Geist |
-| Morph | Idiomorph, FLIP glides, ghost exits |
+| Morph | Idiomorph inside a stage-scoped view transition |
 | Components | optional vanilla custom elements as pi skills, autoloaded from `ui/components/` or `screen/local/` |
 | Versions | git in the world folder, one commit per present |
 | Seeing | headless Playwright mirroring the person's window (optional dependency) |

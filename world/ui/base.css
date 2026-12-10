@@ -87,7 +87,6 @@
 
     /* marks from the page runtime; they fade on their own */
     [data-changed] { animation: m-changed 2.2s var(--ease-out); }
-    [data-entering] { animation: m-enter var(--dur-2) var(--ease-out) both; }
   }
 }
 
@@ -95,10 +94,6 @@
   0%, 30% { background-color: color-mix(in oklab, var(--foreground) 7%, transparent); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 22%, transparent); }
   100% { box-shadow: 0 0 0 1px transparent; }
 }
-@keyframes m-enter {
-  from { opacity: 0; transform: translateY(6px); filter: blur(2px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
 @media (prefers-reduced-motion: reduce) {
-  [data-changed], [data-entering] { animation: none !important; }
+  [data-changed] { animation: none !important; }
 }

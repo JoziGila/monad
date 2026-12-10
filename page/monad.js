@@ -4,12 +4,11 @@
 import { Idiomorph } from "/vendor/idiomorph.js";
 
 const $ = (s) => document.querySelector(s);
-const stage = $("#stage"), ghosts = $("#ghosts"), zoomLayer = $("#zoom"), input = $("#input");
+const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
 const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status");
 const SHOT = new URLSearchParams(location.search).has("shot");
 const reduced = SHOT || matchMedia("(prefers-reduced-motion: reduce)").matches;
 const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
-const KEEP = new Set(["data-changed", "data-entering", "aria-busy"]);
 
 let ws, backoff = 400, version = 0, data = {}, state = "offline";
 const problems = [];               // errors gathered between renders
@@ -28,7 +27,7 @@ const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
   switch (msg.type) {
-    case "view": return inOrder(async () => { await prepaint(msg.html); render(msg.html, { v: msg.v, data: msg.data }); });
+    case "view": return inOrder(async () => { await prepaint(msg.html); await render(msg.html, { v: msg.v, data: msg.data }); });
     case "data": return inOrder(() => bind(msg.data));
     case "state": return presence(msg.state, msg.since, msg.wake);
     case "said": return say(msg.text, "you");
@@ -67,11 +66,31 @@ function prepaint(html) {
   });
 }
 
-function render(html, { v, data: d, keep = false } = {}) {
-  const first = !stage.hasChildNodes();
-  const before = first ? null : positions();
-  const added = [], changed = new Set();
+// A present lands as one native view transition scoped to the stage: elements that keep their
+// identity through the morph move and resize to their new place, new ones fade in, gone ones
+// fade out, and the rest crossfades. The dock stays live the whole time. CSS shapes the motion.
+function render(html, { v, data: d } = {}) {
+  const update = () => morph(html, d);
+  let done;
+  if (stage.hasChildNodes() && !reduced && stage.startViewTransition) {
+    const t = stage.startViewTransition(update);
+    t.ready.catch(() => {});   // skipped by the next present, or aborted by a resize: the view still lands
+    done = t.updateCallbackDone;
+  } else done = Promise.resolve(update());
+  return done.then(() => {
+    if (zoomed && !zoomed.src.isConnected) closeZoom(true);
+    if (v !== -1 && past) scrubbed({ live: true });
+    if (v === undefined) return;
+    version = v;
+    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+    runScripts();
+    fire("view", v);
+    settle(v);
+  });
+}
 
+function morph(html, d) {
+  const added = [];
   Idiomorph.morph(stage, html, {
     morphStyle: "innerHTML",
     ignoreActiveValue: !!document.activeElement?.matches?.("#stage :is(input, textarea, select, [contenteditable])"),
@@ -79,9 +98,6 @@ function render(html, { v, data: d, keep = false } = {}) {
     callbacks: {
       afterNodeAdded(n) { if (n.nodeType === 1) added.push(n); },
       beforeNodeMorphed(from, to) {
-        if (from.nodeType === 3 && from.textContent !== to.textContent && from.parentElement?.closest("[data-bind]") == null) {
-          changed.add(from.parentElement);
-        }
         // a bound value belongs to data.json, not to the view's placeholder text
         if (from.nodeType === 1 && from.hasAttribute("data-bind") && from.dataset.bind === to.dataset?.bind) {
           if (from.localName.includes("-")) { if (from.hasAttribute("value")) to.setAttribute("value", from.getAttribute("value")); }
@@ -89,34 +105,14 @@ function render(html, { v, data: d, keep = false } = {}) {
         }
         return true;
       },
-      beforeNodeRemoved(n) {
-        if (keep) return false;
-        if (!first) ghost(n);
-        return true;
-      },
-      beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && KEEP.has(name)),
+      beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && (name === "aria-busy" || name === "data-changed")),
     },
   });
-
   if (d) data = d;
   bind(data, { animate: false });
   const auto = added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
   if (auto && !SHOT) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
   autoload();
-  if (!reduced) {
-    if (before) glide(before);
-    enter(added, first ? 60 : 45);
-    if (v >= 0 && changed.size && changed.size <= 12) for (const el of changed) mark(el);
-  }
-  if (zoomed && !zoomed.src.isConnected) closeZoom(true);
-  if (v !== -1 && past) scrubbed({ live: true });
-  if (v !== undefined) {
-    version = v;
-    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
-    runScripts();
-    fire("view", v);
-    settle(v);
-  }
 }
 
 // Scripts in the view run once, and again whenever their text changes.
@@ -132,47 +128,6 @@ function runScripts() {
   }
 }
 
-// FLIP: elements that kept their id glide from where they were.
-function positions() {
-  const map = new Map();
-  for (const el of stage.querySelectorAll("[id]")) map.set(el, el.getBoundingClientRect());
-  return map;
-}
-function glide(before) {
-  const deltas = new Map();
-  for (const [el, r] of before) {
-    if (!el.isConnected) continue;
-    const n = el.getBoundingClientRect();
-    let dx = r.left - n.left, dy = r.top - n.top;
-    for (let p = el.parentElement; p && p !== stage; p = p.parentElement) {
-      const d = deltas.get(p);
-      if (d) { dx -= d[0]; dy -= d[1]; break; }
-    }
-    if (Math.abs(dx) + Math.abs(dy) < 1.5) continue;
-    deltas.set(el, [r.left - n.left, r.top - n.top]);
-    el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 520, easing: ease });
-  }
-}
-function enter(nodes, stagger) {
-  const roots = nodes.filter((n) => n.isConnected && !nodes.some((m) => m !== n && m.contains(n)));
-  roots.slice(0, 40).forEach((el, i) => {
-    if (el.localName === "m-say") return;
-    el.style.animationDelay = `${Math.min(i, 8) * stagger}ms`;
-    el.setAttribute("data-entering", "");
-    el.addEventListener("animationend", () => { el.removeAttribute("data-entering"); el.style.animationDelay = ""; if (!el.getAttribute("style")) el.removeAttribute("style"); }, { once: true });
-  });
-}
-function ghost(n) {
-  if (n.nodeType !== 1 || !n.isConnected || n.parentElement !== stage && !n.parentElement?.isConnected) return;
-  const r = n.getBoundingClientRect();
-  if (!r.width || !r.height || r.top > innerHeight) return;
-  const g = n.cloneNode(true);
-  g.removeAttribute("id");
-  Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-  ghosts.append(g);
-  g.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(0.985)", filter: "blur(3px)" }], { duration: 220, easing: ease, fill: "forwards" })
-    .finished.then(() => g.remove());
-}
 function mark(el) {
   if (!el || el === stage || !stage.contains(el)) return;
   el.removeAttribute("data-changed"); void el.offsetWidth;
@@ -325,7 +280,7 @@ function openZoom(src) {
   const from = src.getBoundingClientRect();
   const clone = src.cloneNode(true);
   clone.removeAttribute("id");
-  for (const a of ["data-changed", "data-entering", "style"]) clone.removeAttribute(a);
+  for (const a of ["data-changed", "style"]) clone.removeAttribute(a);
   clone.classList.add("zoomed");
   clone.style.position = "relative";
   const close = Object.assign(document.createElement("button"), { className: "m-close", textContent: "×", ariaLabel: "Close" });

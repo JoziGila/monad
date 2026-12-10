@@ -109,6 +109,16 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 }
 #composer[data-typing] #enter { opacity: 1; transform: none; }
 
+/* the instant "got it": a light runs along the composer's top edge while Monad works */
+#composer::before {
+  content: ""; position: absolute; left: 14px; right: 14px; top: -1px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--foreground), transparent) no-repeat;
+  background-size: 40% 100%; opacity: 0; pointer-events: none;
+}
+#composer[data-working]::before { opacity: 0.5; animation: sweep 1.6s var(--ease-out) infinite; }
+@keyframes sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+@media (prefers-reduced-motion: reduce) { #composer[data-working]::before { animation: none; background-size: 100% 100%; opacity: 0.25; } }
+
 #status {
   font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); white-space: nowrap;
   font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 400ms;

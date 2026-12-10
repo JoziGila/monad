@@ -414,6 +414,7 @@ function presence(next, at, wake) {
   state = next;
   if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
+  $("#composer").toggleAttribute("data-working", next === "working");
   input.placeholder = next === "working" ? "Add to that, or press Esc to stop" : next === "offline" ? "Reconnecting…" : "Say something";
   clearInterval(clock);
   statusEl.removeAttribute("data-on"); statusEl.title = "";

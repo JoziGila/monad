@@ -35,6 +35,9 @@ export function createCamera({ url, screen }) {
   }
 
   return {
+    /** Open the camera ahead of time, so the first present doesn't wait for a browser to start. */
+    warm() { aim().catch(() => { blind = true; }); },
+
     /** The screen as a picture for the model, or null when there is no camera. */
     async look() {
       if (blind) return null;

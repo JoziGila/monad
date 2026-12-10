@@ -45,7 +45,7 @@ async function main() {
   const extensions = flags("extension");
   const open = !bool("no-open") && process.stdout.isTTY;
   const dir = resolve(args[0] || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
-  const app = await startMonad({ dir, port, model, extensions });
+  const app = await startMonad({ dir, port, model, extensions, warm: true });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.model}\n`);
   if (open) openBrowser(app.url);
   const quit = async () => { await app.close(); process.exit(0); };
@@ -54,7 +54,7 @@ async function main() {
 }
 
 /** Start a Monad: a world, its screen, an agent and the page server. */
-export async function startMonad({ dir, port = 4747, model, extensions = [], modelRuntime }) {
+export async function startMonad({ dir, port = 4747, model, extensions = [], modelRuntime, warm = false }) {
   const world = openWorld(dir, join(root, "world"));
   const screen = createScreen(world);
   screen.present();
@@ -197,6 +197,7 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
   url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".monad", "host.json"), JSON.stringify({ url, pid: process.pid }));
+  if (warm) camera.warm();
 
   return {
     url, world, screen, agent,

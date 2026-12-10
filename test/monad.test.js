@@ -329,4 +329,23 @@ e2e("a resize reflows by itself; only a new kind of screen wakes the agent", asy
   await page.setViewportSize({ width: 1280, height: 800 });
 });
 
+
+e2e("a view's script reruns when its text changes, and what it set survives later presents", async () => {
+  const view = (n) => `<main id="m"><p id="out">-</p><p id="other">a</p><script>const n = ${n}; let at = document.getElementById("out"); at.textContent = String(n); at.style.color = "rgb(255, 0, 0)"; (window.__seen ??= []).push(n);</script></main>`;
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: view(1) }), present()]));
+  await said("one");
+  await page.waitForFunction(() => document.getElementById("out")?.textContent === "1");
+  await settle();
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: view(2) }), present()]));
+  await said("two");
+  await page.waitForFunction(() => document.getElementById("out")?.textContent === "2");
+  await settle();
+  assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);       // once each, no collision
+  script.push(() => fauxAssistantMessage([present({ at: "other", html: "b" })]));
+  await said("just the other part");
+  await page.waitForFunction(() => document.getElementById("other")?.textContent === "b");
+  await settle();
+  assert.deepEqual(await page.evaluate(() => [document.getElementById("out").textContent, document.getElementById("out").style.color]), ["2", "rgb(255, 0, 0)"]);
+  assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);
+});
 });

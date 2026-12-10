@@ -225,18 +225,45 @@ function variants(root) {
   }
 }
 
-function morph(html, d, { into = stage, partial = false } = {}) {
-  const added = [];
+// A morph changes only what the agent changed. Every node remembers its source (attributes,
+// text) as last presented; where the new source says the same thing, whatever a script or a
+// piece set there since stays. And the view's scripts arrive inert: runScripts decides when they run.
+const INERT = "text/x-monad";
+function prepare(html) {
   const t = document.createElement("template");
   t.innerHTML = html;
   variants(t.content);
-  Idiomorph.morph(into, t.content, {
+  for (const sc of t.content.querySelectorAll("script")) { sc.dataset.type = sc.getAttribute("type") ?? ""; sc.type = INERT; }
+  return t.content;
+}
+const attrs = (el) => new Map([...el.attributes].map((a) => [a.name, a.value]));
+const leafText = (el) => (el.childElementCount ? undefined : el.textContent);
+function remember(root) {
+  if (root.nodeType !== 1) return;
+  for (const el of [root, ...root.querySelectorAll("*")]) { el._src = attrs(el); el._text = leafText(el); }
+}
+function keepLive(from, to) {
+  if (from.nodeType !== 1 || from._src === undefined) return;
+  const next = attrs(to), text = leafText(to);
+  for (const name of new Set([...from._src.keys(), ...next.keys(), ...attrs(from).keys()])) {
+    const was = from._src.get(name) ?? null, now = next.get(name) ?? null, have = from.getAttribute(name);
+    if (was === now && have !== now) have === null ? to.removeAttribute(name) : to.setAttribute(name, have);
+  }
+  if (text !== undefined && from._text === text && leafText(from) !== text && !from.childElementCount) to.textContent = from.textContent;
+  from._src = next;
+  from._text = text;
+}
+
+function morph(html, d, { into = stage, partial = false } = {}) {
+  const added = [];
+  Idiomorph.morph(into, prepare(html), {
     morphStyle: "innerHTML",
     ignoreActiveValue: !!document.activeElement?.matches?.("#stage :is(input, textarea, select, [contenteditable])"),
     restoreFocus: true,
     callbacks: {
-      afterNodeAdded(n) { if (n.nodeType === 1) added.push(n); },
+      afterNodeAdded(n) { remember(n); if (n.nodeType === 1) added.push(n); },
       beforeNodeMorphed(from, to) {
+        keepLive(from, to);
         // a bound value belongs to data.json, not to the view's placeholder text
         if (from.nodeType === 1 && from.hasAttribute("data-bind") && from.dataset.bind === to.dataset?.bind) {
           if (from.localName.includes("-")) { if (from.hasAttribute("value")) to.setAttribute("value", from.getAttribute("value")); }
@@ -255,16 +282,24 @@ function morph(html, d, { into = stage, partial = false } = {}) {
   return added;
 }
 
-// Scripts in the view run once, and again whenever their text changes.
+// Scripts in the view run once, and again whenever their text changes. A classic script runs in
+// a block of its own, so its const and let never collide with its last run (var and functions
+// still reach the page, as in any script). It runs where it stands, then goes; the view keeps
+// its inert copy.
+const CLASSIC = /^(|text\/javascript|application\/javascript)$/i;
 function runScripts() {
   for (const old of stage.querySelectorAll("script")) {
-    const key = `${old.type}|${old.src}|${old.textContent}`;
+    const type = old.dataset.type ?? old.type, key = `${type}|${old.src}|${old.textContent}`;
     if (old._ran === key) continue;
+    old._ran = key;
     const s = document.createElement("script");
-    for (const a of old.attributes) s.setAttribute(a.name, a.value);
-    s.textContent = old.textContent;
-    s._ran = key;
-    old.replaceWith(s);
+    for (const a of old.attributes) if (a.name !== "type" && a.name !== "data-type") s.setAttribute(a.name, a.value);
+    if (type) s.type = type;
+    const inline = !old.src, classic = CLASSIC.test(type.trim());
+    s.textContent = inline && classic ? `{\n${old.textContent}\n}` : old.textContent;
+    old.after(s);
+    if (inline && classic) s.remove();
+    else s.onload = s.onerror = () => s.remove();
   }
 }
 

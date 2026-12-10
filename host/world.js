@@ -6,10 +6,15 @@ import { dirname, join, relative } from "node:path";
 
 // what belongs to the person and the agent, never touched by an update
 const OWN = /^(screen\/|mind\.md$|log\/|\.)/;
+// Monad's own pieces (base styles, components, skills) are served from the app, so a fix reaches
+// every world the moment Monad updates. Only the theme is copied in: it's the world's look.
+// A copy the agent puts at the same path in its world wins (and so does screen/local/).
+export const SHIPPED = /^ui\/(?!theme\.css$)/;
 
 export function openWorld(dir, template) {
   const fresh = !existsSync(join(dir, "screen", "view.html"));
-  if (fresh) cpSync(template, dir, { recursive: true, force: false, errorOnExist: false });
+  if (fresh) cpSync(template, dir, { recursive: true, force: false, errorOnExist: false,
+    filter: (src) => { const f = relative(template, src).split("\\").join("/"); return !f || !SHIPPED.test(f) || f === "ui"; } });
   mkdirSync(join(dir, ".monad"), { recursive: true });
   mkdirSync(join(dir, "log"), { recursive: true });
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -63,14 +68,15 @@ export function openWorld(dir, template) {
 }
 
 /**
- * Bring a world's own copy of Monad's files (prompt, pieces, helpers) up to date, without
+ * Bring a world's own copy of Monad's files (prompt, theme, helpers) up to date, without
  * ever overwriting what the agent or the person changed. A file is replaced only while it
  * is still exactly what Monad last installed; the record of that is .monad/template.json,
- * or for older worlds the first commit, which is the template as it was copied.
+ * or for older worlds the first commit, which is the template as it was copied. Copies of
+ * shipped pieces that older worlds hold are removed while untouched, so the app's serve.
  */
 function update(dir, template, git) {
   const recordPath = join(dir, ".monad", "template.json");
-  const files = walk(template).filter((f) => !OWN.test(f));
+  const files = walk(template).filter((f) => !OWN.test(f) && !SHIPPED.test(f));
   const hash = (paths) => paths.length ? execFileSync("git", ["hash-object", "--stdin-paths"], { input: paths.join("\n"), encoding: "utf8" }).trim().split("\n") : [];
   const now = Object.fromEntries(hash(files.map((f) => join(template, f))).map((h, i) => [files[i], h]));
 

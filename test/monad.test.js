@@ -64,6 +64,24 @@ test("an update refreshes Monad's files in a world but never what was changed th
   assert.match(execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" }), /^Monad update$/m);
 });
 
+test("Monad's own pieces leave older worlds unless the world changed them, and new worlds only get the theme", () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-legacy-"));
+  cpSync(join(here, "world"), dir, { recursive: true });       // a world born when ui/ was copied whole
+  const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" });
+  git("init", "-q", "-b", "main"); git("config", "user.name", "Monad"); git("config", "user.email", "monad@localhost");
+  git("add", "-A"); git("commit", "-q", "-m", "A new world");
+  writeFileSync(join(dir, "ui", "components", "m-stat", "m-stat.js"), "// mine");
+  openWorld(dir, join(here, "world"));
+  assert.equal(existsSync(join(dir, "ui", "base.css")), false);
+  assert.equal(existsSync(join(dir, "ui", "components", "m-clock")), false);
+  assert.equal(readFileSync(join(dir, "ui", "components", "m-stat", "m-stat.js"), "utf8"), "// mine");
+  assert.ok(existsSync(join(dir, "ui", "theme.css")));
+
+  const born = mkdtempSync(join(tmpdir(), "monad-born-"));
+  openWorld(born, join(here, "world"));
+  assert.deepEqual(execFileSync("git", ["ls-files", "ui"], { cwd: born, encoding: "utf8" }).trim().split("\n"), ["ui/theme.css"]);
+});
+
 test("after a restart the screen carries on from the version last presented", () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
   const world = openWorld(dir, join(here, "world"));

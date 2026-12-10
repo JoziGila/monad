@@ -15,7 +15,7 @@ Monad is three small parts around a stock pi agent. The agent has one verb of it
    - `connect.js` is the in-page sign-in. It drives pi's own `ModelRuntime.login`, so OAuth device codes, paste-back URLs and API keys all render as screens.
    - `claude-code.js` signs in to a Claude plan through Claude Code's own `auth login`, for pi-claude-bridge.
    - `screen.js` holds what the person sees (the last presented version plus live data) and fans it out to pages.
-   - `world.js` copies the template, keeps the log and runs git. On start it brings the world's copy of Monad's files up to date, but only files nobody has changed.
+   - `world.js` copies the template, keeps the log and runs git. Monad's own pieces (`ui/` except the theme: base styles, components, skills) are never copied; the server serves them from the app, so a fix reaches every world on restart. A world overrides one by keeping its own copy at the same path, or a component in `screen/local/`. The few files a world does own a copy of (prompt, theme, `bin/`) are brought up to date on start, but only while nobody has changed them.
    - `camera.js` is a headless page that mirrors the person's window size and theme, for the picture `present` returns.
    - `server.js` serves the page, the world's `ui/` and `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
 2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).

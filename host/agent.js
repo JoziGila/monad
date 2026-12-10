@@ -34,9 +34,14 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
   // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
   const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
 
-  // pieces are pi skills: ui/ (Monad's) and screen/local/ (the agent's own), rescanned every run
-  const skills = () => formatSkillsForPrompt(["ui", join("screen", "local")]
-    .flatMap((d) => existsSync(world.path(d)) ? loadSkillsFromDir({ dir: world.path(d), source: "world" }).skills : []), "read").trim();
+  // pieces are pi skills, rescanned every run: Monad's own (served from the app), any the world
+  // copied to change, and the agent's own in screen/local/; by name, the nearer one wins
+  const skills = () => {
+    const byName = new Map();
+    for (const dir of [join(here, "..", "world", "ui"), world.path("ui"), world.path("screen", "local")])
+      if (existsSync(dir)) for (const skill of loadSkillsFromDir({ dir, source: "world" }).skills) byName.set(skill.name, skill);
+    return formatSkillsForPrompt([...byName.values()], "read").trim();
+  };
 
   // working memory, with how fresh it is, so the agent can judge when it's due a rewrite
   const mind = () => {

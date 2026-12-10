@@ -15,6 +15,10 @@ export function bridgePath() {
   try { return dirname(require.resolve("pi-claude-bridge/package.json")); } catch { return null; }
 }
 
+// Without this the API buffers a tool's input and Claude Code hands present's html over in one
+// burst at the end, so the screen can't build up while the model writes it.
+process.env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING ??= "1";
+
 /** The Claude Code binary bundled with the Agent SDK, found the way the SDK finds it. */
 export function claudeBinary() {
   const bridge = bridgePath();

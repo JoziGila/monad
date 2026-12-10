@@ -66,6 +66,8 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
   const extension = (pi) => {
     // every run starts from the same things: the world's facts, my mind, the recent story, my pieces
     pi.on("before_agent_start", (e) => {
+      // every run thinks at Monad's level, whatever level a model switch brought with it
+      if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
       const { width, height, scheme = "dark" } = screen.viewport;
       const sections = e.systemPromptOptions.sections;
       sections.world =
@@ -193,34 +195,35 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       },
     }));
 
-    // context: only the current draft and the latest picture cost tokens
+    // context: only the current draft and the latest picture cost tokens. Earlier ones shrink to
+    // stubs, but only before the current run: the prompt cache breaks at a run's start anyway,
+    // so within a run the history stays byte-stable and every step reads it from cache.
     pi.on("context", (e) => {
+      const starts = e.messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
+      const run = starts.at(-1) ?? 0;
+      const cut = starts.length > WINDOW ? starts[starts.length - WINDOW] : 0;   // keep the last few exchanges, cut where one begins
       const calls = [];
       let lastLook = null;
-      for (const m of e.messages) {
-        if (m.role === "assistant") {
-          for (const c of m.content || []) {
-            if (c.type !== "toolCall") continue;
-            if ((VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) || (c.name === "present" && typeof c.arguments?.html === "string")) calls.push(c);
-          }
+      e.messages.forEach((m, i) => {
+        if (m.role === "assistant") for (const c of m.content || []) {
+          if (c.type !== "toolCall") continue;
+          if ((VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) || (c.name === "present" && typeof c.arguments?.html === "string")) calls.push([c, i]);
         }
         if (m.role === "toolResult" && m.toolName === "present" && m.content?.some((c) => c.type === "image")) lastLook = m;
-      }
-      // keep the last few exchanges verbatim; cut only where an exchange begins, so tool calls stay paired
-      const starts = e.messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
-      const cut = starts.length > WINDOW ? starts[starts.length - WINDOW] : 0;
-      const stale = calls.slice(0, -1);
+      });
+      const stale = new Set(calls.slice(0, -1).filter(([, i]) => i < run).map(([c]) => c));
+      const staleIds = new Set([...stale].map((c) => c.id));
       let n = 0;
-      const messages = e.messages.map((m) => {
-        if (m.role === "assistant" && stale.length) {
-          return { ...m, content: m.content.map((c) => {
-            if (!stale.includes(c) || !["write", "present"].includes(c.name)) return c;
-            n++;
-            if (c.name === "present") return { ...c, arguments: { ...c.arguments, html: `[earlier screen html, ${c.arguments.html.length} chars; superseded, see screen/view.html]` } };
-            return { ...c, arguments: { ...c.arguments, content: `[an earlier draft, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
-          }) };
+      const shrink = (c) => c.name === "present"
+        ? { ...c, arguments: { ...c.arguments, html: `[earlier screen html, ${c.arguments.html.length} chars; superseded, see screen/view.html]` } }
+        : { ...c, arguments: { ...c.arguments, content: `[an earlier draft, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
+      const messages = e.messages.map((m, i) => {
+        if (i >= run) return m;
+        if (m.role === "assistant" && m.content?.some((c) => stale.has(c) && (c.name === "write" || c.name === "present"))) {
+          n++;
+          return { ...m, content: m.content.map((c) => stale.has(c) && (c.name === "write" || c.name === "present") ? shrink(c) : c) };
         }
-        if (m.role === "toolResult" && stale.some((c) => c.id === m.toolCallId && c.name === "read")) {
+        if (m.role === "toolResult" && staleIds.has(m.toolCallId) && m.toolName === "read") {
           n++;
           return { ...m, content: [{ type: "text", text: "[an earlier read of the draft; superseded, see screen/view.html]" }] };
         }
@@ -253,7 +256,6 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".monad", "sessions")),
   }));
   await session.bindExtensions?.({});
-  if (thinking && session.model) { try { session.setThinkingLevel(thinking); } catch {} }
 
   // Resolve the model only now: extension providers (such as claude-bridge) register on bind.
   if (modelSpec) {

@@ -57,8 +57,8 @@ async function main() {
 export async function startMonad({ dir, port = 4747, model, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "world"));
   const screen = createScreen(world);
-  screen.sync();
-  const camera = createCamera({ url: () => url, screen, world });
+  screen.present();
+  const camera = createCamera({ url: () => url, screen });
 
   let state = "idle", since = 0, wake = null;
   const setState = (next, nextWake = null) => {
@@ -74,7 +74,11 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
   // Claude plans through Claude Code, when pi-claude-bridge is installed (tests pass their own list)
   const bridge = modelRuntime ? null : bridgePath();
   const all = bridge && !extensions.some((e) => e.includes("pi-claude-bridge")) ? [...extensions, bridge] : extensions;
-  agent = await createAgent({ world, screen, here, model, extensions: all, modelRuntime, onState: setState, onNotice: notice, onNeedsAuth: needsAuth });
+  agent = await createAgent({
+    world, screen, camera, here, model, extensions: all, modelRuntime,
+    onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
+    onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
+  });
   connect = createConnect({
     runtime: agent.runtime,
     session: agent.session,
@@ -88,22 +92,18 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
   });
   if (!(await connect.ready())) connect.open();
 
-  // History: the screen is a pure function of the log, so any version can be shown again.
+  // History: every presented screen is a commit, so any version can be shown again.
   const history = () => world.lastLines(10_000).filter((e) => e.type === "screen");
 
   const api = async (route, body) => {
     switch (route) {
-      case "shot": return { path: await camera.shot(body.width && body.height ? body : undefined) };
       case "size": return screen.viewport;
-      case "report": return screen.lastReport;
-      case "patch": {
+      case "patch": {         // edits the draft; present shows it
         const file = world.path("screen", "view.html");
         const next = patchById(readFileSync(file, "utf8"), body.id, body.html);
         if (next === null) throw new Error(`no element with id="${body.id}" in screen/view.html`);
         writeFileSync(file, next);
-        screen.sync();
-        const report = await screen.reportFor(screen.version);
-        return { v: screen.version, problems: report.problems };
+        return { ok: true };
       }
       case "history": return history();
       default: throw new Error(`unknown route ${route}`);
@@ -185,13 +185,13 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
   let url;
   const server = createHost({ root, world, screen, api, onPage });
 
-  // Anything that writes to screen/ or ui/ counts, not just the agent's file tools.
+  // Live parts, whoever writes them (a background script counts): data.json values,
+  // styles and pieces. view.html is the draft and waits for present.
   let timer;
   const watcher = watch([world.path("screen"), world.path("ui")], { ignoreInitial: true, awaitWriteFinish: false }).on("all", (_, path) => {
     if (/\.css$/.test(path)) return screen.broadcast({ type: "css" });
     if (/\.js$/.test(path)) return screen.broadcast({ type: "reload" });
-    clearTimeout(timer);
-    timer = setTimeout(() => screen.sync(), 30);
+    if (/data\.json$/.test(path)) { clearTimeout(timer); timer = setTimeout(() => screen.syncData(), 30); }
   });
 
   await new Promise((r) => server.listen(port, "127.0.0.1", r));

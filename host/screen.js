@@ -1,18 +1,20 @@
-// The screen: reads screen/ from disk, pushes each new version to every page,
-// and hears back how it rendered. The files are the truth; this is just the wire.
+// The screen: what the person sees. screen/view.html is the agent's draft; only `present`
+// copies it here and sends it to every page, so each change arrives whole. data.json is
+// live: values change on screen as soon as the file does. Pages report back how it rendered.
 
 import { readFileSync } from "node:fs";
 
 export function createScreen(world) {
   const pages = new Set();
   let html = "", dataText = "", data = {}, v = 0, dataError = null;
-  let viewport = { width: 1280, height: 640, window: [1440, 900] };
+  let viewport = { width: 1280, height: 640, window: [1440, 900], scheme: "dark" };
   const reports = new Map();          // version -> { promise, resolve }
   let lastReport = { v: 0, problems: [] };
   let overlay = null;                 // a system screen (sign-in) shown over the world's own
 
   const read = (f) => { try { return readFileSync(world.path("screen", f), "utf8"); } catch { return ""; } };
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
+  const live = () => ({ type: "view", v, html, data });
 
   function slot(version) {
     if (!reports.has(version)) {
@@ -24,35 +26,38 @@ export function createScreen(world) {
     return reports.get(version);
   }
 
-  /** Read screen/ and push whatever changed. Cheap enough to call after every tool. */
-  function sync() {
-    const nextHtml = read("view.html"), nextDataText = read("data.json");
-    let dataChanged = false;
-    if (nextDataText !== dataText) {
-      dataText = nextDataText;
-      try { data = nextDataText.trim() ? JSON.parse(nextDataText) : {}; dataError = null; dataChanged = true; }
-      catch (e) { dataError = `data.json is not valid JSON (${e.message}). The screen kept the last good values.`; }
-    }
-    if (nextHtml !== html) {
-      html = nextHtml; v += 1;
-      slot(v);
-      if (!overlay) broadcast({ type: "view", v, html, data });
-    } else if (dataChanged && !overlay) {
-      broadcast({ type: "data", data });
-    }
-  }
-
-  /** How a version rendered: overflow, errors, missing pieces. Waits briefly for the page. */
-  function reportFor(version) {
-    const own = [dataError].filter(Boolean);
-    if (![...pages].some((p) => !p.shot)) return Promise.resolve({ v: version, problems: own, unseen: true });
-    const timeout = new Promise((r) => setTimeout(() => r({ v: version, problems: [] }), 2500));
-    return Promise.race([slot(version).promise, timeout]).then((r) => ({ ...r, problems: [...own, ...r.problems] }));
+  /** Read data.json; true if the values changed. A broken file keeps the last good values. */
+  function readData() {
+    const next = read("data.json");
+    if (next === dataText) return false;
+    dataText = next;
+    try { data = next.trim() ? JSON.parse(next) : {}; dataError = null; return true; }
+    catch (e) { dataError = `data.json is not valid JSON (${e.message}). The screen kept the last good values.`; return false; }
   }
 
   return {
-    sync,
-    reportFor,
+    /** Show the draft: every page gets screen/view.html and data.json as they are now. */
+    present() {
+      readData();
+      html = read("view.html"); v += 1;
+      slot(v);
+      if (!overlay) broadcast(live());
+      return v;
+    },
+
+    /** data.json changed on disk: its values go out at once. */
+    syncData() {
+      if (readData() && !overlay) broadcast({ type: "data", data });
+    },
+
+    /** How a version rendered for the person: overflow, errors, missing pieces. Waits briefly. */
+    reportFor(version) {
+      const own = [dataError].filter(Boolean);
+      if (![...pages].some((p) => !p.shot)) return Promise.resolve({ v: version, problems: own, unseen: true });
+      const timeout = new Promise((r) => setTimeout(() => r({ v: version, problems: [] }), 2500));
+      return Promise.race([slot(version).promise, timeout]).then((r) => ({ ...r, problems: [...own, ...r.problems] }));
+    },
+
     get version() { return v; },
     get dataText() { return dataText; },
     get dataError() { return dataError; },
@@ -63,7 +68,7 @@ export function createScreen(world) {
 
     attach(page) {
       pages.add(page);
-      page.send(JSON.stringify(overlay ? { type: "view", v: -2, html: overlay, data: {} } : { type: "view", v, html, data }));
+      page.send(JSON.stringify(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live()));
       return () => pages.delete(page);
     },
 
@@ -77,19 +82,12 @@ export function createScreen(world) {
 
     setViewport(vp, page) { if (!page.shot && vp) viewport = vp; },
 
-    /** Show a past version without touching the files (scrubbing history). */
-    preview(snapshot) { broadcast({ type: "view", v: -1, html: snapshot.html ?? "", data: safeJson(snapshot.data) }); },
-    restoreLive() { broadcast({ type: "view", v, html, data }); },
-
     /** Show a system screen over the world's, or pass null to hand the screen back. */
     setOverlay(next) {
       overlay = next;
-      broadcast(overlay ? { type: "view", v: -2, html: overlay, data: {} } : { type: "view", v, html, data });
+      broadcast(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live());
     },
     get overlaid() { return overlay !== null; },
-
-    /** A partial view while the agent is still writing it. */
-    partial(id, partialHtml) { broadcast({ type: "partial", id, html: partialHtml }); },
   };
 }
 

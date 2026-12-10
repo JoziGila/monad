@@ -3,8 +3,10 @@
 **A chatless agent.** You talk. It keeps a living screen.
 
 Monad replaces the chat transcript with two things: a chatbox for you, and a
-fixed-viewport canvas the agent owns. The agent never answers in prose. Its only
-voice is the screen, which it edits like any other file. When you tap something
+fixed-viewport canvas the agent owns. Its words are private thought; its screen
+is how it talks. It drafts the screen as a file and presents it when it's ready,
+and each present hands back a picture of what you now see, so it can look and
+refine. When you tap something
 on that screen, the tap flows back to the agent as an event.
 
 Think of a great chief of staff keeping a briefing wall: always current, always
@@ -42,20 +44,20 @@ Skip it with `npm install --omit=optional`. Type
 
 Monad follows your system's light or dark mode.
 
-**Keys.** Type anywhere to talk. `Enter` sends, `Esc` stops the agent or closes
+**Keys.** Type anywhere to talk. `Alt T` shows the agent's inner voice, faintly. `Enter` sends, `Esc` stops the agent or closes
 a zoomed card. `Alt ←` / `Alt →` scrub through every screen the agent has made.
 
 ## The idea in one paragraph
 
 Monad runs a stock [pi](https://github.com/badlogic/pi-mono) agent inside a
-single folder. The agent edits `screen/view.html` with ordinary file tools; the
-host morphs each change into a live page without ever blanking it, and records
-every version. Prebuilt UI pieces are plain web components in a folder the agent
-can search, import or fork. Interactions come back as typed events through a few
-HTML attributes. No new agent tools, and one rule:
+single folder. The agent drafts `screen/view.html` with ordinary file tools, and
+one tool of its own, `present`, shows it. The page morphs to the new version
+without ever blanking, and the agent gets back a picture of what you see.
+Prebuilt UI pieces are plain web components the agent can use, fork or ignore.
+Interactions come back as typed events through a few HTML attributes.
 
-**Every screen is a commit.** The world folder is a git repo the host commits
-after each turn, so any past screen can be scrubbed back to, diffed or branched.
+**Every screen is a commit.** The world folder is a git repo, and each present
+is a commit, so any past screen can be scrubbed back to, diffed or branched.
 
 ## The agent's world
 
@@ -77,7 +79,7 @@ world/
     shadcn/          SKILL.md: shadcn-in-plain-HTML markup reference
     components/      optional pieces as pi skills: m-chart/, m-stat/, m-table/, m-timeline/ ...
   bin/
-    screen           screen shot | patch <id> | size | report | history
+    screen           patch <id> | size | history
 ```
 
 The screen speaks shadcn/ui in plain HTML ([Basecoat](https://basecoatui.com)

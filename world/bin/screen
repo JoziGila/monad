@@ -1,14 +1,12 @@
 #!/usr/bin/env node
-// screen: the agent's helper for its own screen. Talks to the Monad host.
+// screen: small helpers for the screen. Talks to the Monad host. (Showing it is `present`.)
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
-const HELP = `screen: your helper for the screen
-  screen shot [WxH]    save a PNG of the screen as the person sees it; prints its path (read it to look)
-  screen patch <id>    replace the element with that id in view.html with HTML from stdin
-  screen size          the stage size in px
-  screen report        how the current version rendered (overflow, errors)
-  screen history       every committed version: time and git commit (git show <commit>:screen/view.html)`;
+const HELP = `screen: helpers for your screen (present is how you show it)
+  screen patch <id>    replace the element with that id in the draft view.html with HTML from stdin
+  screen size          the stage size in px, and light or dark
+  screen history       every presented version: time and git commit (git show <commit>:screen/view.html)`;
 
 const world = join(__dirname, "..");
 let host;
@@ -26,20 +24,13 @@ const stdin = () => new Promise((r) => { let s = ""; process.stdin.on("data", (c
 (async () => {
   const [cmd, arg] = process.argv.slice(2);
   switch (cmd) {
-    case "shot": {
-      const m = /^(\d+)x(\d+)$/.exec(arg || "");
-      const out = await call("shot", m ? { width: +m[1], height: +m[2] } : {});
-      console.log(out.path);
-      break;
-    }
     case "patch": {
       if (!arg) { console.error("screen patch <id> < file"); process.exit(1); }
-      const out = await call("patch", { id: arg, html: (await stdin()).trim() });
-      console.log(out.problems?.length ? out.problems.join("\n") : `ok (v${out.v})`);
+      await call("patch", { id: arg, html: (await stdin()).trim() });
+      console.log("ok (in the draft; present to show it)");
       break;
     }
-    case "size": { const s = await call("size"); console.log(`${s.width}x${s.height}`); break; }
-    case "report": { const r = await call("report"); console.log(r.problems?.length ? r.problems.join("\n") : `v${r.v}: renders cleanly`); break; }
+    case "size": { const s = await call("size"); console.log(`${s.width}x${s.height} ${s.scheme ?? "dark"}`); break; }
     case "history": { for (const e of await call("history")) console.log(`${e.at}  v${e.v}  ${e.commit}`); break; }
     default: console.log(HELP);
   }

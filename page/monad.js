@@ -12,7 +12,6 @@ const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
 const KEEP = new Set(["data-changed", "data-entering", "aria-busy"]);
 
 let ws, backoff = 400, version = 0, data = {}, state = "offline";
-let stream = null;                 // { id, mode } while the agent is writing a new view
 const problems = [];               // errors gathered between renders
 
 if (SHOT) document.documentElement.dataset.shot = "";
@@ -30,7 +29,6 @@ const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 function receive(msg) {
   switch (msg.type) {
     case "view": return render(msg.html, { v: msg.v, data: msg.data });
-    case "partial": return partial(msg.id, msg.html);
     case "data": return bind(msg.data);
     case "state": return presence(msg.state, msg.since, msg.wake);
     case "said": return say(msg.text, "you");
@@ -38,14 +36,15 @@ function receive(msg) {
     case "css": return refreshCss();
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
+    case "thought": return thought(msg.text);
   }
 }
 
 // ---------------------------------------------------------------- render
 
-function render(html, { v, data: d, streaming = false, keep = false } = {}) {
+function render(html, { v, data: d, keep = false } = {}) {
   const first = !stage.hasChildNodes();
-  const before = first || streaming ? null : positions();
+  const before = first ? null : positions();
   const added = [], changed = new Set();
 
   Idiomorph.morph(stage, html, {
@@ -67,7 +66,7 @@ function render(html, { v, data: d, streaming = false, keep = false } = {}) {
       },
       beforeNodeRemoved(n) {
         if (keep) return false;
-        if (!streaming && !first) ghost(n);
+        if (!first) ghost(n);
         return true;
       },
       beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && KEEP.has(name)),
@@ -81,31 +80,18 @@ function render(html, { v, data: d, streaming = false, keep = false } = {}) {
   autoload();
   if (!reduced) {
     if (before) glide(before);
-    enter(added, first ? 60 : streaming ? 0 : 45);
-    if (!streaming && v >= 0 && changed.size && changed.size <= 12) for (const el of changed) mark(el);
+    enter(added, first ? 60 : 45);
+    if (v >= 0 && changed.size && changed.size <= 12) for (const el of changed) mark(el);
   }
   if (zoomed && !zoomed.src.isConnected) closeZoom(true);
   if (v !== -1 && past) scrubbed({ live: true });
   if (v !== undefined) {
-    version = v; stream = null;
+    version = v;
     for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
     runScripts();
     fire("view", v);
     settle(v);
   }
-}
-
-// While the agent writes a brand new screen, let it draw itself as it streams.
-// Revisions of the current screen wait for the finished file instead.
-function partial(id, html) {
-  if (stream?.id !== id) {
-    const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]);
-    if (ids.length === 0 && html.length < 300) return;      // not enough to decide yet
-    const shared = ids.some((x) => document.getElementById(x) && stage.contains(document.getElementById(x)));
-    const empty = !stage.querySelector(":scope > :not(m-empty)");
-    stream = { id, mode: shared && !empty ? "wait" : "draw" };
-  }
-  if (stream.mode === "draw") render(html, { streaming: true });
 }
 
 // Scripts in the view run once, and again whenever their text changes.
@@ -502,8 +488,30 @@ function scrubbed(msg) {
   } else if (caption.dataset.kind === "info-hold") fadeCaption(0);
 }
 
+// The inner voice: the agent's plain text is private thought. Alt+T (or ?thoughts) shows the
+// latest one faintly at the edge, for the curious; it never takes part in the screen.
+const thoughtEl = $("#thought");
+let thoughtsOn = new URLSearchParams(location.search).has("thoughts") || localStorage.getItem("monad.thoughts") === "1";
+let thoughtTimer;
+function thought(text) {
+  if (!thoughtsOn || SHOT) return;
+  thoughtEl.textContent = text;
+  thoughtEl.hidden = false;
+  thoughtEl.removeAttribute("data-fading");
+  clearTimeout(thoughtTimer);
+  thoughtTimer = setTimeout(() => thoughtEl.setAttribute("data-fading", ""), 12000);
+}
+
 // Typing anywhere talks to Monad, unless you are typing into the screen.
 addEventListener("keydown", (e) => {
+  if (e.altKey && e.code === "KeyT") {
+    e.preventDefault();
+    thoughtsOn = !thoughtsOn;
+    localStorage.setItem("monad.thoughts", thoughtsOn ? "1" : "0");
+    if (!thoughtsOn) thoughtEl.hidden = true;
+    say(thoughtsOn ? "Showing Monad's inner voice · Alt T to hide" : "Inner voice hidden", "info");
+    return;
+  }
   if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !input.value) {
     e.preventDefault();
     return send({ type: "scrub", step: e.key === "ArrowLeft" ? -1 : 1 });

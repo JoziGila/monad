@@ -1,20 +1,18 @@
 // The camera: a headless browser that looks at the screen exactly as the person does (their
-// window size, their light or dark), so the agent sees what it drew. It stays open as one
-// more page on the screen, so a look is a wait and a screenshot, not a page load.
-// Playwright is optional and loaded on first use; without it the agent simply works blind.
+// window size, their light or dark), so every present hands the agent a picture of what it
+// said. It stays open as one more page on the screen, so a look is a wait and a screenshot.
+// Playwright is optional and loaded on first use; without it the agent works from the report.
 
-import { mkdirSync } from "node:fs";
-
-export function createCamera({ url, screen, world }) {
-  let browser, page, setup = "";
+export function createCamera({ url, screen }) {
+  let browser, page, setup = "", blind = false;
 
   async function open() {
     if (page) return page;
     let chromium;
     try { ({ chromium } = await import("playwright")); }
-    catch { throw new Error("screen shot needs Playwright: run `npm i playwright && npx playwright install chromium` in the Monad folder"); }
+    catch { throw new Error("seeing the screen needs Playwright: run `npm i playwright && npx playwright install chromium` in the Monad folder"); }
     try { browser = await chromium.launch(); }
-    catch (e) { throw new Error(`screen shot needs Chromium: run \`npx playwright install chromium\` (${String(e.message).split("\n")[0]})`); }
+    catch (e) { throw new Error(`seeing the screen needs Chromium: run \`npx playwright install chromium\` (${String(e.message).split("\n")[0]})`); }
     page = await browser.newPage({ deviceScaleFactor: 1 });
     return page;
   }
@@ -37,13 +35,13 @@ export function createCamera({ url, screen, world }) {
   }
 
   return {
-    /** Save a png of the screen, for bin/screen shot. */
-    async shot(size) {
-      const p = await aim(size);
-      mkdirSync(world.path(".monad", "shots"), { recursive: true });
-      const path = world.path(".monad", "shots", `v${screen.version}.png`);
-      await p.screenshot({ path });
-      return path;
+    /** The screen as a picture for the model, or null when there is no camera. */
+    async look() {
+      if (blind) return null;
+      try {
+        const p = await aim();
+        return { type: "image", data: (await p.screenshot({ type: "jpeg", quality: 80 })).toString("base64"), mimeType: "image/jpeg" };
+      } catch { blind = true; return null; }     // no Playwright or no Chromium: the agent works from the report alone
     },
 
     async close() { await browser?.close().catch(() => {}); },

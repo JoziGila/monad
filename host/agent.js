@@ -1,12 +1,13 @@
 // The agent: a stock pi session with the world as its working directory, plus one small
-// extension. Its one tool of its own is `done`. Everything else is listening:
-//   1. feedback  every tool call that changes screen/ is answered with how it rendered
-//   2. streaming a new view.html draws itself on the page while it is being written
-//   3. voice     tools only: the provider is asked to always call a tool, `done` ends the
-//                turn (and can set a wake-up), and a run that still ends in prose and
-//                leaves the screen untouched is sent back once
-//   4. context   past copies of the screen shrink to stubs, only recent exchanges stay,
-//                and compaction keeps the agent's own mind.md instead of a summary
+// extension that gives it one verb of its own, `present`. Text is thought; present is speech.
+//   present   screen/view.html is a private draft until the agent presents it. Presenting shows
+//             it to the person whole, hands back what they now see (a picture at their window
+//             and theme, plus anything cut off or broken), and commits it as a version. The
+//             agent refines by presenting again, and its turn ends when it stops calling tools.
+//   thought   plain text is the agent's inner voice: it stays in its context and in the log,
+//             and never reaches the person. A turn that ends without presenting is nudged once.
+//   context   past copies of the screen and past pictures shrink to stubs, only recent
+//             exchanges stay, and compaction keeps the agent's own mind.md instead of a summary
 
 import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,13 +18,14 @@ import {
 import { Type } from "typebox";
 
 const VIEW = /(^|\/)screen\/view\.html$/;
+const DATA = /(^|\/)screen\/data\.json$/;
 const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
-const GUARD = "That reply was text, and the person cannot see text. Put it on the screen, then call done.";
+const NUDGE = "Nothing reached them this turn; your words are private. If the screen should change, present it. If not, you can stop.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 
-export async function createAgent({ world, screen, here, model: modelSpec, modelRuntime, extensions = [], onState, onNotice, onNeedsAuth = () => {} }) {
+export async function createAgent({ world, screen, camera, here, model: modelSpec, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
   const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
 
@@ -45,9 +47,9 @@ export async function createAgent({ world, screen, here, model: modelSpec, model
   };
 
   let cycle = freshCycle();
-  function freshCycle() { return { spoke: false, drew: false, guarded: false, done: false, problems: false, trigger: "" }; }
+  function freshCycle() { return { presented: false, nudged: false, trigger: "" }; }
 
-  // a wake-up the agent asked for with done; survives restarts in .monad/wake.json
+  // a wake-up the agent asked for when presenting; survives restarts in .monad/wake.json
   const wakeFile = world.path(".monad", "wake.json");
   let wake = null, wakeTimer = null;
   const setWake = (next) => {
@@ -56,99 +58,90 @@ export async function createAgent({ world, screen, here, model: modelSpec, model
     else rmSync(wakeFile, { force: true });
   };
   let fireWake = () => {};
+  let session;
 
   const extension = (pi) => {
     // every run starts from the same things: the world's facts, my mind, the recent story, my pieces
     pi.on("before_agent_start", (e) => {
-      const { width, height } = screen.viewport;
-      const now = new Date();
+      const { width, height, scheme = "dark" } = screen.viewport;
       const sections = e.systemPromptOptions.sections;
       sections.world =
-        `Stage: ${width}×${height} px (the person's window; it can change), ${screen.viewport.scheme ?? "dark"} mode (follows their system; use the theme tokens and both work). ` +
-        `Now: ${now.toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`;
+        `Stage: ${width}×${height} px in ${scheme} mode (their window and system theme; both can change). ` +
+        `Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
+        `They see screen v${screen.version}.`;
       sections.mind = mind();
       sections.recent = world.lastLines(14).map(line).join("\n") || "(nothing yet)";
       sections.skills = skills();
     });
 
-    // 1. feedback: the file system answers, and so does the screen
-    const marks = new Map();
-    pi.on("tool_execution_start", (e) => { marks.set(e.toolCallId, { v: screen.version, data: screen.dataText }); });
-    pi.on("tool_result", async (e) => {
-      const before = marks.get(e.toolCallId) ?? { v: screen.version, data: screen.dataText };
-      marks.delete(e.toolCallId);
-      screen.sync();
-      const viewChanged = screen.version !== before.v;
-      if (!viewChanged && screen.dataText === before.data) return;
-      cycle.drew = true;
-      const report = viewChanged ? await screen.reportFor(screen.version) : { v: screen.version, problems: [screen.dataError].filter(Boolean) };
-      cycle.problems = report.problems.length > 0;
-      if (!cycle.problems) return;
-      return { content: [...e.content, { type: "text", text: `\n[screen v${report.v}] ` + report.problems.join("\n") }] };
+    // speech: the one way anything reaches the person
+    pi.registerTool({
+      name: "present",
+      label: "Present",
+      description:
+        "Show the person screen/view.html as it is now; until then it is your private draft. " +
+        "Returns what they now see: a picture at their window size and theme, and anything cut off or broken. " +
+        "Present again to refine. Optionally ask to be woken later, without them asking.",
+      promptSnippet: "Show the draft screen to the person and see what they see",
+      executionMode: "sequential",   // a write in the same batch lands first
+      parameters: Type.Object({
+        wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Come back to this after so many minutes: a countdown ending, a price to recheck, a nudge you promised." })),
+        why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
+      }),
+      async execute(_id, params) {
+        cycle.presented = true;
+        const v = screen.present();
+        const report = await screen.reportFor(v);
+        const commit = world.commit(cycle.trigger || `v${v}`) ?? world.head();
+        world.log({ type: "screen", v, commit });
+        pi.appendEntry("monad_screen", { v, commit });      // pi's tree can replay the screen too
+
+        const minutes = Number(params.wake_in_minutes);
+        if (minutes > 0) setWake({ at: Date.now() + Math.min(minutes, MAX_WAKE) * 60_000, why: String(params.why || "").slice(0, 300) });
+
+        const { width, height, scheme = "dark" } = screen.viewport;
+        const lines = [report.unseen
+          ? `v${v} is up, but Monad isn't open right now; they'll see it when they come back.`
+          : `They now see v${v} (${width}×${height}, ${scheme}).`];
+        lines.push(...report.problems);
+        if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
+        if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
+        const picture = !report.unseen && session?.model?.input?.includes("image") ? await camera?.look() : null;
+        return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
+      },
     });
 
-    // 2. streaming: a full write of view.html draws itself while it streams
-    let last = 0;
-    pi.on("message_update", (e) => {
-      const a = e.assistantMessageEvent;
-      if (a.type !== "toolcall_delta") return;
-      const call = a.partial.content[a.contentIndex];
-      if (call?.name !== "write" || !VIEW.test(call.arguments?.path || "")) return;
-      const now = Date.now();
-      if (now - last < 50) return;
-      last = now;
-      const text = call.arguments.content || "";
-      const cut = text.lastIndexOf(">");
-      if (cut > 0) screen.partial(call.id, text.slice(0, cut + 1));
+    // data.json is live; a broken edit is worth knowing about at once
+    pi.on("tool_result", (e) => {
+      if (!["write", "edit"].includes(e.toolName) || !DATA.test(e.input?.path || "")) return;
+      screen.syncData();
+      if (screen.dataError) return { content: [...e.content, { type: "text", text: `\n${screen.dataError}` }] };
     });
 
+    // thought: kept, logged, never shown (unless the person opens the inner-voice view)
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
-      if (m.content?.some((c) => c.type === "text" && c.text.trim().length > 2)) cycle.spoke = true;
+      const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+      if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
       if (m.stopReason === "error" && m.errorMessage) {
         if (AUTH.test(m.errorMessage)) onNeedsAuth(m.errorMessage);
         else onNotice({ level: "error", text: friendly(m.errorMessage) });
       }
     });
 
-    // 3. voice: tools only. `done` ends a turn; the provider is asked to always call a tool.
-    pi.registerTool({
-      name: "done",
-      label: "Done",
-      description: "End your turn once the screen says what you mean. Optionally be woken later, on your own, to keep something current.",
-      promptSnippet: "End the turn; optionally wake yourself later",
-      parameters: Type.Object({
-        wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Wake me after this many minutes, without the person asking." })),
-        why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
-      }),
-      async execute(_id, params) {
-        cycle.done = true;
-        const minutes = Number(params.wake_in_minutes);
-        if (minutes > 0) setWake({ at: Date.now() + Math.min(minutes, MAX_WAKE) * 60_000, why: String(params.why || "").slice(0, 300) });
-        onState("idle", wake);
-        return { content: [{ type: "text", text: wake ? `ok, waking at ${clock(wake.at)}` : "ok" }], details: params, terminate: true };
-      },
-    });
-    pi.on("before_provider_request", (e, ctx) => requireTool(e.payload, ctx.model?.api));
-
-    // the backstop, for providers that can't be required to call a tool (Anthropic while thinking)
+    // a turn that never presented gets one gentle reminder
     pi.on("agent_before_settle", (e) => {
-      if (!cycle.spoke || cycle.drew || cycle.guarded || cycle.done) return;
-      cycle.guarded = true;
+      if (cycle.presented || cycle.nudged || !cycle.trigger) return;
+      cycle.nudged = true;
       return {
-        entries: [...e.entries, { type: "custom_message", customType: "monad_guard", content: GUARD, display: false }],
+        entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content: NUDGE, display: false }],
         continue: true,
       };
     });
 
-    pi.on("agent_settled", async () => {
-      screen.sync();
-      const commit = world.commit(cycle.trigger || "screen");
-      if (commit) {
-        world.log({ type: "screen", v: screen.version, commit });
-        pi.appendEntry("monad_screen", { v: screen.version, commit });   // pi's tree can replay the screen too
-      }
+    pi.on("agent_settled", () => {
+      world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
       cycle = freshCycle();
       onState("idle", wake);
     });
@@ -162,32 +155,36 @@ export async function createAgent({ world, screen, here, model: modelSpec, model
       },
     }));
 
-    // 4. context: only the current screen costs tokens
+    // context: only the current draft and the latest picture cost tokens
     pi.on("context", (e) => {
-      const ids = new Set(), calls = [];
+      const calls = [];
+      let lastLook = null;
       for (const m of e.messages) {
-        if (m.role !== "assistant") continue;
-        for (const c of m.content || []) {
-          if (c.type === "toolCall" && VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) calls.push(c);
+        if (m.role === "assistant") {
+          for (const c of m.content || []) if (c.type === "toolCall" && VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) calls.push(c);
         }
+        if (m.role === "toolResult" && m.toolName === "present" && m.content?.some((c) => c.type === "image")) lastLook = m;
       }
-      // keep the last few exchanges verbatim; cut only where a person spoke, so tool calls stay paired
+      // keep the last few exchanges verbatim; cut only where an exchange begins, so tool calls stay paired
       const starts = e.messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
       const cut = starts.length > WINDOW ? starts[starts.length - WINDOW] : 0;
       const stale = calls.slice(0, -1);
-      if (!stale.length && !cut) return;
       let n = 0;
       const messages = e.messages.map((m) => {
-        if (m.role === "assistant") {
+        if (m.role === "assistant" && stale.length) {
           return { ...m, content: m.content.map((c) => {
             if (!stale.includes(c) || c.name !== "write") return c;
-            n++; ids.add(c.id);
-            return { ...c, arguments: { ...c.arguments, content: `[an earlier screen, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
+            n++;
+            return { ...c, arguments: { ...c.arguments, content: `[an earlier draft, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
           }) };
         }
         if (m.role === "toolResult" && stale.some((c) => c.id === m.toolCallId && c.name === "read")) {
           n++;
-          return { ...m, content: [{ type: "text", text: "[an earlier read of the screen; superseded, see screen/view.html]" }] };
+          return { ...m, content: [{ type: "text", text: "[an earlier read of the draft; superseded, see screen/view.html]" }] };
+        }
+        if (m.role === "toolResult" && m.toolName === "present" && m !== lastLook && m.content?.some((c) => c.type === "image")) {
+          n++;
+          return { ...m, content: [...m.content.filter((c) => c.type !== "image"), { type: "text", text: "[picture of an earlier version]" }] };
         }
         return m;
       });
@@ -213,15 +210,14 @@ export async function createAgent({ world, screen, here, model: modelSpec, model
     if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
   }
 
-  const sessionDir = world.path(".monad", "sessions");
-  const { session } = await createAgentSession({
+  ({ session } = await createAgentSession({
     cwd: world.dir, agentDir,
     model,
     modelRuntime: runtime,
     resourceLoader: loader,
-    tools: ["read", "bash", "edit", "write", "done"],
-    sessionManager: SessionManager.continueRecent(world.dir, sessionDir),
-  });
+    tools: ["read", "bash", "edit", "write", "present"],
+    sessionManager: SessionManager.continueRecent(world.dir, world.path(".monad", "sessions")),
+  }));
   await session.bindExtensions?.({});
 
   // pi's own session file is the full transcript; link it into the world so the agent can grep it
@@ -230,15 +226,6 @@ export async function createAgent({ world, screen, here, model: modelSpec, model
     const link = world.path("log", "session.jsonl");
     try { rmSync(link, { force: true }); symlinkSync(file, link); } catch {}
   }
-
-  // `done` ends the turn even beside other tool calls in the same batch (pi stops a batch
-  // only when every call in it asks to), unless the screen just reported a problem to fix
-  const after = session.agent.afterToolCall;
-  session.agent.afterToolCall = async (context, signal) => {
-    const result = await after?.(context, signal);
-    const done = context.assistantMessage.content.some((c) => c.type === "toolCall" && c.name === "done");
-    return done && !cycle.problems ? { ...result, terminate: true } : result;
-  };
 
   session.subscribe((e) => { if (e.type === "agent_start") { if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
 
@@ -300,32 +287,6 @@ export async function createAgent({ world, screen, here, model: modelSpec, model
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/**
- * Ask the provider to always call a tool, so the agent's only voice is the screen.
- * Each API spells it differently; Anthropic refuses it while thinking, so there the guard does the job.
- */
-export function requireTool(payload, api = "") {
-  if (!payload || typeof payload !== "object") return;
-  const p = /** @type {any} */ (payload);
-  if (api === "anthropic-messages" || api === "bedrock-converse-stream") {
-    if (!p.tools?.length && !p.toolConfig) return;
-    if (p.thinking && p.thinking.type !== "disabled") return;
-    if (p.additionalModelRequestFields?.thinking) return;
-    return api === "anthropic-messages" ? { ...p, tool_choice: { type: "any" } } : { ...p, toolConfig: { ...p.toolConfig, toolChoice: { any: {} } } };
-  }
-  if (/^(openai|azure-openai)/.test(api) || api === "mistral-conversations") {
-    if (!p.tools?.length) return;
-    return api === "mistral-conversations" ? { ...p, toolChoice: "required" } : { ...p, tool_choice: "required" };
-  }
-  if (api === "google-interactions") {
-    if (!p.tools?.length) return;
-    return { ...p, generation_config: { ...p.generation_config, tool_choice: "any" } };
-  }
-  if (/^google/.test(api) && p.config?.tools?.length) {
-    return { ...p, config: { ...p.config, toolConfig: { functionCallingConfig: { mode: "ANY" } } } };
-  }
-}
-
 /** One log entry as a short line for the prompt. */
 function line(e) {
   const t = new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -334,6 +295,7 @@ function line(e) {
   if (e.type === "screen") return `${t} screen v${e.v} (${e.commit})`;
   if (e.type === "window") return `${t} their window became ${e.size}`;
   if (e.type === "wake") return `${t} you woke${e.why ? `: ${e.why}` : ""}`;
+  if (e.type === "thought") return `${t} you thought: ${e.text.replace(/\s+/g, " ").slice(0, 160)}`;
   return `${t} ${e.type}`;
 }
 

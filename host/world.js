@@ -46,6 +46,9 @@ export function openWorld(dir, template) {
       return git("rev-parse", "--short", "HEAD");
     },
 
+    /** The current commit, short. */
+    head() { try { return git("rev-parse", "--short", "HEAD"); } catch { return null; } },
+
     /** The screen as it was at a commit. */
     screenAt(commit) {
       const show = (f) => { try { return git("show", `${commit}:screen/${f}`); } catch { return null; } };

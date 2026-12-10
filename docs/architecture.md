@@ -87,7 +87,7 @@ screen deserves a different layout.
 | --- | --- |
 | Agent | pi coding agent SDK 1.9: tools `read`, `bash`, `edit`, `write`, `present` |
 | Models | anything pi supports; sign-in on the page via pi's providers, Claude plans via pi-claude-bridge |
-| Look | shadcn/ui as plain HTML ([Basecoat](https://basecoatui.com), MIT), `@tailwindcss/browser`, Geist |
+| Look | shadcn/ui as plain HTML ([Basecoat](https://basecoatui.com), MIT), `@tailwindcss/browser`, Geist, [Lucide](https://lucide.dev) icons (ISC) as `<m-icon>` |
 | Morph | Idiomorph inside a stage-scoped view transition |
 | Components | optional vanilla custom elements as pi skills, autoloaded from `ui/components/` or `screen/local/` |
 | Versions | git in the world folder, one commit per present |

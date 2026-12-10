@@ -6,6 +6,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
 import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
+import { iconSvg, nearbyIcons } from "./icons.js";
 
 const require = createRequire(import.meta.url);
 const TYPES = {
@@ -52,6 +53,13 @@ export function createHost({ root, world, screen, api, onPage }) {
     }
     if (p === "/" || p === "/index.html") return file(res, join(root, "page", "index.html"));
     if (vendor[p]) return file(res, vendor[p], "max-age=86400");
+    const icon = /^\/icons\/([a-z0-9-]+)\.svg$/.exec(p);
+    if (icon) {
+      const svg = iconSvg(icon[1]);
+      if (!svg) { res.writeHead(404, { "content-type": "text/plain" }).end(`no icon "${icon[1]}"; nearest: ${nearbyIcons(icon[1]).join(", ")}`); return; }
+      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }).end(svg);
+      return;
+    }
     const comp = /^\/components\/(m-[a-z0-9-]+)\.js$/.exec(p);
     if (comp) {
       const n = comp[1], at = [["screen", "local", n, `${n}.js`], ["screen", "local", `${n}.js`], ["ui", "components", n, `${n}.js`]];

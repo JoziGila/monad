@@ -91,7 +91,7 @@ world/
 ```
 
 The screen speaks shadcn/ui in plain HTML ([Basecoat](https://basecoatui.com)
-classes, live Tailwind, Geist type), so it looks like a Vercel product by
+classes, live Tailwind, Geist type, Lucide icons), so it looks like a Vercel product by
 default. Prebuilt pieces are optional pi skills: the agent sees a one-line list
 and reads one only when it wants it, and it can write any HTML, CSS or script it
 likes. Only the last few exchanges stay in the model's context; what matters

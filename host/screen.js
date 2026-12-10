@@ -4,6 +4,7 @@
 // data.json is live: values change on screen as soon as the file does. Pages report back how
 // it rendered.
 
+import { iconProblems } from "./icons.js";
 import { readFileSync } from "node:fs";
 
 export function createScreen(world) {
@@ -95,7 +96,7 @@ export function createScreen(world) {
 
     /** How a version rendered for the person: overflow, errors, missing pieces. Waits briefly. */
     reportFor(version) {
-      const own = [dataError].filter(Boolean);
+      const own = [dataError, ...iconProblems(html)].filter(Boolean);
       if (![...pages].some((p) => !p.shot)) return Promise.resolve({ v: version, problems: own, unseen: true });
       const timeout = new Promise((r) => setTimeout(() => r({ v: version, problems: [] }), 2500));
       return Promise.race([slot(version).promise, timeout]).then((r) => ({ ...r, problems: [...own, ...r.problems] }));

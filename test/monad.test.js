@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { patchById, createScreen } from "../host/screen.js";
 import { openWorld } from "../host/world.js";
+import { iconSvg, iconProblems } from "../host/icons.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
@@ -22,6 +23,15 @@ test("patchById replaces one element and keeps the rest byte for byte", () => {
   assert.equal(patchById(src, "a", `<b id="a">new</b>`), `<main>\n  <b id="a">new</b>\n  <p id="b">keep</p>\n  <img id="c" src="1.png">\n</main>`);
   assert.equal(patchById(src, "c", `<img id="c" src="2.png">`).includes(`src="2.png"`), true);
   assert.equal(patchById(src, "nope", "x"), null);
+});
+
+test("icons are Lucide by name, and a wrong name comes back with the nearest real ones", () => {
+  assert.match(iconSvg("calendar"), /^<svg [^>]*viewBox="0 0 24 24"[^>]*>.*currentColor/);
+  assert.ok(iconSvg("check-circle"), "aliases resolve");
+  assert.equal(iconSvg("../etc/passwd"), null);
+  const [problem, ...rest] = iconProblems('<m-icon name="calender"></m-icon> <m-icon name="sun"></m-icon>');
+  assert.equal(rest.length, 0);
+  assert.match(problem, /calender.*nearest: calendar/);
 });
 
 test("a world keeps an append-only log and versions its screen", () => {

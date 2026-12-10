@@ -13,9 +13,9 @@ Variants are attributes: `data-variant`, `data-size`.
 
 ```html
 <!-- buttons: default (solid), secondary, outline, ghost, link, destructive; sizes xs sm lg icon -->
-<button class="btn">Book</button>
+<button class="btn"><m-icon name="plane"></m-icon>Book</button>
 <button class="btn" data-variant="outline" data-size="sm">Later</button>
-<button class="btn" data-variant="ghost" data-size="icon" aria-label="More">⋯</button>
+<button class="btn" data-variant="ghost" data-size="icon" aria-label="More"><m-icon name="ellipsis"></m-icon></button>
 
 <!-- badge: default, secondary, outline, destructive -->
 <span class="badge" data-variant="outline">Draft</span>
@@ -30,14 +30,14 @@ Variants are attributes: `data-variant`, `data-size`.
 <!-- item: a row with media, text and actions; variants outline, muted; sizes sm xs -->
 <div class="item-group">
   <a class="item" data-variant="outline" href="#" data-action="open" data-target="ua88">
-    <figure>✈</figure>
+    <figure><m-icon name="plane-takeoff"></m-icon></figure>
     <section><h3>UA 88</h3><p>Departs 09:15 · gate 14</p></section>
     <aside><span class="badge">€412</span></aside>
   </a>
 </div>
 
 <!-- alert: default, destructive -->
-<div class="alert" data-variant="destructive"><h2>Payment failed</h2><section>Card ending 4242 was declined.</section></div>
+<div class="alert" data-variant="destructive"><m-icon name="circle-alert"></m-icon><h2>Payment failed</h2><section>Card ending 4242 was declined.</section></div>
 
 <!-- table -->
 <div class="table-container"><table class="table">
@@ -56,7 +56,7 @@ Variants are attributes: `data-variant`, `data-size`.
 </div>
 
 <!-- empty state -->
-<div class="empty"><header><figure>☀</figure><h2>Nothing due</h2><p>Your afternoon is free.</p></header></div>
+<div class="empty"><header><figure><m-icon name="sun"></m-icon></figure><h2>Nothing due</h2><p>Your afternoon is free.</p></header></div>
 
 <!-- form controls -->
 <div class="grid gap-2"><label class="label" for="e">Email</label><input class="input" id="e" name="email" type="email"></div>

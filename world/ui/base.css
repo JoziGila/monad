@@ -12,6 +12,8 @@
       -webkit-font-smoothing: antialiased;
     }
 
+    *, ::before, ::after { border-color: var(--border); }   /* shadcn's default: hairlines, never currentColor */
+
     h1 { font-size: 2.75em; font-weight: 600; letter-spacing: -0.045em; line-height: 1.05; text-wrap: balance; }
     h2 { font-size: 1.875em; font-weight: 600; letter-spacing: -0.035em; line-height: 1.12; text-wrap: balance; }
     h3 { font-size: 1.125em; font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; }
@@ -117,6 +119,23 @@
   .card > table :is(th, td):first-child { padding-left: var(--inset); }
   .card > table :is(th, td):last-child { padding-right: var(--inset); }
   .card > :is(header, footer) :is(p, h2, h3) { max-width: none; }
+
+  /* titles inside shadcn pieces keep the piece's size, not the page's heading scale */
+  :is(.alert, .item, .empty, .dialog, .popover) :is(h2, h3, h4) { font-size: inherit; letter-spacing: normal; line-height: inherit; }
+  .alert > :is(h2, h3, h4) { font-weight: 500; }
+
+  /* <m-icon> sits where shadcn puts an svg: in buttons, badges, alerts, items and empty states */
+  :is(.btn, .item > figure) m-icon:not([class*="size-"]) { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); vertical-align: 0; }
+  .badge > m-icon { width: calc(var(--spacing) * 3); height: calc(var(--spacing) * 3); }
+  .alert:has(> m-icon) { grid-template-columns: auto 1fr; column-gap: calc(var(--spacing) * 2.5); }
+  .alert > m-icon { grid-row: span 2; translate: 0 calc(var(--spacing) * 0.5); }
+  .alert > m-icon:not([class*="size-"]) { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); }
+  .alert > m-icon ~ :is(h2, h3, h4, h5, h6, strong, [data-title]) { grid-column-start: 2; }
+  .empty figure:has(> m-icon:only-child) {
+    display: flex; width: calc(var(--spacing) * 10); height: calc(var(--spacing) * 10); flex-shrink: 0; align-items: center;
+    justify-content: center; border-radius: var(--radius-lg); background-color: var(--muted); color: var(--foreground);
+  }
+  .empty figure > m-icon:only-child:not([class*="size-"]) { width: calc(var(--spacing) * 6); height: calc(var(--spacing) * 6); }
 }
 
 @keyframes m-changed {

@@ -153,6 +153,18 @@ committed:
 echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/world/.monad/env
 ```
 
+**MCP servers.** The agent calls MCP servers from its shell with `bin/mcp`, and
+each server appears to it as a skill with its notes and tools. List them in the
+world's `.monad/mcp.json` in the usual shape; `${VAR}` is filled from the
+environment, so tokens stay in `.monad/env`:
+
+```json
+{ "mcpServers": {
+  "bioloupe": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${BIOLOUPE_TOKEN}" } },
+  "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] }
+} }
+```
+
 **Flags.**
 
 | Flag | Default | |

@@ -38,11 +38,11 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
   const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
 
-  // pieces are pi skills, rescanned every run: Monad's own (served from the app), any the world
-  // copied to change, and the agent's own in screen/local/; by name, the nearer one wins
+  // pieces are pi skills, rescanned every run: Monad's own (served from the app), one per MCP
+  // server, any the world copied to change, and the agent's own in screen/local/; by name, the nearer one wins
   const skills = () => {
     const byName = new Map();
-    for (const dir of [join(here, "..", "world", "ui"), world.path("ui"), world.path("screen", "local")])
+    for (const dir of [join(here, "..", "world", "ui"), world.path(".monad", "mcp"), world.path("ui"), world.path("screen", "local")])
       if (existsSync(dir)) for (const skill of loadSkillsFromDir({ dir, source: "world" }).skills) byName.set(skill.name, skill);
     return formatSkillsForPrompt([...byName.values()], "read").trim();
   };

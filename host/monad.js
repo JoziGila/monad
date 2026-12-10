@@ -6,9 +6,9 @@
 //
 // The world defaults to ~/.monad/world and is created from the template on first run.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { parseArgs } from "node:util";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +65,9 @@ async function main() {
 export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "world"));
   const screen = createScreen(world);
+  // each MCP server in .monad/mcp.json becomes a skill: bin/mcp asks it what it offers, in the background
+  if (existsSync(world.path(".monad", "mcp.json")) && existsSync(world.path("bin", "mcp")))
+    execFile(process.execPath, [world.path("bin", "mcp"), "skills"], { cwd: world.dir, env: { ...process.env, NODE_PATH: join(root, "node_modules") }, timeout: 60_000 }, (e) => e && console.error(`  ! MCP skills: ${String(e.message).split("\n")[0]}`));
   screen.restore();
 
   let state = "idle", since = 0, wake = null;

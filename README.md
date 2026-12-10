@@ -11,9 +11,9 @@
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screen-light.png">
-  <img alt="A Monad screen: a weekend plan for Lisbon with a timeline, a budget, the weather and a rain chart, above a single composer." src="docs/assets/screen-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/interactive-plan.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/interactive-plan-light.png">
+  <img alt="A Monad screen: a dinner shopping list for eight guests, split by shop, with dietary flags and a button for the next step." src="docs/screenshots/interactive-plan-light.png">
 </picture>
 
 <br>
@@ -27,6 +27,17 @@ Monad gives the agent one screen instead. It decides what belongs there, keeps i
 current, and changes it in place as the work moves. Its words are private thought;
 the screen is how it speaks. Think of a chief of staff keeping a briefing wall:
 always current, never cluttered.
+
+<table>
+  <tr>
+    <td width="72%"><img alt="A researched answer: ramen spots in Tirana, each with what reviewers said, a pick, and the sources." src="docs/screenshots/research-answer.png"></td>
+    <td width="28%"><img alt="The same agent on a phone: a three-day workout plan with tabs for each day." src="docs/screenshots/phone.png"></td>
+  </tr>
+  <tr>
+    <td>A researched answer, with its sources, after a web search.</td>
+    <td>On a phone. Layouts are fluid, so resizing never costs a turn.</td>
+  </tr>
+</table>
 
 ## Quick start
 

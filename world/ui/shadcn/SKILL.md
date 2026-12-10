@@ -1,7 +1,48 @@
 ---
 name: shadcn-html
-description: "shadcn/ui as plain HTML classes (Basecoat) with live Tailwind. Buttons, cards, badges, items, alerts, tables, tabs, inputs, selects, tooltips and dialogs. Read it for exact markup."
+description: "How a Monad screen is composed (type first, one focal thing, quiet rows, caveats as a footnote), then shadcn/ui as plain HTML classes (Basecoat): buttons, cards, badges, items, alerts, tables, tabs, inputs, dialogs. Read it before you design a screen."
 ---
+
+# Composing a screen
+
+The screens that feel best are set like a good page of print, not assembled like a dashboard.
+Type carries the hierarchy: one focal thing, large; what supports it in quiet rows below;
+where it came from and what to watch for in one small line at the end. Whitespace separates
+groups, so most screens need no boxes at all. Plain HTML is already styled (h1 to h3, p,
+small, dl, table, ul), and Tailwind's divide-y gives rows their hairlines.
+
+```html
+<!-- an answer: the focal line, the alternatives as rows, the caveat as a footnote -->
+<main class="max-w-2xl mx-auto">
+  <p class="text-muted-foreground">Tirana → Rome · Fri 18 Dec · one way</p>
+  <h1 class="mt-2">€38 by air</h1>
+  <p class="mt-3">Wizz Air from TIA at 06:10, 1 h 35. The cheapest of the three ways.</p>
+  <ul class="divide-y mt-8">
+    <li class="flex items-baseline justify-between gap-6 py-3"><span>Ferry to Bari, then the train</span><span class="text-muted-foreground tabular-nums">€72 · 16 h</span></li>
+    <li class="flex items-baseline justify-between gap-6 py-3"><span>Coach, ferry included</span><span class="text-muted-foreground tabular-nums">€95 · 22 h</span></li>
+  </ul>
+  <small class="block mt-8">Fares from wizzair.com and ferries.al at 14:05. Cabin bags cost extra.</small>
+</main>
+
+<!-- an overview: key facts as one quiet row, then sections set apart by space, not borders -->
+<main class="max-w-5xl mx-auto">
+  <h1>Lisbon, 11–13 Dec</h1>
+  <dl class="grid grid-cols-2 @3xl:grid-cols-4 gap-x-10 gap-y-5 mt-8">
+    <div><dt class="text-sm text-muted-foreground">Time</dt><dd class="text-2xl font-semibold mt-1">1 h behind</dd></div>
+    <div><dt class="text-sm text-muted-foreground">Weather</dt><dd class="text-2xl font-semibold mt-1">9–15 °C, showers</dd></div>
+    …
+  </dl>
+  <div class="grid @3xl:grid-cols-3 gap-x-10 gap-y-8 mt-12">
+    <section><h3>Getting around</h3><ul class="divide-y mt-2 text-sm">…</ul></section>
+    …
+  </div>
+</main>
+```
+
+A card earns its border when it is a thing in itself: an option they pick between, something
+they tap to open (a card with a .detail), or a live tool. Three facts side by side are not
+three cards. One accent at most, on the one thing to act on; every other button is outline or
+ghost. Icons mark kinds of things in a row or a heading, never decorate every line.
 
 # shadcn/ui in plain HTML (Basecoat)
 

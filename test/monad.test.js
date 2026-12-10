@@ -94,6 +94,12 @@ test("Monad's own pieces leave older worlds unless the world changed them, and n
   const born = mkdtempSync(join(tmpdir(), "monad-born-"));
   openWorld(born, join(here, "world"));
   assert.deepEqual(execFileSync("git", ["ls-files", "ui"], { cwd: born, encoding: "utf8" }).trim().split("\n"), ["ui/theme.css"]);
+
+  const seeded = mkdtempSync(join(tmpdir(), "monad-seeded-"));     // a new world seeded with its own prompt keeps it
+  writeFileSync(join(seeded, "AGENTS.md"), "my prompt");
+  openWorld(seeded, join(here, "world"));
+  openWorld(seeded, join(here, "world"));
+  assert.equal(readFileSync(join(seeded, "AGENTS.md"), "utf8"), "my prompt");
 });
 
 test("after a restart the screen carries on from the version last presented", () => {

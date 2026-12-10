@@ -19,7 +19,8 @@ export function openWorld(dir, template) {
   mkdirSync(join(dir, "log"), { recursive: true });
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-  if (!existsSync(join(dir, ".git"))) {
+  const born = !existsSync(join(dir, ".git"));
+  if (born) {
     writeFileSync(join(dir, ".gitignore"), ".monad/\nlog/\n");
     git("init", "-q", "-b", "main");
     git("config", "user.name", "Monad");
@@ -27,7 +28,7 @@ export function openWorld(dir, template) {
     git("add", "-A");
     git("commit", "-q", "-m", "A new world");
   }
-  update(dir, template, git);
+  update(dir, template, git, born);
 
   const logPath = join(dir, "log", "thread.jsonl");
 
@@ -71,10 +72,11 @@ export function openWorld(dir, template) {
  * Bring a world's own copy of Monad's files (prompt, theme, helpers) up to date, without
  * ever overwriting what the agent or the person changed. A file is replaced only while it
  * is still exactly what Monad last installed; the record of that is .monad/template.json,
- * or for older worlds the first commit, which is the template as it was copied. Copies of
+ * or for older worlds the first commit, which is the template as it was copied. A world
+ * born just now has installed nothing yet, so whatever it was seeded with stays. Copies of
  * shipped pieces that older worlds hold are removed while untouched, so the app's serve.
  */
-function update(dir, template, git) {
+function update(dir, template, git, born) {
   const recordPath = join(dir, ".monad", "template.json");
   const files = walk(template).filter((f) => !OWN.test(f) && !SHIPPED.test(f));
   const hash = (paths) => paths.length ? execFileSync("git", ["hash-object", "--stdin-paths"], { input: paths.join("\n"), encoding: "utf8" }).trim().split("\n") : [];
@@ -84,7 +86,7 @@ function update(dir, template, git) {
   try { installed = JSON.parse(readFileSync(recordPath, "utf8")); }
   catch {
     installed = {};
-    try {
+    if (!born) try {
       const root = git("rev-list", "--max-parents=0", "HEAD").split("\n")[0];
       for (const row of git("ls-tree", "-r", root).split("\n")) {
         const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(row);

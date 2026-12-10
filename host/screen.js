@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 export function createScreen(world) {
   const pages = new Set();
   let seq = 0;
-  const looks = new Map();            // look id -> resolve
+  const looks = new Map();            // look or proof id -> resolve
   // the person's page: the one they last touched, else the newest
   const theirs = () => [...pages].reduce((best, p) => (!best || (p.active ?? p.joined) >= (best.active ?? best.joined) ? p : best), null);
   let html = "", dataText = "", data = {}, v = 0, dataError = null;
@@ -149,6 +149,19 @@ export function createScreen(world) {
         setTimeout(() => { looks.delete(id); resolve(null); }, 6000);
       });
     },
+    /** Lay a would-be screen out, unseen, in the person's page: what would be cut off. Empty when
+     *  nothing would, or when no page can say in time. */
+    proof(next) {
+      const page = theirs();
+      if (!page) return Promise.resolve([]);
+      const id = ++seq;
+      page.send(JSON.stringify({ type: "proof", id, html: next }));
+      return new Promise((resolve) => {
+        looks.set(id, resolve);
+        setTimeout(() => { looks.delete(id); resolve([]); }, 3000);
+      });
+    },
+    proved({ id, problems }) { looks.get(id)?.(Array.isArray(problems) ? problems.map(String) : []); looks.delete(id); },
     seen({ id, data }) { looks.get(id)?.(typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null); looks.delete(id); },
 
     /** Show a system screen over the world's, or pass null to hand the screen back. */

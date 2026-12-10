@@ -176,29 +176,33 @@ e2e("data.json values bind into the view and tween", async () => {
   await page.waitForFunction(() => document.querySelector("#n")?.textContent.replace(/\D/g, "") === "1500");
 });
 
-e2e("a screen that doesn't fit is reported unmistakably, and the turn can't quietly end on it", async () => {
+e2e("a screen that doesn't fit is never shown: it is laid out unseen first, and the agent hears what to fix", async () => {
   const tall = Array.from({ length: 60 }, (_, i) => `<p>line ${i}</p>`).join("");
   const boxed = `<div class="card h-24"><section>${Array.from({ length: 12 }, (_, i) => `<p>row ${i}</p>`).join("")}</section></div>`;
+  const before = await page.textContent("#stage");
   let nudge = "";
   script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="stack">${boxed}${tall}</main>` }), present()]));
   script.push((ctx) => { nudge = lastInput(ctx); return fauxAssistantMessage([]); });
   await said("too much");
   await settle();
   const result = toolResults().at(-1);
-  assert.match(result, /^NOT FITTING\./m);
+  assert.match(result, /^Not shown: it doesn't fit their/);
   assert.match(result, /cut off: the screen is \d+px too tall/);
   assert.match(result, /cut off: div\.card\.h-24 .*hides \d+px of what it holds/);
-  assert.match(nudge, /still cut off/);
+  assert.equal(await page.textContent("#stage"), before);          // they never saw it
+  assert.equal(await page.evaluate(() => !!document.getElementById("proof")), false);
+  assert.match(nudge, /no present ran/);
 });
 
 e2e("text is private thought: it is logged, and a turn that never presents is nudged once", async () => {
+  const nudgesBefore = app.agent.session.messages.filter((m) => m.customType === "monad_nudge").length;
   script.push(() => fauxAssistantMessage("Here is the answer in prose."));
   script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">On screen</h1></main>` }), present()]));
   await said("answer in text");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "On screen");
   await settle();
-  const nudges = app.agent.session.messages.filter((m) => m.customType === "monad_nudge" && String(m.content).startsWith("Nothing reached"));
-  assert.equal(nudges.length, 1);
+  const nudges = app.agent.session.messages.filter((m) => m.customType === "monad_nudge").length - nudgesBefore;
+  assert.equal(nudges, 1);
   assert.equal(log().filter((e) => e.type === "thought").at(-1).text, "Here is the answer in prose.");
 });
 

@@ -108,7 +108,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         "Show the person your screen. With html, it becomes the screen (or, with at, the inside of the element with that id) and " +
         "streams onto their screen as you write it, each element appearing once it's whole. Without html, it shows " +
         "screen/view.html as it is now, your private draft. Either way view.html then holds what they see. " +
-        "Returns what they now see: a picture at their window size and theme, and anything cut off or broken. " +
+        "A screen that doesn't fit their window isn't shown; you hear what to fix. " +
+        "Returns what they now see: a picture of their screen, and anything broken. " +
         "Present again to refine or to fill in more. Optionally ask to be woken later, without them asking.",
       promptSnippet: "Speak: show the person a screen, or fill one part of it, and see what they see",
       executionMode: "sequential",   // a write in the same batch lands first
@@ -129,6 +130,18 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
             throw new Error(`There is no element with id="${at}" on the screen to fill; nothing changed. Present the whole screen, or pick an id from screen/view.html.`);
           }
           writeFileSync(file, next);
+        }
+        // it has to fit before they see it: laid out unseen at their size first
+        const unfit = (await screen.proof(readFileSync(world.path("screen", "view.html"), "utf8"))).filter((p) => p.startsWith("cut off"));
+        if (unfit.length) {
+          screen.settleStream(id);           // anything already streamed is taken back
+          const { width, height } = screen.viewport;
+          cycle.presentS += (Date.now() - t0) / 1000;
+          return { content: [{ type: "text", text: [
+            `Not shown: it doesn't fit their ${sizeClass(screen.viewport)} (${width}×${height} stage), and the stage never scrolls. They still see v${screen.version}.`,
+            ...unfit,
+            "Make it fit (condense, rearrange, or put depth behind a tap: data-zoom, details, a popover) and present again.",
+          ].join("\n") }], details: { shown: false, problems: unfit } };
         }
         cycle.presented = true; cycle.presents += 1;
         const whole = !params.at || typeof params.html !== "string";

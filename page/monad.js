@@ -35,6 +35,7 @@ function receive(msg) {
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
     case "look": return look(msg.id);
+    case "proof": return inOrder(() => proof(msg));
   }
 }
 
@@ -369,8 +370,8 @@ function tween(el, to, animate) {
 // ---------------------------------------------------------------- components
 
 const loading = new Set();
-function autoload() {
-  for (const el of stage.querySelectorAll("*")) {
+function autoload(root = stage) {
+  for (const el of root.querySelectorAll("*")) {
     const tag = el.localName;
     if (!tag.startsWith("m-") || loading.has(tag) || customElements.get(tag)) continue;
     loading.add(tag);
@@ -515,14 +516,14 @@ function describe(el) {
   return text ? `${s} "${text}${text.length === 32 ? "…" : ""}"` : s;
 }
 
-function overflow() {
-  const cs = getComputedStyle(stage), r = stage.getBoundingClientRect();
+function overflow(root = stage) {
+  const cs = getComputedStyle(root), r = root.getBoundingClientRect();
   const bottom = r.bottom - parseFloat(cs.paddingBottom) + 1, right = r.right - parseFloat(cs.paddingRight) + 1;
   const over = (el) => { const b = el.getBoundingClientRect(); return (b.width || b.height) && (b.bottom > bottom || b.right > right) ? b : null; };
-  const clipped = (el) => { for (let p = el.parentElement; p && p !== stage; p = p.parentElement) { const o = getComputedStyle(p); if (o.overflowY !== "visible" && p.scrollHeight > p.clientHeight + 1 && o.overflowY !== "hidden" || o.position === "fixed") return true; } return false; };
+  const clipped = (el) => { for (let p = el.parentElement; p && p !== root; p = p.parentElement) { const o = getComputedStyle(p); if (o.overflowY !== "visible" && p.scrollHeight > p.clientHeight + 1 && o.overflowY !== "hidden" || o.position === "fixed") return true; } return false; };
   const cut = [];
   let worstY = 0, worstX = 0;
-  for (const el of stage.querySelectorAll("*")) {
+  for (const el of root.querySelectorAll("*")) {
     const b = over(el);
     if (!b || getComputedStyle(el).position === "fixed" || clipped(el)) continue;
     worstY = Math.max(worstY, b.bottom - bottom); worstX = Math.max(worstX, b.right - right);
@@ -538,7 +539,7 @@ function overflow() {
   // inside the stage too: a box that hides part of what it holds, by clipping or by scrolling.
   // Text truncated on purpose (ellipsis, line clamp) is a choice, not a cut.
   const hidden = [];
-  for (const el of stage.querySelectorAll("*")) {
+  for (const el of root.querySelectorAll("*")) {
     const o = getComputedStyle(el);
     if (o.overflowX === "visible" && o.overflowY === "visible") continue;
     if (o.textOverflow === "ellipsis" || (o.webkitLineClamp && o.webkitLineClamp !== "none")) continue;
@@ -566,6 +567,29 @@ function report(v = version) {
     if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
   }
   send({ type: "render", v, problems: found, viewport: viewport() });
+}
+
+// ---------------------------------------------------------------- proof
+
+// Before a screen is shown, it is laid out here, unseen, on a stage of the same size: if it
+// doesn't fit, it never reaches them, and the agent hears what to fix.
+async function proof({ id, html }) {
+  let found = [];
+  const layer = document.createElement("main");
+  layer.id = "proof";
+  layer.setAttribute("aria-hidden", "true");
+  try {
+    await prepaint(html);
+    layer.append(prepare(html));
+    document.body.append(layer);
+    autoload(layer);
+    const images = [...layer.querySelectorAll("img")].map((i) => i.decode().catch(() => {}));
+    await Promise.race([Promise.all([document.fonts.ready, ready(), ...images]), new Promise((r) => setTimeout(r, 1500))]);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    found = overflow(layer);
+  } catch (e) { found = []; }
+  layer.remove();
+  send({ type: "proved", id, problems: found });
 }
 
 // ---------------------------------------------------------------- look

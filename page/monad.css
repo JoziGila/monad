@@ -17,7 +17,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
    the eye rests, with the room it doesn't need shared out above (2) and below (3). A part marked
    .fill or flex-1 takes that room instead, so a full-height layout fills the stage. While a whole
    new screen is still streaming it builds from the top, then settles into balance when it lands. */
-#stage, #ghost {
+#stage, #ghost, #proof {
   position: fixed; inset: 0;
   container: stage / size;          /* @container variants and cq units follow the stage, not the window */
   padding: var(--pad) var(--pad) calc(var(--dock) + 4px);
@@ -25,18 +25,18 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
   overflow: hidden;
 }
 @layer base {                                          /* so any flex utility the agent writes wins */
-  :is(#stage, #ghost) > * { flex: 0 1 auto; min-height: 0; }
+  :is(#stage, #ghost, #proof) > * { flex: 0 1 auto; min-height: 0; }
   /* a capped, centred column keeps its full width while it streams in, rather than growing with
      each card and re-centring the whole screen as it goes */
-  :is(#stage, #ghost) > [class*="max-w-"] { width: 100%; }
-  :is(#stage, #ghost) > :is(header, nav) { flex-shrink: 0; }
-  :is(#stage, #ghost) > :is(.fill, m-empty) { flex: 1 1 auto; }
+  :is(#stage, #ghost, #proof) > [class*="max-w-"] { width: 100%; }
+  :is(#stage, #ghost, #proof) > :is(header, nav) { flex-shrink: 0; }
+  :is(#stage, #ghost, #proof) > :is(.fill, m-empty) { flex: 1 1 auto; }
 }
-:is(#stage, #ghost)::before, :is(#stage, #ghost)::after {
+:is(#stage, #ghost, #proof)::before, :is(#stage, #ghost, #proof)::after {
   content: ""; flex: 2 1 0; margin-bottom: -1rem;     /* the spacers add no gap of their own */
   transition: flex-grow 700ms var(--ease-out);
 }
-:is(#stage, #ghost)::after { flex-grow: 3; margin: -1rem 0 0; }
+:is(#stage, #ghost, #proof)::after { flex-grow: 3; margin: -1rem 0 0; }
 #stage[data-building]::before, #stage[data-building]::after { flex-grow: 0; transition: none; }
 
 #stage[data-past] { filter: saturate(0.35) brightness(0.92); transition: filter 400ms var(--ease-out); }
@@ -44,6 +44,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 
 /* A whole new screen streams in on a clean stage: the one before lifts off into #ghost, out of
    flow, and fades while the new one builds from the top. Arrivals and glides play from monad.js. */
+#proof { visibility: hidden; pointer-events: none; z-index: -1; }
 #ghost { pointer-events: none; z-index: 0; animation: lift-off 360ms var(--ease-out) both; }
 @keyframes lift-off { to { opacity: 0; filter: blur(6px); } }
 @media (prefers-reduced-motion: reduce) { #ghost { animation-duration: 1ms; } }

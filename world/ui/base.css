@@ -112,6 +112,7 @@
   .card[data-size="sm"] { --inset: calc(var(--spacing) * 4); }
   /* a card given its own padding (p-4, px-5) is already inset: its parts must not add more */
   .card:is([class^="p-"], [class*=" p-"], [class^="px-"], [class*=" px-"]) { --inset: 0px; gap: calc(var(--spacing) * 2); }
+  .card[class*="space-y-"] { gap: 0; }   /* space-y already spaces the parts; a gap would double it */
   .card > :where(:not(img, hr, header, footer, table, .badge, .btn)) { padding-inline: var(--inset); }
   .card > :is(.badge, .btn) { margin-inline: var(--inset); align-self: start; }
   .card > header:not(:has(> .card-action)):has(> :is(span, small, time, .badge, .btn, button, a, menu):last-child:not(:first-child)) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Monad: a chatless agent. You talk. It keeps a living screen.
 //
-//   monad [--dir path] [--port 4747] [--model provider/id] [--extension path] [--no-open]
+//   monad [--dir path] [--port 4747] [--model provider/id] [--thinking low] [--extension path] [--no-open]
 //   monad login <provider> [--api-key]
 //
 // The world defaults to ~/.monad/world and is created from the template on first run.
@@ -41,16 +41,18 @@ async function main() {
   const { values } = parseArgs({
     args,
     options: {
-      dir: { type: "string" }, port: { type: "string" }, model: { type: "string" },
+      dir: { type: "string" }, port: { type: "string" }, model: { type: "string" }, thinking: { type: "string" },
       extension: { type: "string", multiple: true }, "no-open": { type: "boolean" },
     },
   });
   const port = Number(values.port || process.env.MONAD_PORT || 4747);
   const model = values.model || process.env.MONAD_MODEL;
+  // conversation wants quick replies; models that think adaptively still go deep when it matters
+  const thinking = values.thinking || process.env.MONAD_THINKING || "low";
   const extensions = values.extension || [];
   const open = !values["no-open"] && process.stdout.isTTY;
   const dir = resolve(values.dir || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
-  const app = await startMonad({ dir, port, model, extensions, warm: true });
+  const app = await startMonad({ dir, port, model, thinking, extensions, warm: true });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.model}\n`);
   if (open) openBrowser(app.url);
   const quit = async () => { await app.close(); process.exit(0); };
@@ -59,10 +61,10 @@ async function main() {
 }
 
 /** Start a Monad: a world, its screen, an agent and the page server. */
-export async function startMonad({ dir, port = 4747, model, extensions = [], modelRuntime, warm = false }) {
+export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime, warm = false }) {
   const world = openWorld(dir, join(root, "world"));
   const screen = createScreen(world);
-  screen.present();
+  screen.restore();
   const camera = createCamera({ url: () => url, screen });
 
   let state = "idle", since = 0, wake = null;
@@ -80,7 +82,7 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
   const bridge = modelRuntime ? null : bridgePath();
   const all = bridge && !extensions.some((e) => e.includes("pi-claude-bridge")) ? [...extensions, bridge] : extensions;
   agent = await createAgent({
-    world, screen, camera, here, model, extensions: all, modelRuntime,
+    world, screen, camera, here, model, thinking, extensions: all, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
   });

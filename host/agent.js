@@ -25,7 +25,7 @@ const NUDGE = "Nothing reached them this turn; your words are private. If the sc
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 
-export async function createAgent({ world, screen, camera, here, model: modelSpec, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
+export async function createAgent({ world, screen, camera, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
   const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
 
@@ -47,7 +47,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
   };
 
   let cycle = freshCycle();
-  function freshCycle() { return { presented: false, nudged: false, trigger: "" }; }
+  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0 }; }
 
   // a wake-up the agent asked for when presenting; survives restarts in .monad/wake.json
   const wakeFile = world.path(".monad", "wake.json");
@@ -89,7 +89,8 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(_id, params) {
-        cycle.presented = true;
+        cycle.presented = true; cycle.presents += 1;
+        const t0 = Date.now();
         const v = screen.present();
         const report = await screen.reportFor(v);
         const commit = world.commit(cycle.trigger || `v${v}`) ?? world.head();
@@ -107,6 +108,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
         const picture = !report.unseen && session?.model?.input?.includes("image") ? await camera?.look() : null;
+        cycle.presentS += (Date.now() - t0) / 1000;
         return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
       },
     });
@@ -122,6 +124,8 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
+      cycle.steps.push(Math.round((m.durationMs ?? 0) / 100) / 10);          // seconds per model call, for the turn record
+      cycle.tools += (m.content || []).filter((c) => c.type === "toolCall").length;
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
       if (m.stopReason === "error" && m.errorMessage) {
@@ -142,6 +146,8 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 
     pi.on("agent_settled", () => {
       world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
+      // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
+      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, model: session?.model?.id, thinking: session?.thinkingLevel });
       cycle = freshCycle();
       onState("idle", wake);
     });
@@ -211,6 +217,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".monad", "sessions")),
   }));
   await session.bindExtensions?.({});
+  if (thinking && session.model) { try { session.setThinkingLevel(thinking); } catch {} }
 
   // Resolve the model only now: extension providers (such as claude-bridge) register on bind.
   if (modelSpec) {
@@ -227,7 +234,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     try { rmSync(link, { force: true }); symlinkSync(file, link); } catch {}
   }
 
-  session.subscribe((e) => { if (e.type === "agent_start") { if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
+  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
 
   fireWake = () => {
     const w = wake; setWake(null);
@@ -295,6 +302,7 @@ function line(e) {
   if (e.type === "screen") return `${t} screen v${e.v} (${e.commit})`;
   if (e.type === "window") return `${t} their window became ${e.size}`;
   if (e.type === "wake") return `${t} you woke${e.why ? `: ${e.why}` : ""}`;
+  if (e.type === "turn") return `${t} that turn took ${e.s}s`;
   if (e.type === "thought") return `${t} you thought: ${e.text.replace(/\s+/g, " ").slice(0, 160)}`;
   return `${t} ${e.type}`;
 }

@@ -28,8 +28,8 @@ const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
   switch (msg.type) {
-    case "view": return render(msg.html, { v: msg.v, data: msg.data });
-    case "data": return bind(msg.data);
+    case "view": return inOrder(async () => { await prepaint(msg.html); render(msg.html, { v: msg.v, data: msg.data }); });
+    case "data": return inOrder(() => bind(msg.data));
     case "state": return presence(msg.state, msg.since, msg.wake);
     case "said": return say(msg.text, "you");
     case "notice": return say(msg.text, msg.level);
@@ -41,6 +41,31 @@ function receive(msg) {
 }
 
 // ---------------------------------------------------------------- render
+
+// Views and data apply in the order they arrive, even when a view waits for its styles.
+let chain = Promise.resolve();
+const inOrder = (fn) => (chain = chain.then(fn).catch((e) => problems.push(`error: ${e.message}`)));
+
+// Tailwind compiles classes when they appear in the document, a moment after. So a view with
+// classes never seen before shows them first to the compiler, off screen, and morphs in only
+// once the styles exist: no flash of unstyled screen.
+const known = new Set();
+function prepaint(html) {
+  const fresh = new Set();
+  for (const m of html.matchAll(/\bclass\s*=\s*["']([^"']*)["']/g)) for (const c of m[1].split(/\s+/)) if (c && !known.has(c)) fresh.add(c);
+  if (!fresh.size) return;
+  for (const c of fresh) known.add(c);
+  const probe = document.createElement("div");
+  probe.hidden = true;
+  probe.className = [...fresh].join(" ");
+  return new Promise((resolve) => {
+    const done = () => { watch.disconnect(); clearTimeout(timer); probe.remove(); resolve(); };
+    const watch = new MutationObserver(done);
+    watch.observe(document.head, { subtree: true, childList: true, characterData: true });
+    const timer = setTimeout(done, 200);
+    document.body.append(probe);
+  });
+}
 
 function render(html, { v, data: d, keep = false } = {}) {
   const first = !stage.hasChildNodes();
@@ -242,9 +267,11 @@ function emit(el, values, busy = el) {
   if (deliver === "now") { busy?.setAttribute("aria-busy", "true"); if (!el.dataset.action.startsWith("monad.")) presence("working"); }
 }
 
+// data-* that only style or wire an element; the rest are the agent's own values
+const PLUMBING = new Set(["action", "target", "deliver", "bind", "format", "variant", "size", "side", "align", "tooltip", "zoom", "changed", "entering", "state", "orientation"]);
 function valuesOf(el) {
   const out = {};
-  for (const [k, v] of Object.entries(el.dataset)) if (!["action", "target", "deliver", "bind", "format"].includes(k)) out[k] = v;
+  for (const [k, v] of Object.entries(el.dataset)) if (!PLUMBING.has(k)) out[k] = v;
   if (el.value !== undefined && el.value !== "" && !(el instanceof HTMLButtonElement && !el.hasAttribute("value"))) out.value = el.value;
   return out;
 }

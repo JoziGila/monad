@@ -36,6 +36,17 @@ export function createScreen(world) {
   }
 
   return {
+    /** On start: pick up where the last run left off, at the version that was presented last. */
+    restore() {
+      const last = world.lastLines(100_000).filter((e) => e.type === "screen").at(-1);
+      const shown = last?.commit ? world.screenAt(last.commit) : null;
+      v = last?.v ?? 0;
+      html = shown?.html ?? read("view.html");
+      readData();                      // data.json is live, so the file is the truth
+      if (!last) { v = 1; }
+      slot(v);
+    },
+
     /** Show the draft: every page gets screen/view.html and data.json as they are now. */
     present() {
       readData();

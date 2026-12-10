@@ -8,7 +8,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { patchById } from "../host/screen.js";
+import { patchById, createScreen } from "../host/screen.js";
 import { openWorld } from "../host/world.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
@@ -54,6 +54,19 @@ test("an update refreshes Monad's files in a world but never what was changed th
   assert.match(execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" }), /^Monad update$/m);
 });
 
+test("after a restart the screen carries on from the version last presented", () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
+  const world = openWorld(dir, join(here, "world"));
+  writeFileSync(world.path("screen", "view.html"), "<h1>seven</h1>");
+  world.log({ type: "screen", v: 7, commit: world.commit("v7") });
+  writeFileSync(world.path("screen", "view.html"), "<h1>an unpresented draft</h1>");
+  const screen = createScreen(world);
+  screen.restore();
+  assert.equal(screen.version, 7);
+  assert.equal(screen.html, "<h1>seven</h1>");
+  assert.equal(screen.present(), 8);
+});
+
 // ---------------------------------------------------------------- end to end
 
 let app, faux, browser, page;
@@ -61,7 +74,7 @@ const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];        // (ctx) => message, consumed in order of what the model is asked
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await app.agent.session.waitForIdle(); await new Promise((r) => setTimeout(r, 400)); };
-const log = () => readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const log = () => readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type !== "turn");   // turn timings aside
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
 // one host, one page and one scripted model for every end-to-end test, in order
@@ -89,7 +102,7 @@ after(async () => { await browser?.close(); await app?.close(); });
 const e2e = test;
 
 e2e("the person speaks, the agent writes, the screen morphs, the run is committed", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Hello</h1><button id="go" data-action="go" data-target="x" data-size="big">Go</button></main>` }), present()]));
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Hello</h1><button id="go" class="btn" data-variant="outline" data-action="go" data-target="x" data-pick="big">Go</button></main>` }), present()]));
   await said("hello");
   await page.waitForSelector("#t");
   await settle();
@@ -105,7 +118,8 @@ e2e("a tap reaches the agent as a ui_event and is logged", async () => {
   await page.click("#go");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Going");
   await settle();
-  assert.match(seen, /ui_event .*"action":"go".*"target":"x".*"size":"big"/);
+  assert.match(seen, /ui_event .*"action":"go".*"target":"x".*"pick":"big"/);
+  assert.doesNotMatch(seen, /variant/);   // styling attributes aren't the agent's values
   assert.equal(log().at(-2).action, "go");
 });
 

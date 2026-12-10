@@ -37,6 +37,7 @@ Skip it with `npm install --omit=optional`. Type
 | `--dir <path>` | the world folder (default `~/.monad/world`) |
 | `--port <n>` | default 4747 |
 | `--model provider/id` | or `MONAD_MODEL` |
+| `--thinking level` | how hard the model thinks per step: off, minimal, low (default), medium, high |
 | `--extension <path>` | load a pi extension, repeatable (e.g. pi-claude-bridge) |
 | `--no-open` | don't open a browser |
 

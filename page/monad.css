@@ -176,9 +176,6 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 }
 @keyframes orb-spin { to { transform: rotate(1turn); } }
 
-/* Screenshot mode: the stage alone, exactly as the person sees it. */
-html[data-shot] #dock { display: none; }
-
 /* the inner voice, when asked for: faint, at the edge, never part of the screen */
 #thought {   /* lives in the dock's margin, beside the composer, so it never covers the screen */
   position: fixed; left: var(--pad); bottom: 20px; z-index: 2;
@@ -191,7 +188,6 @@ html[data-shot] #dock { display: none; }
 }
 #thought[data-fading] { opacity: 0.25; }
 @media (max-width: 1100px) { #thought { display: none; } }
-html[data-shot] *, html[data-shot] *::before, html[data-shot] *::after { animation: none !important; transition: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   #orb, #orb::after { animation: none !important; }

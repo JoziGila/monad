@@ -6,27 +6,23 @@ import { Idiomorph } from "/vendor/idiomorph.js";
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
 const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status");
-const SHOT = new URLSearchParams(location.search).has("shot");
-const reduced = SHOT || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 let ws, backoff = 400, version = 0, data = {}, state = "offline";
 const problems = [];               // errors gathered between renders
 
-if (SHOT) document.documentElement.dataset.shot = "";
-
 // ---------------------------------------------------------------- wire
 
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: viewport(), shot: SHOT }); };
+  ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: viewport() }); };
   ws.onmessage = (e) => receive(JSON.parse(e.data));
   ws.onclose = () => { presence("offline"); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
 }
 const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
-  if (SHOT) return;               // the camera only ever shows what a person's page mirrors to it
   switch (msg.type) {
     case "view": streams.delete(msg.stream); return inOrder(async () => { await prepaint(msg.html); render(msg.html, { v: msg.v, data: msg.data }); });
     case "stream": return streamed(msg);
@@ -38,6 +34,7 @@ function receive(msg) {
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
+    case "look": return look(msg.id);
   }
 }
 
@@ -95,7 +92,7 @@ function render(html, { v, data: d } = {}) {
 const streams = new Map();         // present call id -> { at, text, cut, queued }
 function streamed(msg) {
   if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
-  if (past || SHOT) return;
+  if (past) return;
   let s = streams.get(msg.id);
   if (!s) streams.set(msg.id, (s = { text: "", cut: "", queued: false }));
   s.at = msg.at;
@@ -278,7 +275,7 @@ function morph(html, d, { into = stage, partial = false } = {}) {
   if (d) data = d;
   bind(data, { animate: false });
   const auto = !partial && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
-  if (auto && !SHOT) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
+  if (auto) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
   autoload();
   return added;
 }
@@ -568,42 +565,38 @@ function report(v = version) {
   for (const i of stage.querySelectorAll("img")) {
     if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
   }
-  if (!SHOT) send({ type: "render", v, problems: found, viewport: viewport(), mirror: mirror() });
+  send({ type: "render", v, problems: found, viewport: viewport() });
 }
 
-// ---------------------------------------------------------------- mirror
+// ---------------------------------------------------------------- look
 
-// The agent's picture is of the person's own screen, not a second rendering of the view: their
-// page sends what its stage holds right now (what scripts drew, live values, each component's
-// insides, canvas pixels), and the camera page only displays it. Its scripts never run there.
-function deep(root, fn) {
-  for (const el of root.querySelectorAll("*")) { fn(el); if (el.shadowRoot) deep(el.shadowRoot, fn); }
+// The agent's picture of the screen is drawn here, in the page the person is looking at, from
+// what it shows right now: what scripts drew, live values, components' insides, canvases. Once
+// the stage is still, the page is cloned into an image by the same browser that shows it.
+let shooter;
+async function look(id) {
+  let data = null;
+  try {
+    shooter ??= import("/vendor/screenshot.js");
+    const { domToJpeg } = await shooter;
+    const moving = stage.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity);
+    await Promise.race([Promise.all(moving.map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 1500))]);
+    data = await domToJpeg(document.body, {
+      width: innerWidth, height: innerHeight, scale: 1, quality: 0.8,
+      backgroundColor: getComputedStyle(document.body).backgroundColor,
+      filter: (n) => n.id !== "dock" && n.id !== "thought",   // the screen, not the controls
+    });
+  } catch (e) { problems.push(`error: couldn't picture the screen (${e.message})`); }
+  send({ type: "seen", id, data });
 }
-function mirror() {
-  const shadowRoots = [], canvases = [];
-  deep(stage, (el) => {
-    if (el.shadowRoot) shadowRoots.push(el.shadowRoot);
-    if (el.localName === "canvas") { try { canvases.push(el.toDataURL()); } catch { canvases.push(null); } }
-  });
-  return { html: stage.getHTML({ shadowRoots }), canvases };
-}
-if (SHOT) window.__mirror = async ({ html, canvases = [] }) => {
-  await prepaint(html);
-  stage.setHTMLUnsafe(html);
-  const drawn = [];
-  let i = 0;
-  deep(stage, (el) => {
-    if (el.localName !== "canvas") return;
-    const src = canvases[i++];
-    if (!src) return;
-    const img = new Image();
-    img.src = src;
-    drawn.push(img.decode().then(() => el.getContext("2d").drawImage(img, 0, 0), () => {}));
-  });
-  const images = [...stage.querySelectorAll("img")].map((im) => im.decode().catch(() => {}));
-  await Promise.race([Promise.all([document.fonts.ready, ...drawn, ...images]), new Promise((r) => setTimeout(r, 3000))]);
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-};
+
+// the page they touched last is the one they're looking at
+let touched = 0;
+for (const kind of ["focus", "pointerdown", "keydown"]) addEventListener(kind, () => {
+  if (Date.now() - touched < 300) return;
+  touched = Date.now();
+  send({ type: "active" });
+}, { capture: true, passive: true });
 
 addEventListener("error", (e) => { problems.push(`error: ${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`); });
 addEventListener("unhandledrejection", (e) => { problems.push(`error: ${e.reason?.message || e.reason}`); });
@@ -711,7 +704,7 @@ const thoughtEl = $("#thought");
 let thoughtsOn = new URLSearchParams(location.search).has("thoughts") || localStorage.getItem("monad.thoughts") === "1";
 let thoughtTimer;
 function thought(text) {
-  if (!thoughtsOn || SHOT) return;
+  if (!thoughtsOn) return;
   thoughtEl.textContent = text.replace(/\*\*|__|`/g, "");   // markdown marks read as noise in plain mono
   thoughtEl.hidden = false;
   thoughtEl.removeAttribute("data-fading");
@@ -761,4 +754,4 @@ window.monad = Object.freeze({
 });
 
 connect();
-if (!SHOT) input.focus();
+input.focus();

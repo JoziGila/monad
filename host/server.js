@@ -10,7 +10,7 @@ import { iconSvg, nearbyIcons } from "./icons.js";
 
 const require = createRequire(import.meta.url);
 const TYPES = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".gif": "image/gif", ".webp": "image/webp", ".woff2": "font/woff2", ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
@@ -26,6 +26,7 @@ export function createHost({ root, world, screen, api, onPage }) {
     "/vendor/idiomorph.js": join(pkgDir("idiomorph"), "dist", "idiomorph.esm.js"),
     "/vendor/basecoat.css": join(pkgDir("basecoat-css"), "dist", "basecoat.cdn.min.css"),
     "/vendor/basecoat.js": join(pkgDir("basecoat-css"), "dist", "js", "all.min.js"),
+    "/vendor/screenshot.js": join(pkgDir("modern-screenshot"), "dist", "index.mjs"),
     "/vendor/tailwind.js": join(pkgDir("@tailwindcss/browser"), "dist", "index.global.js"),
   };
 
@@ -76,15 +77,14 @@ export function createHost({ root, world, screen, api, onPage }) {
 
   const wss = new WebSocketServer({ server, path: "/ws" });
   wss.on("connection", (ws) => {
-    const page = { send: (s) => ws.readyState === 1 && ws.send(s), shot: false };
+    const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
     let detach = () => {};
     ws.on("message", (raw) => {
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === "hello") {
-        page.shot = !!msg.shot;
-        screen.setViewport(msg.viewport, page);
         detach = screen.attach(page);
+        screen.setViewport(msg.viewport, page);
       }
       onPage(msg, page);
     });

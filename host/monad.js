@@ -18,7 +18,6 @@ import { openWorld } from "./world.js";
 import { createScreen, patchById, sizeClass } from "./screen.js";
 import { createAgent } from "./agent.js";
 import { createHost } from "./server.js";
-import { createCamera } from "./camera.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 
@@ -54,7 +53,7 @@ async function main() {
   const dir = resolve(values.dir || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
   // the world's secrets (TAVILY_API_KEY and the like) live in .monad/env, outside its git history
   try { process.loadEnvFile(join(dir, ".monad", "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
-  const app = await startMonad({ dir, port, model, thinking, extensions, warm: true });
+  const app = await startMonad({ dir, port, model, thinking, extensions });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.model}\n`);
   if (open) openBrowser(app.url);
   const quit = async () => { await app.close(); process.exit(0); };
@@ -63,11 +62,10 @@ async function main() {
 }
 
 /** Start a Monad: a world, its screen, an agent and the page server. */
-export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime, warm = false }) {
+export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "world"));
   const screen = createScreen(world);
   screen.restore();
-  const camera = createCamera({ url: () => url, screen });
 
   let state = "idle", since = 0, wake = null;
   const setState = (next, nextWake = null) => {
@@ -84,7 +82,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   const bridge = modelRuntime ? null : bridgePath();
   const all = bridge && !extensions.some((e) => e.includes("pi-claude-bridge")) ? [...extensions, bridge] : extensions;
   agent = await createAgent({
-    world, screen, camera, here, model, thinking, extensions: all, modelRuntime,
+    world, screen, here, model, thinking, extensions: all, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
   });
@@ -124,7 +122,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   // agent hears about it once, with what is cut off if anything, and recomposes.
   let kindTimer, cutWoke = null;
   const resized = (page) => {
-    if (page.shot || page.scrub !== undefined) return;
+    if (page.scrub !== undefined) return;
     clearTimeout(kindTimer);
     kindTimer = setTimeout(() => {
       const now = sizeClass(screen.viewport), was = screen.shownClass;
@@ -173,6 +171,12 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
       case "render":
         screen.rendered(msg, page);
         break;
+      case "active":
+        screen.touched(page);
+        break;
+      case "seen":
+        screen.seen(msg);
+        break;
       case "viewport":
         screen.setViewport(msg.viewport, page);
         resized(page);
@@ -211,12 +215,11 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
   url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".monad", "host.json"), JSON.stringify({ url, pid: process.pid }));
-  if (warm) camera.warm();
 
   return {
     url, world, screen, agent,
     get model() { return agent.model; },
-    async close() { await camera.close(); agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
+    async close() { agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
   };
 }
 

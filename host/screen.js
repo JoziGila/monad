@@ -1,14 +1,18 @@
 // The screen: what the person sees. screen/view.html is the agent's draft; only `present`
 // copies it here and sends it to every page. A present that carries its own HTML streams it
 // to the pages while the model is still writing it, as a preview the final present settles.
-// data.json is live: values change on screen as soon as the file does. Pages report back how
-// it rendered.
+// data.json is live: values change on screen as soon as the file does. The person's page (the
+// one they used last, if several are open) reports how it rendered, and pictures itself on request.
 
 import { iconProblems } from "./icons.js";
 import { readFileSync } from "node:fs";
 
 export function createScreen(world) {
   const pages = new Set();
+  let seq = 0;
+  const looks = new Map();            // look id -> resolve
+  // the person's page: the one they last touched, else the newest
+  const theirs = () => [...pages].reduce((best, p) => (!best || (p.active ?? p.joined) >= (best.active ?? best.joined) ? p : best), null);
   let html = "", dataText = "", data = {}, v = 0, dataError = null;
   let viewport = { width: 1280, height: 640, window: [1440, 900], scheme: "dark" };
   const reports = new Map();          // version -> { promise, resolve }
@@ -97,7 +101,7 @@ export function createScreen(world) {
     /** How a version rendered for the person: overflow, errors, missing pieces. Waits briefly. */
     reportFor(version) {
       const own = [dataError, ...iconProblems(html)].filter(Boolean);
-      if (![...pages].some((p) => !p.shot)) return Promise.resolve({ v: version, problems: own, unseen: true });
+      if (!pages.size) return Promise.resolve({ v: version, problems: own, unseen: true });
       const timeout = new Promise((r) => setTimeout(() => r({ v: version, problems: [] }), 2500));
       return Promise.race([slot(version).promise, timeout]).then((r) => ({ ...r, problems: [...own, ...r.problems] }));
     },
@@ -113,21 +117,39 @@ export function createScreen(world) {
     broadcast,
 
     attach(page) {
+      page.joined = Date.now();
       pages.add(page);
       page.send(JSON.stringify(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live()));
       return () => pages.delete(page);
     },
 
-    /** A page told us how a version rendered. */
+    /** A page told us how a version rendered; only the person's own counts. */
     rendered(report, page) {
-      if (page.shot) return;
-      if (report.viewport) viewport = report.viewport;
+      if (page !== theirs()) return;
+      if (report.viewport) viewport = page.viewport = report.viewport;
       shownClass ??= sizeClass(viewport);
       lastReport = report;
       if (report.v === v) slot(v).resolve(report);
     },
 
-    setViewport(vp, page) { if (!page.shot && vp) viewport = vp; },
+    setViewport(vp, page) { if (!vp) return; page.viewport = vp; if (page === theirs()) viewport = vp; },
+
+    /** They touched this page: it's the one they're looking at now. */
+    touched(page) { page.active = Date.now(); if (page.viewport) viewport = page.viewport; },
+
+    /** A picture of the screen as the person's own page shows it, drawn by that page: a jpeg
+     *  data URL, or null if there's no page or it can't say in time. */
+    look() {
+      const page = theirs();
+      if (!page) return Promise.resolve(null);
+      const id = ++seq;
+      page.send(JSON.stringify({ type: "look", id }));
+      return new Promise((resolve) => {
+        looks.set(id, resolve);
+        setTimeout(() => { looks.delete(id); resolve(null); }, 6000);
+      });
+    },
+    seen({ id, data }) { looks.get(id)?.(typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null); looks.delete(id); },
 
     /** Show a system screen over the world's, or pass null to hand the screen back. */
     setOverlay(next) {

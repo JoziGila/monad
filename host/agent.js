@@ -32,7 +32,7 @@ const CUT = "v$v is still cut off on their screen, and they can't scroll to the 
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 
-export async function createAgent({ world, screen, camera, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
+export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
   const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
 
@@ -151,7 +151,8 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
         // a filled-in part comes back as words alone, unless something broke: the rhythm stays quick
         const look = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image");
-        const picture = look ? await camera?.look(report.mirror) : null;
+        const shot = look ? await screen.look() : null;
+        const picture = shot ? { type: "image", data: shot.slice(shot.indexOf(",") + 1), mimeType: "image/jpeg" } : null;
         cycle.presentS += (Date.now() - t0) / 1000;
         return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
       },

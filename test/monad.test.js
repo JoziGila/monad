@@ -369,4 +369,24 @@ e2e("a call that ran without its tools is retried once, with them", async () => 
   assert.match(retry, /tools were missing/);
   assert.equal(log().filter((e) => e.type === "tools_lost").length, 1);
 });
+
+e2e("the picture is drawn by the page the person is using, even with another page open", async () => {
+  const other = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  const asked = { mine: 0, other: 0 };
+  const count = (who) => (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"type":"look"')) asked[who]++; });
+  page.on("websocket", count("mine"));
+  other.on("websocket", count("other"));
+  await other.goto(app.url);                                   // opened later, never touched
+  await page.reload();                                         // so this page's socket is counted too
+  await page.waitForSelector("#stage main");
+  const box = `<main id="m"><div id="box" class="h-24"></div><script>document.getElementById("box").style.background = Math.random() < .5 ? "red" : "blue";</script></main>`;
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: box }), present()]));
+  await said("a box");
+  await page.waitForSelector("#box");
+  await settle();
+  await other.close();
+  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  assert.equal(result.content.at(-1).type, "image");
+  assert.deepEqual(asked, { mine: 1, other: 0 });
+});
 });

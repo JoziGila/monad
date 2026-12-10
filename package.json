@@ -22,6 +22,7 @@
     "chokidar": "^6.0.1",
     "geist": "^1.10.0",
     "idiomorph": "^0.8.0",
+    "modern-screenshot": "^4.7.0",
     "ws": "^8.18.0"
   },
   "optionalDependencies": {

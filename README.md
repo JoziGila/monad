@@ -18,9 +18,9 @@ You talk. It keeps one living screen.</p>
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/interactive-plan.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/interactive-plan-light.png">
-  <img alt="A Monad screen: a dinner shopping list for eight guests, split by shop, with dietary flags and a button for the next step." src="docs/screenshots/interactive-plan-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.png">
+  <img alt="A Monad screen: riding Lisbon's Tram 28, a credited photo beside three tips, each led by an icon." src="docs/screenshots/hero-light.png">
 </picture>
 
 <br>
@@ -32,11 +32,17 @@ are private thought. The screen is how it speaks.
 
 <table>
   <tr>
-    <td width="72%"><img alt="A researched answer: ramen spots in Tirana, what reviewers said about each, a pick, and the sources." src="docs/screenshots/research-answer.png"></td>
+    <td colspan="2"><img alt="A research screen: CLDN18.2 drug catalysts laid out by quarter, company-guided dates set apart from estimates, with linked sources." src="docs/screenshots/data.png"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><sub>A catalyst timeline researched live, guided dates set apart from estimates, sources linked.</sub></td>
+  </tr>
+  <tr>
+    <td width="72%"><img alt="A dinner shopping list for eight guests, split by shop, with dietary flags and a button for the next step." src="docs/screenshots/interactive-plan.png"></td>
     <td width="28%"><img alt="On a phone: a three-day workout plan with a tab for each day." src="docs/screenshots/phone.png"></td>
   </tr>
   <tr>
-    <td><sub>A question answered from a live web search, with its sources.</sub></td>
+    <td><sub>A plan you can tick off and step through.</sub></td>
     <td><sub>The same agent on a phone.</sub></td>
   </tr>
 </table>

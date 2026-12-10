@@ -9,4 +9,4 @@ The template folder an agent lives in. The host copies it to start a new world.
 - `ui/shadcn/SKILL.md` is the shadcn-in-HTML markup reference.
 - `AGENTS.md` is the agent's system prompt.
 - `mind.md` is the agent's working memory, shown to it at the start of every run.
-- `bin/screen` is the screen helper.
+- `bin/` is on the agent's PATH and is its own: `bin/screen` (screen helpers) and `bin/web` (search, parallel read, Chromium) are starting points it can change or add to.

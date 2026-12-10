@@ -41,6 +41,11 @@ Skip it with `npm install --omit=optional`. Type
 | `--extension <path>` | load a pi extension, repeatable (e.g. pi-claude-bridge) |
 | `--no-open` | don't open a browser |
 
+**The web.** The agent reaches the internet from its shell through `bin/web`.
+Search works without a key (DuckDuckGo); for reliable search set one of
+`TAVILY_API_KEY` (1,000 free searches a month), `BRAVE_API_KEY` or
+`EXA_API_KEY` before starting Monad.
+
 `monad login <provider>` runs pi's sign-in in the terminal, if you prefer.
 
 Monad follows your system's light or dark mode.
@@ -75,12 +80,14 @@ world/
   log/
     thread.jsonl     append-only story: your words, taps, screen versions
     session.jsonl    link to pi's full session file
+    web/             every page the agent read, whole, for grep
   ui/
     theme.css        shadcn tokens tuned for Geist
     shadcn/          SKILL.md: shadcn-in-plain-HTML markup reference
     components/      optional pieces as pi skills: m-chart/, m-stat/, m-table/, m-timeline/ ...
-  bin/
+  bin/               on the agent's PATH, and its own to grow
     screen           patch <id> | size | history
+    web              search | read (many pages at once, as text) | browse (Chromium)
 ```
 
 The screen speaks shadcn/ui in plain HTML ([Basecoat](https://basecoatui.com)

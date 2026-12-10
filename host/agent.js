@@ -52,7 +52,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
   };
 
   let cycle = freshCycle();
-  const meter = () => meterLine(cycle);
+  const meter = () => meterLine(cycle, session?.model?.contextWindow);
   function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
@@ -349,10 +349,10 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 }
 
 /** One line of what this turn has cost so far. */
-function meterLine({ started, steps, context, cost }) {
+function meterLine({ started, steps, context, cost }, window) {
   const s = started ? Math.round((Date.now() - started) / 1000) : 0;
-  const k = context >= 1000 ? `${Math.round(context / 100) / 10}k` : String(context);
-  return `[meter] ${s}s into this turn, step ${steps.length}, context ${k} tokens${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
+  const k = (n) => n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n);
+  return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };

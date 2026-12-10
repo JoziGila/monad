@@ -121,7 +121,7 @@ e2e("each step ends with one meter line, and the world's bin/ is on the shell's 
   const [shell, shown] = toolResults().slice(-2);
   assert.match(shell, /bin\/web\n.*bin\/screen/);
   assert.doesNotMatch(shell, /\[meter\]/);
-  assert.match(shown, /\[meter\] \d+s into this turn, step 1, context \d/);
+  assert.match(shown, /\[meter\] \d+s into this turn, step 1, context [\d.k]+( of [\d.k]+)? tokens/);
 });
 
 e2e("a tap reaches the agent as a ui_event and is logged", async () => {

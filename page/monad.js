@@ -75,6 +75,7 @@ function render(html, { v, data: d } = {}) {
   const before = measure();
   enter(morph(html, d));
   glide(before);
+  delete stage.dataset.building;
   if (zoomed && !zoomed.src.isConnected) closeZoom(true);
   if (v !== -1 && past) scrubbed({ live: true });
   if (v === undefined) return;
@@ -86,10 +87,10 @@ function render(html, { v, data: d } = {}) {
 }
 
 // While a present is still being written, it streams here. Each tick shows the longest stretch
-// that is whole, cut where no text-bearing element is left open, so a heading or a sentence
-// arrives complete and nothing half-written ever shows. A part (at) is refilled in place. A
-// whole screen builds from the top of a clean stage: the screen before lifts off into a fading
-// layer out of flow. The present that lands settles it; one that never lands is taken back.
+// that is whole, cut where no text-bearing element is left open and every open box already holds
+// something, so a heading or a sentence arrives complete and no empty frame ever shows. A part
+// (at) is refilled in place. A whole screen builds from the top of a clean stage: the screen
+// before lifts off into a fading layer out of flow. The present that lands settles it; one that never lands is taken back.
 const streams = new Map();         // present call id -> { at, text, cut, queued }
 function streamed(msg) {
   if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
@@ -119,6 +120,7 @@ function streamed(msg) {
 }
 function clear(into) {
   if (into !== stage) return into.replaceChildren();
+  stage.dataset.building = "";                // builds from the top; settles into balance when it lands
   document.getElementById("ghost")?.remove();
   if (reduced || !stage.hasChildNodes()) return stage.replaceChildren();
   const ghost = document.createElement("div");
@@ -146,16 +148,17 @@ function whole(text) {
     i = end + 1;
     if (!name) continue;
     if (tag[1] === "/") {
-      const k = open.lastIndexOf(name);
+      const k = open.findLastIndex((o) => o.name === name);
       if (k < 0) continue;
-      for (const n of open.splice(k)) if (ATOM.test(n)) atoms--;
+      for (const o of open.splice(k)) if (ATOM.test(o.name)) atoms--;
+      if (name !== "svg") for (const o of open) o.filled = true;
     } else if (!VOID.has(name) && !tag.endsWith("/>")) {
-      open.push(name);
+      open.push({ name, filled: false });
       if (ATOM.test(name)) atoms++;
       if (RAW.has(name)) { const close = text.toLowerCase().indexOf(`</${name}`, i); if (close < 0) break; i = close; }
       continue;                      // an opening tag alone is never a place to cut
-    }
-    if (!atoms) cut = i;
+    } else if (name === "img") for (const o of open) o.filled = true;
+    if (!atoms && open.every((o) => o.filled)) cut = i;   // and no box shows before something is in it
   }
   return text.slice(0, cut);
 }

@@ -71,6 +71,9 @@
 
     details:not([class]) > summary { cursor: pointer; font-weight: 500; }
 
+    /* a part that takes the room left in its column (on the stage, or in any flex column) */
+    .fill { flex: 1 1 auto; min-height: 0; }
+
     /* tappable surfaces */
     :is(article, .card, .item)[data-action] { cursor: pointer; transition: border-color var(--dur-1), background var(--dur-1); }
     :is(article, .card)[data-action]:hover { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
@@ -95,6 +98,25 @@
     /* marks from the page runtime; they fade on their own */
     [data-changed] { animation: m-changed 2.2s var(--ease-out); }
   }
+}
+
+/* Cards line up whatever goes in them: every part of a .card (not only section and div) sits on
+   the header's inset, and a header's trailing badge, time or button sits at the top right even
+   without .card-action. In the components layer, after Basecoat, so utilities still win. */
+@layer components {
+  .card { --inset: calc(var(--spacing) * 6); }
+  .card[data-size="sm"] { --inset: calc(var(--spacing) * 4); }
+  .card > :where(:not(img, hr, header, footer, table)) { padding-inline: var(--inset); }
+  .card > header:not(:has(> .card-action)):has(> :is(span, small, time, .badge, .btn, button, a, menu):last-child:not(:first-child)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .card > header:not(:has(> .card-action)) > :is(span, small, time, .badge, .btn, button, a, menu):last-child:not(:first-child) {
+    grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; white-space: nowrap;
+  }
+  .card > :is(ul, ol):not([class]) { padding-left: calc(var(--inset) + 1.2em); }
+  .card > table :is(th, td):first-child { padding-left: var(--inset); }
+  .card > table :is(th, td):last-child { padding-right: var(--inset); }
+  .card > :is(header, footer) :is(p, h2, h3) { max-width: none; }
 }
 
 @keyframes m-changed {

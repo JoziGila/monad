@@ -11,6 +11,7 @@ export function createScreen(world) {
   const reports = new Map();          // version -> { promise, resolve }
   let lastReport = { v: 0, problems: [] };
   let overlay = null;                 // a system screen (sign-in) shown over the world's own
+  let shownClass = null;              // the kind of screen the last present was seen on
 
   const read = (f) => { try { return readFileSync(world.path("screen", f), "utf8"); } catch { return ""; } };
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
@@ -44,6 +45,7 @@ export function createScreen(world) {
       html = shown?.html ?? read("view.html");
       readData();                      // data.json is live, so the file is the truth
       if (!last) { v = 1; }
+      shownClass = null;               // learnt from the first page that shows it
       slot(v);
     },
 
@@ -51,6 +53,7 @@ export function createScreen(world) {
     present() {
       readData();
       html = read("view.html"); v += 1;
+      shownClass = sizeClass(viewport);
       slot(v);
       if (!overlay) broadcast(live());
       return v;
@@ -70,6 +73,8 @@ export function createScreen(world) {
     },
 
     get version() { return v; },
+    get shownClass() { return shownClass; },
+    set shownClass(c) { shownClass = c; },
     get dataText() { return dataText; },
     get dataError() { return dataError; },
     get viewport() { return viewport; },
@@ -87,6 +92,7 @@ export function createScreen(world) {
     rendered(report, page) {
       if (page.shot) return;
       if (report.viewport) viewport = report.viewport;
+      shownClass ??= sizeClass(viewport);
       lastReport = report;
       if (report.v === v) slot(v).resolve(report);
     },
@@ -100,6 +106,12 @@ export function createScreen(world) {
     },
     get overlaid() { return overlay !== null; },
   };
+}
+
+/** The kind of screen, which can call for a different composition: phone, tablet or desktop. */
+export function sizeClass(viewport) {
+  const w = viewport?.window?.[0] ?? viewport?.width ?? 1440;
+  return w < 640 ? "phone" : w < 1024 ? "tablet" : "desktop";
 }
 
 function safeJson(text) { try { return JSON.parse(text || "{}"); } catch { return {}; } }

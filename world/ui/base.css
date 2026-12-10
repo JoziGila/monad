@@ -1,12 +1,12 @@
 /* Monad base: plain HTML looks right before any class is added, and every Tailwind or
    Basecoat class still wins (this sits in the base layer). Plus the few behaviours the
-   page runtime relies on: change marks, entrances, focus, and depth on tap. */
+   page runtime relies on: change marks, entrances, focus, depth on tap, and fitting any size. */
 
 @layer base {
   @scope (#stage, #zoom) {
     :scope {
       font-family: var(--font-sans);
-      font-size: clamp(14px, 0.9vmin + 6px, 20px);
+      font-size: clamp(14px, 0.9cqmin + 6px, 20px);   /* type follows the stage, phone to wall */
       line-height: 1.5;
       color: var(--foreground);
       -webkit-font-smoothing: antialiased;
@@ -84,6 +84,13 @@
     .detail { display: none; }
     .zoomed .detail { display: flex; flex-direction: column; gap: 0.75em; }
     .zoomed .glance { display: none; }
+
+    /* any size: on a phone-sized stage, plain grids become one column; a grid that already
+       says how it adapts (an @container variant like @3xl:grid-cols-2) is left alone */
+    @container stage (max-width: 40rem) {
+      .grid:not([class*="@"]) { grid-template-columns: minmax(0, 1fr) !important; }
+      :is(.flex, [class*="flex-row"]):not(.flex-col, [class*="@"], .btn, .badge, .item, .kbd) { flex-wrap: wrap; }
+    }
 
     /* marks from the page runtime; they fade on their own */
     [data-changed] { animation: m-changed 2.2s var(--ease-out); }

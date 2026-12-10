@@ -69,9 +69,17 @@ the person, stray text is harmless. It becomes thought.
 
 ## Changing windows
 
-The page reports its size and theme. If the window changes and the presented
-screen no longer fits, the idle agent is told once for that size and re-lays it
-out.
+A screen fits any size by itself, so resizing costs no turn. The stage is a CSS
+size container: Tailwind's `@container` variants and `cq` units follow it, type
+is fluid (`clamp` on `cqmin`), and on a phone-sized stage plain grids fall into
+one column and rows wrap. The prompt says once, as a fact, that the screen can
+be any size and can change mid-conversation.
+
+The page reports its size and theme, and `present` tells the agent what kind of
+screen it landed on (phone, tablet or desktop, with the stage size). The idle
+agent is woken only when the kind changes, after the window settles, and is
+told the screen has already reflowed, so it recomposes only if that kind of
+screen deserves a different layout.
 
 ## Stack
 

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { watch } from "chokidar";
 import { openWorld } from "./world.js";
-import { createScreen, patchById } from "./screen.js";
+import { createScreen, patchById, sizeClass } from "./screen.js";
 import { createAgent } from "./agent.js";
 import { createHost } from "./server.js";
 import { createCamera } from "./camera.js";
@@ -117,21 +117,21 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     }
   };
 
-  // The window changed and the screen no longer fits: the agent re-lays it out by itself,
-  // once per size, and only while it's idle (a run in progress sees the new size anyway).
-  let reflowTimer, reflowed = "";
-  const reflow = (report, page) => {
-    if (page.shot || !page.resized || Date.now() - page.resized > 3000 || page.scrub !== undefined) return;
-    page.resized = 0;
-    const o = report.problems?.find((p) => p.startsWith("overflow"));
-    const size = `${report.viewport?.width}×${report.viewport?.height}`;
-    clearTimeout(reflowTimer);
-    if (!o || state !== "idle" || screen.overlaid || size === reflowed) return;
-    reflowTimer = setTimeout(() => {
-      reflowed = size;
-      world.log({ type: "window", size });
-      agent.window(`The window is now ${size} px and the screen no longer fits: ${o}`);
-    }, 1200);
+  // The screen fits any size by itself (fluid styles), so a resize needs no turn. Only a change
+  // of kind (desktop, tablet, phone) may call for a different composition: then the idle agent
+  // hears about it once, and decides.
+  let kindTimer;
+  const resized = (page) => {
+    if (page.shot || page.scrub !== undefined) return;
+    clearTimeout(kindTimer);
+    kindTimer = setTimeout(() => {
+      const now = sizeClass(screen.viewport), was = screen.shownClass;
+      if (!was || now === was || state !== "idle" || screen.overlaid) return;
+      screen.shownClass = now;          // once per change; the next present confirms it
+      const [w, h] = screen.viewport.window ?? [];
+      world.log({ type: "window", from: was, to: now, size: `${w}×${h}` });
+      agent.window(`Their screen changed from ${was} to ${now} (${w}×${h} window). It has already reflowed; recompose only if this kind of screen deserves a different layout.`);
+    }, 800);
   };
 
   const onPage = async (msg, page) => {
@@ -164,11 +164,10 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         break;
       case "render":
         screen.rendered(msg, page);
-        reflow(msg, page);
         break;
       case "viewport":
         screen.setViewport(msg.viewport, page);
-        page.resized = Date.now();
+        resized(page);
         break;
       case "scrub": {
         // walk the committed versions; the newest one is the live screen

@@ -199,7 +199,7 @@ e2e("the draft stays private until present, which shows it whole and returns wha
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Draft only");
   await settle();
   const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
-  assert.match(result.content[0].text, /They now see v\d+ \(\d+×\d+, (dark|light)\)/);
+  assert.match(result.content[0].text, /They now see v\d+ on a (desktop|tablet|phone) \(\d+×\d+ stage, (dark|light)\)/);
   assert.equal(result.content.at(-1).type, "image");
   assert.equal(log().at(-1).type, "screen");
 });
@@ -231,17 +231,25 @@ e2e("pieces are offered as skills, and present can set a wake-up", async () => {
   assert.equal(log().filter((e) => e.type === "wake").length, 1);
 });
 
-e2e("when the window shrinks and the screen no longer fits, the agent re-lays it out", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><div id="tall" style="height: 600px">tall</div></main>` }), present()]));
-  await said("something tall");
-  await page.waitForSelector("#tall");
+e2e("a resize reflows by itself; only a new kind of screen wakes the agent", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="grid grid-cols-3 gap-4"><article id="a">a</article><article id="b">b</article><article id="c">c</article></main>` }), present()]));
+  await said("three across");
+  await page.waitForSelector("#c");
   await settle();
+  const calls = faux.state.callCount;
+  await page.setViewportSize({ width: 1100, height: 700 });          // still a desktop: no turn
+  await page.waitForTimeout(1500);
+  assert.equal(faux.state.callCount, calls);
+
   let note = "";
-  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><div id="tall" style="height: 200px">fits</div></main>` }), present()]); });
-  await page.setViewportSize({ width: 1280, height: 520 });
-  await page.waitForFunction(() => document.querySelector("#tall")?.textContent === "fits", null, { timeout: 15000 });
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present()]); });
+  await page.setViewportSize({ width: 400, height: 800 });           // a phone
+  const columns = await page.evaluate(() => getComputedStyle(document.querySelector("#m")).gridTemplateColumns.split(" ").length);
+  assert.equal(columns, 1);                                           // already one column, before any turn
+  await page.waitForFunction(() => true);
+  await new Promise((r) => setTimeout(r, 1500));
   await settle();
-  assert.match(note, /window is now \d+×\d+ px .*overflow/);
+  assert.match(note, /from desktop to phone/);
   assert.equal(log().filter((e) => e.type === "window").length, 1);
   await page.setViewportSize({ width: 1280, height: 800 });
 });

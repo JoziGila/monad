@@ -16,6 +16,7 @@ import {
   formatSkillsForPrompt, loadSkillsFromDir,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { sizeClass } from "./screen.js";
 
 const VIEW = /(^|\/)screen\/view\.html$/;
 const DATA = /(^|\/)screen\/data\.json$/;
@@ -66,7 +67,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       const { width, height, scheme = "dark" } = screen.viewport;
       const sections = e.systemPromptOptions.sections;
       sections.world =
-        `Stage: ${width}×${height} px in ${scheme} mode (their window and system theme; both can change). ` +
+        `Stage: ${width}×${height} px, a ${sizeClass(screen.viewport)}, in ${scheme} mode. ` +
         `Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
         `They see screen v${screen.version}.`;
       sections.mind = mind();
@@ -103,7 +104,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         const { width, height, scheme = "dark" } = screen.viewport;
         const lines = [report.unseen
           ? `v${v} is up, but Monad isn't open right now; they'll see it when they come back.`
-          : `They now see v${v} (${width}×${height}, ${scheme}).`];
+          : `They now see v${v} on a ${sizeClass(screen.viewport)} (${width}×${height} stage, ${scheme}).`];
         lines.push(...report.problems);
         if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
@@ -300,7 +301,7 @@ function line(e) {
   if (e.type === "say") return `${t} they said: ${e.text.slice(0, 200)}${e.about ? ` (looking at ${e.about.label})` : ""}`;
   if (e.type === "event") return `${t} they ${e.action === "zoom" ? "opened" : "tapped"} ${e.label || e.action}${e.target ? ` [${e.target}]` : ""}`;
   if (e.type === "screen") return `${t} screen v${e.v} (${e.commit})`;
-  if (e.type === "window") return `${t} their window became ${e.size}`;
+  if (e.type === "window") return `${t} their screen changed from ${e.from} to ${e.to} (${e.size})`;
   if (e.type === "wake") return `${t} you woke${e.why ? `: ${e.why}` : ""}`;
   if (e.type === "turn") return `${t} that turn took ${e.s}s`;
   if (e.type === "thought") return `${t} you thought: ${e.text.replace(/\s+/g, " ").slice(0, 160)}`;

@@ -1,0 +1,29 @@
+{
+  "name": "monad",
+  "version": "0.1.0",
+  "description": "A chatless agent. You talk. It keeps a living screen.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "monad": "host/monad.js"
+  },
+  "scripts": {
+    "start": "node host/monad.js",
+    "test": "node --test --test-timeout=300000 test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.9.0",
+    "@tailwindcss/browser": "^4.3.5",
+    "basecoat-css": "^1.4.5",
+    "chokidar": "^6.0.1",
+    "geist": "^1.10.0",
+    "idiomorph": "^0.8.0",
+    "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.63.0"
+  }
+}

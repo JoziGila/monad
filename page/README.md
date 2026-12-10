@@ -1,5 +1,6 @@
 # page
 
-The browser runtime: a fixed-viewport stage that morphs new views in place,
-binds live data, animates change, and turns `data-action` interactions into
-events. Not written yet; see [docs/architecture.md](../docs/architecture.md).
+The browser runtime. A fixed-viewport stage morphs each new view in place,
+binds live data, animates change, opens cards in place, and turns
+`data-action` interactions into events. Scripts on the screen get `window.monad`
+(`send`, `on`, `data`, `state`). See [docs/architecture.md](../docs/architecture.md).

@@ -10,8 +10,35 @@ on that screen, the tap flows back to the agent as an event.
 Think of a great chief of staff keeping a briefing wall: always current, always
 a step ahead, never cluttered.
 
-> Status: early. The design is settled; the code is being written. See
-> [docs/architecture.md](docs/architecture.md) for the plan.
+> Status: early, but it runs. See [docs/architecture.md](docs/architecture.md)
+> for how it fits together.
+
+## Try it
+
+```sh
+git clone https://github.com/JoziGila/monad && cd monad
+npm install
+npx playwright install chromium   # optional: lets the agent screenshot its own screen
+npm start                         # opens http://127.0.0.1:4747
+```
+
+The first screen asks you to choose a mind: sign in with Google AI Ultra
+(Gemini), Claude Pro or Max, ChatGPT, or paste an API key. Sign-in happens on
+the page, through pi's own providers; there is no terminal setup. Type
+`/connect` at any time to switch, or `/model provider/id` to pick a model.
+
+| Flag | |
+| --- | --- |
+| `--dir <path>` | the world folder (default `~/.monad/world`) |
+| `--port <n>` | default 4747 |
+| `--model provider/id` | or `MONAD_MODEL` |
+| `--extension <path>` | load a pi extension, repeatable (e.g. pi-claude-bridge) |
+| `--no-open` | don't open a browser |
+
+`monad login <provider>` runs pi's sign-in in the terminal, if you prefer.
+
+**Keys.** Type anywhere to talk. `Enter` sends, `Esc` stops the agent or closes
+a zoomed card. `Alt ←` / `Alt →` scrub through every screen the agent has made.
 
 ## The idea in one paragraph
 
@@ -22,9 +49,8 @@ every version. Prebuilt UI pieces are plain web components in a folder the agent
 can search, import or fork. Interactions come back as typed events through a few
 HTML attributes. No new agent tools, and one rule:
 
-**The screen is a pure function of the log.** Replay the log to any point and
-you get that exact screen back, so undo, scrubbing, branching and debugging come
-for free.
+**Every screen is a commit.** The world folder is a git repo the host commits
+after each turn, so any past screen can be scrubbed back to, diffed or branched.
 
 ## The agent's world
 
@@ -32,21 +58,28 @@ Everything the agent knows and does lives in one folder:
 
 ```
 world/
+  AGENTS.md          the agent's system prompt (edit it, it's yours)
+  mind.md            the agent's working memory, kept by the agent
   screen/
     view.html        what you see (the agent edits this)
     data.json        live values, bound with data-bind="/path"
     local/           components the agent wrote for this world
   log/
-    thread.jsonl     append-only: your words, taps, screen versions (host-written)
+    thread.jsonl     append-only story: your words, taps, screen versions
+    session.jsonl    link to pi's full session file
   ui/
-    components/      prebuilt pieces: <m-card>, <m-stat>, <m-chart>, <m-table> ...
-  notes/             the agent's own memory
+    theme.css        shadcn tokens tuned for Geist
+    basecoat.md      shadcn-in-plain-HTML reference
+    components/      optional pieces: <m-chart>, <m-stat>, <m-table>, <m-timeline> ...
   bin/
-    screen           tiny helper: screen shot, screen patch <id>
+    screen           screen shot | patch <id> | size | report | history
 ```
 
-The agent reads the log with `tail` and `grep`, edits the screen with file
-writes, and checks its own work with `screen shot`.
+The screen speaks shadcn/ui in plain HTML ([Basecoat](https://basecoatui.com)
+classes, live Tailwind, Geist type), so it looks like a Vercel product by
+default. Prebuilt pieces are optional: the agent can write any HTML, CSS or
+script it likes. Only the last few exchanges stay in the model's context; what
+matters long-term lives in `mind.md`.
 
 ## Principles
 

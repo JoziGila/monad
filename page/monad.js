@@ -1,0 +1,525 @@
+// Monad page runtime. Dumb on purpose: it morphs, binds, animates and emits.
+// It never decides what to show. That is the agent's job.
+
+import { Idiomorph } from "/vendor/idiomorph.js";
+
+const $ = (s) => document.querySelector(s);
+const stage = $("#stage"), ghosts = $("#ghosts"), zoomLayer = $("#zoom"), input = $("#input");
+const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status");
+const SHOT = new URLSearchParams(location.search).has("shot");
+const reduced = SHOT || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
+const KEEP = new Set(["data-changed", "data-entering", "aria-busy"]);
+
+let ws, backoff = 400, version = 0, data = {}, state = "offline";
+let stream = null;                 // { id, mode } while the agent is writing a new view
+const problems = [];               // errors gathered between renders
+
+if (SHOT) document.documentElement.dataset.shot = "";
+
+// ---------------------------------------------------------------- wire
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: viewport(), shot: SHOT }); };
+  ws.onmessage = (e) => receive(JSON.parse(e.data));
+  ws.onclose = () => { presence("offline"); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
+}
+const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
+
+function receive(msg) {
+  switch (msg.type) {
+    case "view": return render(msg.html, { v: msg.v, data: msg.data });
+    case "partial": return partial(msg.id, msg.html);
+    case "data": return bind(msg.data);
+    case "state": return presence(msg.state, msg.since);
+    case "said": return say(msg.text, "you");
+    case "notice": return say(msg.text, msg.level);
+    case "css": return refreshCss();
+    case "reload": return location.reload();
+    case "scrubbed": return scrubbed(msg);
+  }
+}
+
+// ---------------------------------------------------------------- render
+
+function render(html, { v, data: d, streaming = false, keep = false } = {}) {
+  const first = !stage.hasChildNodes();
+  const before = first || streaming ? null : positions();
+  const added = [], changed = new Set();
+
+  Idiomorph.morph(stage, html, {
+    morphStyle: "innerHTML",
+    ignoreActiveValue: !!document.activeElement?.matches?.("#stage :is(input, textarea, select, [contenteditable])"),
+    restoreFocus: true,
+    callbacks: {
+      afterNodeAdded(n) { if (n.nodeType === 1) added.push(n); },
+      beforeNodeMorphed(from, to) {
+        if (from.nodeType === 3 && from.textContent !== to.textContent && from.parentElement?.closest("[data-bind]") == null) {
+          changed.add(from.parentElement);
+        }
+        // a bound value belongs to data.json, not to the view's placeholder text
+        if (from.nodeType === 1 && from.hasAttribute("data-bind") && from.dataset.bind === to.dataset?.bind) {
+          if (from.localName.includes("-")) { if (from.hasAttribute("value")) to.setAttribute("value", from.getAttribute("value")); }
+          else to.textContent = from.textContent;
+        }
+        return true;
+      },
+      beforeNodeRemoved(n) {
+        if (keep) return false;
+        if (!streaming && !first) ghost(n);
+        return true;
+      },
+      beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && KEEP.has(name)),
+    },
+  });
+
+  if (d) data = d;
+  bind(data, { animate: false });
+  const auto = added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
+  if (auto && !SHOT) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
+  autoload();
+  if (!reduced) {
+    if (before) glide(before);
+    enter(added, first ? 60 : streaming ? 0 : 45);
+    if (!streaming && v >= 0 && changed.size && changed.size <= 12) for (const el of changed) mark(el);
+  }
+  if (zoomed && !zoomed.src.isConnected) closeZoom(true);
+  if (v !== -1 && past) scrubbed({ live: true });
+  if (v !== undefined) {
+    version = v; stream = null;
+    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+    runScripts();
+    fire("view", v);
+    settle(v);
+  }
+}
+
+// While the agent writes a brand new screen, let it draw itself as it streams.
+// Revisions of the current screen wait for the finished file instead.
+function partial(id, html) {
+  if (stream?.id !== id) {
+    const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]);
+    if (ids.length === 0 && html.length < 300) return;      // not enough to decide yet
+    const shared = ids.some((x) => document.getElementById(x) && stage.contains(document.getElementById(x)));
+    const empty = !stage.querySelector(":scope > :not(m-empty)");
+    stream = { id, mode: shared && !empty ? "wait" : "draw" };
+  }
+  if (stream.mode === "draw") render(html, { streaming: true });
+}
+
+// Scripts in the view run once, and again whenever their text changes.
+function runScripts() {
+  for (const old of stage.querySelectorAll("script")) {
+    const key = `${old.type}|${old.src}|${old.textContent}`;
+    if (old._ran === key) continue;
+    const s = document.createElement("script");
+    for (const a of old.attributes) s.setAttribute(a.name, a.value);
+    s.textContent = old.textContent;
+    s._ran = key;
+    old.replaceWith(s);
+  }
+}
+
+// FLIP: elements that kept their id glide from where they were.
+function positions() {
+  const map = new Map();
+  for (const el of stage.querySelectorAll("[id]")) map.set(el, el.getBoundingClientRect());
+  return map;
+}
+function glide(before) {
+  const deltas = new Map();
+  for (const [el, r] of before) {
+    if (!el.isConnected) continue;
+    const n = el.getBoundingClientRect();
+    let dx = r.left - n.left, dy = r.top - n.top;
+    for (let p = el.parentElement; p && p !== stage; p = p.parentElement) {
+      const d = deltas.get(p);
+      if (d) { dx -= d[0]; dy -= d[1]; break; }
+    }
+    if (Math.abs(dx) + Math.abs(dy) < 1.5) continue;
+    deltas.set(el, [r.left - n.left, r.top - n.top]);
+    el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 520, easing: ease });
+  }
+}
+function enter(nodes, stagger) {
+  const roots = nodes.filter((n) => n.isConnected && !nodes.some((m) => m !== n && m.contains(n)));
+  roots.slice(0, 40).forEach((el, i) => {
+    if (el.localName === "m-say") return;
+    el.style.animationDelay = `${Math.min(i, 8) * stagger}ms`;
+    el.setAttribute("data-entering", "");
+    el.addEventListener("animationend", () => { el.removeAttribute("data-entering"); el.style.animationDelay = ""; if (!el.getAttribute("style")) el.removeAttribute("style"); }, { once: true });
+  });
+}
+function ghost(n) {
+  if (n.nodeType !== 1 || !n.isConnected || n.parentElement !== stage && !n.parentElement?.isConnected) return;
+  const r = n.getBoundingClientRect();
+  if (!r.width || !r.height || r.top > innerHeight) return;
+  const g = n.cloneNode(true);
+  g.removeAttribute("id");
+  Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  ghosts.append(g);
+  g.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(0.985)", filter: "blur(3px)" }], { duration: 220, easing: ease, fill: "forwards" })
+    .finished.then(() => g.remove());
+}
+function mark(el) {
+  if (!el || el === stage || !stage.contains(el)) return;
+  el.removeAttribute("data-changed"); void el.offsetWidth;
+  el.setAttribute("data-changed", "");
+  clearTimeout(el._mark);
+  el._mark = setTimeout(() => el.removeAttribute("data-changed"), 2500);
+}
+
+// ---------------------------------------------------------------- data
+
+const pointer = (obj, path) => path.split("/").slice(1)
+  .reduce((o, k) => (o == null ? undefined : o[k.replace(/~1/g, "/").replace(/~0/g, "~")]), obj);
+
+function bind(next, { animate = true } = {}) {
+  const changed = next !== data;
+  data = next ?? {};
+  if (changed) fire("data", data);
+  for (const el of stage.querySelectorAll("[data-bind]")) {
+    const v = pointer(data, el.dataset.bind);
+    if (v === undefined) continue;
+    if (el.localName.includes("-")) { el.value = v; continue; }            // components take values
+    if (el.matches("input, select, textarea")) { if (el !== document.activeElement) el.value = v; continue; }
+    if (el.matches("progress, meter")) { el.value = v; continue; }
+    if (typeof v === "number") { tween(el, v, animate); continue; }
+    const text = String(v);
+    if (el.textContent !== text) { el.textContent = text; if (animate) mark(el); }
+  }
+}
+
+function format(el, n) {
+  const f = el.dataset.format || "";
+  const [kind, arg] = f.split(":");
+  const opts =
+    kind === "percent" ? { style: "percent", maximumFractionDigits: Number(arg ?? 0) } :
+    kind === "currency" ? { style: "currency", currency: arg || "USD", maximumFractionDigits: 0 } :
+    kind === "compact" ? { notation: "compact", maximumFractionDigits: 1 } :
+    kind === "fixed" ? { minimumFractionDigits: Number(arg ?? 1), maximumFractionDigits: Number(arg ?? 1) } :
+    kind === "int" ? { maximumFractionDigits: 0 } :
+    { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 };
+  return new Intl.NumberFormat(undefined, opts).format(n);
+}
+
+function tween(el, to, animate) {
+  const from = el._n;
+  el._n = to;
+  if (from === undefined || from === to || !animate || reduced) { el.textContent = format(el, to); return; }
+  mark(el);
+  const t0 = performance.now(), dur = 900, whole = Number.isInteger(from) && Number.isInteger(to);
+  cancelAnimationFrame(el._raf);
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    const v = from + (to - from) * e;
+    el.textContent = format(el, k < 1 && whole ? Math.round(v) : k < 1 ? v : to);
+    if (k < 1) el._raf = requestAnimationFrame(step);
+  };
+  el._raf = requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------- components
+
+const loading = new Set();
+function autoload() {
+  for (const el of stage.querySelectorAll("*")) {
+    const tag = el.localName;
+    if (!tag.startsWith("m-") || loading.has(tag) || customElements.get(tag)) continue;
+    loading.add(tag);
+    import(`/components/${tag}.js`).catch(() => {
+      problems.push(`<${tag}> is not a component. Check ui/INDEX.md, or write screen/local/${tag}.js.`);
+      report();
+    });
+  }
+}
+const ready = () => Promise.all([...loading].map((t) => customElements.whenDefined(t).catch(() => {})));
+
+function refreshCss() {
+  for (const l of document.querySelectorAll("link[data-world]")) l.href = l.href.split("?")[0] + "?t=" + Date.now();
+}
+
+// ---------------------------------------------------------------- events
+
+function emit(el, values, busy = el) {
+  const label = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  const deliver = el.dataset.deliver === "later" ? "later" : "now";
+  send({ type: "event", action: el.dataset.action, target: el.dataset.target || el.id || undefined, label: label || undefined, values, deliver, v: version });
+  if (deliver === "now") { busy?.setAttribute("aria-busy", "true"); if (!el.dataset.action.startsWith("monad.")) presence("working"); }
+}
+
+function valuesOf(el) {
+  const out = {};
+  for (const [k, v] of Object.entries(el.dataset)) if (!["action", "target", "deliver", "bind", "format"].includes(k)) out[k] = v;
+  if (el.value !== undefined && el.value !== "" && !(el instanceof HTMLButtonElement && !el.hasAttribute("value"))) out.value = el.value;
+  return out;
+}
+
+function listen(root) {
+  root.addEventListener("click", (e) => {
+    const link = e.target.closest("a[href]:not([data-action])");
+    if (link && root.contains(link)) { e.preventDefault(); open(link.href, "_blank", "noopener"); return; }
+    const el = e.target.closest("[data-action]");
+    if (el && root.contains(el) && !el.matches("form, input, select, textarea")) {
+      if (el.form?.matches("[data-action]") && el.type === "submit") return;   // the form will speak
+      e.preventDefault();
+      return emit(el, valuesOf(el));
+    }
+    if (e.target.closest("a, button, input, select, textarea, label, summary, details, m-table th")) return;
+    const z = e.target.closest(ZOOMABLE);
+    if (root === stage && z && stage.contains(z)) openZoom(z);
+  });
+
+  root.addEventListener("submit", (e) => {
+    const form = e.target;
+    e.preventDefault();
+    if (!form.matches("[data-action]")) return;
+    const values = valuesOf(form);
+    const fd = new FormData(form, e.submitter?.name ? e.submitter : undefined);
+    for (const k of new Set(fd.keys())) { const all = fd.getAll(k); values[k] = all.length > 1 ? all : all[0]; }
+    for (const box of form.querySelectorAll("input[type=checkbox][name]")) if (!fd.has(box.name)) values[box.name] = false;
+    emit(form, values, e.submitter || form);
+  });
+
+  root.addEventListener("change", (e) => {
+    const el = e.target;
+    if (!el.matches("input[data-action], select[data-action], textarea[data-action]")) return;
+    emit(el, { ...valuesOf(el), name: el.name || undefined, value: el.type === "checkbox" ? el.checked : el.value }, null);
+  });
+}
+listen(stage);
+listen(zoomLayer);
+
+// ---------------------------------------------------------------- zoom
+// One level of depth with no round trip: a card with a .detail (or data-zoom) opens large
+// in place. The agent hears about it quietly, as context for the next thing you say.
+
+const ZOOMABLE = "[data-zoom], :has(> .detail)";
+let zoomed = null;
+
+const titleOf = (el) => (el.querySelector("h1, h2, h3, h4, strong, [label]")?.getAttribute?.("label") || el.querySelector("h1, h2, h3, h4, strong")?.textContent || el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 60);
+
+function openZoom(src) {
+  if (zoomed) closeZoom(true);
+  const from = src.getBoundingClientRect();
+  const clone = src.cloneNode(true);
+  clone.removeAttribute("id");
+  for (const a of ["data-changed", "data-entering", "style"]) clone.removeAttribute(a);
+  clone.classList.add("zoomed");
+  clone.style.position = "relative";
+  const close = Object.assign(document.createElement("button"), { className: "m-close", textContent: "×", ariaLabel: "Close" });
+  close.addEventListener("click", () => closeZoom());
+  clone.prepend(close);
+  zoomLayer.removeAttribute("data-closing");
+  zoomLayer.replaceChildren(clone);
+  zoomLayer.hidden = false;
+  src.setAttribute("data-zoom-source", "");
+  zoomed = { src, clone, about: { id: src.id || undefined, label: titleOf(src) } };
+  if (!reduced) {
+    const to = clone.getBoundingClientRect();
+    clone.style.transformOrigin = "top left";
+    clone.animate([
+      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`, opacity: 0.6 },
+      { transform: "none", opacity: 1 },
+    ], { duration: 440, easing: ease });
+  }
+  send({ type: "event", action: "zoom", target: zoomed.about.id, label: zoomed.about.label, values: {}, deliver: "later", v: version });
+  input.placeholder = "Ask about this";
+}
+
+function closeZoom(instant = false) {
+  if (!zoomed) return;
+  const { src, clone } = zoomed;
+  zoomed = null;
+  const done = () => { zoomLayer.hidden = true; zoomLayer.replaceChildren(); src.removeAttribute("data-zoom-source"); };
+  input.placeholder = state === "working" ? "Add to that, or press Esc to stop" : "Say something";
+  if (instant || reduced || !src.isConnected) return done();
+  const from = clone.getBoundingClientRect(), to = src.getBoundingClientRect();
+  zoomLayer.setAttribute("data-closing", "");
+  clone.style.transformOrigin = "top left";
+  clone.animate([
+    { transform: "none" },
+    { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`, opacity: 0.4 },
+  ], { duration: 300, easing: ease, fill: "forwards" }).finished.then(done);
+}
+
+zoomLayer.addEventListener("click", (e) => { if (e.target === zoomLayer) closeZoom(); });
+
+// ---------------------------------------------------------------- self-report
+
+function viewport() {
+  const cs = getComputedStyle(stage), r = stage.getBoundingClientRect();
+  return {
+    width: Math.round(r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
+    height: Math.round(r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)),
+    window: [innerWidth, innerHeight],
+  };
+}
+
+function describe(el) {
+  let s = el.localName;
+  if (el.id) s += `#${el.id}`;
+  else if (el.classList.length) s += "." + [...el.classList].filter((c) => !c.startsWith("data-")).slice(0, 2).join(".");
+  const text = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 32);
+  return text ? `${s} "${text}${text.length === 32 ? "…" : ""}"` : s;
+}
+
+function overflow() {
+  const cs = getComputedStyle(stage), r = stage.getBoundingClientRect();
+  const bottom = r.bottom - parseFloat(cs.paddingBottom) + 1, right = r.right - parseFloat(cs.paddingRight) + 1;
+  const over = (el) => { const b = el.getBoundingClientRect(); return (b.width || b.height) && (b.bottom > bottom || b.right > right) ? b : null; };
+  const clipped = (el) => { for (let p = el.parentElement; p && p !== stage; p = p.parentElement) { const o = getComputedStyle(p); if (o.overflowY !== "visible" && p.scrollHeight > p.clientHeight + 1 && o.overflowY !== "hidden" || o.position === "fixed") return true; } return false; };
+  const cut = [];
+  let worstY = 0, worstX = 0;
+  for (const el of stage.querySelectorAll("*")) {
+    const b = over(el);
+    if (!b || getComputedStyle(el).position === "fixed" || clipped(el)) continue;
+    worstY = Math.max(worstY, b.bottom - bottom); worstX = Math.max(worstX, b.right - right);
+    if (!cut.some((c) => c.contains(el))) cut.push(el);
+  }
+  if (!cut.length || (worstY < 2 && worstX < 2)) return null;
+  const v = viewport();
+  const parts = [];
+  if (worstY >= 2) parts.push(`${Math.round(worstY)}px too tall`);
+  if (worstX >= 2) parts.push(`${Math.round(worstX)}px too wide`);
+  return `overflow: the view is ${parts.join(" and ")} for the ${v.width}×${v.height} stage, so part of it is cut off (${cut.slice(0, 4).map(describe).join("; ")}). The stage never scrolls: condense, rearrange, or move detail behind a tap.`;
+}
+
+let settleTimer;
+async function settle(v) {
+  clearTimeout(settleTimer);
+  await Promise.race([Promise.all([document.fonts.ready, ready()]), new Promise((r) => setTimeout(r, 800))]);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  settleTimer = setTimeout(() => report(v), reduced ? 0 : 60);
+}
+function report(v = version) {
+  const found = [...new Set(problems.splice(0))];
+  const o = overflow();
+  if (o) found.push(o);
+  send({ type: "render", v, problems: found, viewport: viewport() });
+  if (SHOT) window.__monad = { v, problems: found };
+}
+
+addEventListener("error", (e) => { problems.push(`error: ${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`); });
+addEventListener("unhandledrejection", (e) => { problems.push(`error: ${e.reason?.message || e.reason}`); });
+
+let resizeTimer;
+addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { send({ type: "viewport", viewport: viewport() }); report(); }, 250);
+});
+
+// ---------------------------------------------------------------- dock
+
+let since = 0, clock, captionTimer;
+
+function presence(next, at) {
+  if (next !== state) queueMicrotask(() => fire("state", next));
+  state = next;
+  if (next === "working") since = at || since || Date.now(); else since = 0;
+  orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
+  input.placeholder = next === "working" ? "Add to that, or press Esc to stop" : next === "offline" ? "Reconnecting…" : "Say something";
+  clearInterval(clock);
+  statusEl.removeAttribute("data-on");
+  if (next === "working") clock = setInterval(tick, 1000);
+  if (next === "idle") {
+    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+    if (caption.dataset.kind === "you") fadeCaption(2500);
+  }
+}
+function tick() {
+  const s = Math.round((Date.now() - since) / 1000);
+  if (s >= 8) { statusEl.textContent = `${s}s`; statusEl.setAttribute("data-on", ""); }
+}
+
+function say(text, kind = "you") {
+  clearTimeout(captionTimer);
+  caption.textContent = text;
+  caption.dataset.kind = kind;
+  caption.setAttribute("data-on", "");
+  caption.title = text;
+  if (kind === "info") fadeCaption(5000);
+}
+function fadeCaption(ms) {
+  clearTimeout(captionTimer);
+  captionTimer = setTimeout(() => caption.removeAttribute("data-on"), ms);
+}
+
+function grow() {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 110) + "px";
+}
+
+$("#composer").addEventListener("submit", (e) => { e.preventDefault(); speak(); });
+input.addEventListener("input", () => {
+  grow();
+  $("#composer").toggleAttribute("data-typing", !!input.value.trim());
+  if (state === "idle") orb.dataset.state = input.value ? "listening" : "idle";
+});
+input.addEventListener("blur", () => { if (state === "idle") orb.dataset.state = "idle"; });
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); speak(); }
+  if (e.key === "Escape") {
+    if (zoomed && !input.value) { closeZoom(); return; }
+    if (input.value) { input.value = ""; grow(); orb.dataset.state = state; }
+    else if (state === "working") send({ type: "stop" });
+  }
+});
+
+function speak() {
+  const text = input.value.trim();
+  if (!text || ws?.readyState !== 1) return;
+  send({ type: "say", text, about: zoomed?.about });
+  say(text, "you");
+  input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
+  presence("working", state === "working" ? since : Date.now());
+}
+
+// Looking back: Alt+← and Alt+→ walk through every version of the screen.
+// Nothing changes on disk; the screen is a pure function of the log.
+let past = false;
+function scrubbed(msg) {
+  past = !msg.live;
+  stage.toggleAttribute("data-past", past);
+  if (past) {
+    const when = new Date(msg.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    say(`Looking back · ${msg.index + 1} of ${msg.total} · ${when} · Alt → to return`, "info-hold");
+  } else if (caption.dataset.kind === "info-hold") fadeCaption(0);
+}
+
+// Typing anywhere talks to Monad, unless you are typing into the screen.
+addEventListener("keydown", (e) => {
+  if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !input.value) {
+    e.preventDefault();
+    return send({ type: "scrub", step: e.key === "ArrowLeft" ? -1 : 1 });
+  }
+  if (e.key === "Escape" && past) return send({ type: "scrub", step: 1e9 });
+  if (e.key === "Escape" && zoomed && document.activeElement !== input) { closeZoom(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
+  const t = document.activeElement;
+  if (t === input || t?.matches?.("input, textarea, select, [contenteditable]")) return;
+  input.focus();
+});
+
+// ---------------------------------------------------------------- SDK
+// For the agent's own scripts: everything the attributes do, from JavaScript.
+//   monad.send("pick", { id: 3 })              a tap: wakes the agent now
+//   monad.send("seen", { id: 3 }, "later")     quiet context for the next thing they say
+//   monad.data, monad.state, monad.version     read-only views of the live screen
+//   monad.on("data" | "view" | "state", fn)    subscribe; returns an unsubscribe function
+const listeners = { data: new Set(), view: new Set(), state: new Set() };
+const fire = (kind, value) => { for (const fn of listeners[kind]) try { fn(value); } catch (e) { problems.push(`error in monad.on("${kind}"): ${e.message}`); } };
+window.monad = Object.freeze({
+  send(action, values = {}, deliver = "now") {
+    send({ type: "event", action: String(action), values, deliver: deliver === "later" ? "later" : "now", v: version });
+    if (deliver !== "later") presence("working");
+  },
+  on(kind, fn) { listeners[kind]?.add(fn); return () => listeners[kind]?.delete(fn); },
+  get data() { return structuredClone(data); },
+  get state() { return state; },
+  get version() { return version; },
+});
+
+connect();
+if (!SHOT) input.focus();

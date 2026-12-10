@@ -70,6 +70,7 @@ test("after a restart the screen carries on from the version last presented", ()
 // ---------------------------------------------------------------- end to end
 
 let app, faux, browser, page;
+const streamFrames = [];
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];        // (ctx) => message, consumed in order of what the model is asked
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
@@ -92,6 +93,7 @@ before(async () => {
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (e) => { throw e; });
+  page.on("websocket", (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"type":"stream"')) streamFrames.push(JSON.parse(f.payload)); }));
   if (process.env.DEBUG_WS) page.on("websocket", (ws) => { ws.on("framesent", (f) => console.log(">", f.payload.slice(0, 90))); ws.on("framereceived", (f) => console.log("<", f.payload.slice(0, 90))); });
   await page.goto(app.url);
   await page.waitForSelector("#stage m-clock");
@@ -229,6 +231,41 @@ e2e("pieces are offered as skills, and present can set a wake-up", async () => {
   assert.match(woke, /wake: .*tea is ready/);
   assert.equal(existsSync(app.world.path(".monad", "wake.json")), false);
   assert.equal(log().filter((e) => e.type === "wake").length, 1);
+});
+
+e2e("a present carrying html streams in as it's written, then fills one part by id", async () => {
+  const items = Array.from({ length: 12 }, (_, i) => `<li class="truncate" data-note="${"a long note that streams slowly ".repeat(4)}">Item ${i}</li>`).join("");
+  script.push(() => fauxAssistantMessage([present({ html: `<main id="m"><h1 id="t">Your week</h1><section id="today" aria-busy="true"><h3>Today</h3></section></main>` })]));
+  await said("my week");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Your week");
+  await settle();
+  assert.match(readFileSync(app.world.path("screen", "view.html"), "utf8"), /<h1 id="t">Your week<\/h1>/);
+
+  streamFrames.length = 0;
+  script.push(() => fauxAssistantMessage([present({ at: "today", html: `<h3>Today</h3><ul id="list">${items}</ul>` })]));
+  await said("fill today");
+  await page.waitForFunction(() => document.querySelectorAll("#today li").length === 12);
+  await settle();
+  const ours = streamFrames.filter((f) => f.at === "today");
+  assert.ok(ours.length >= 2, `streamed in ${ours.length} pieces`);
+  assert.equal(await page.getAttribute("#today", "aria-busy"), null);
+  const view = readFileSync(app.world.path("screen", "view.html"), "utf8");
+  assert.match(view, /<h1 id="t">Your week<\/h1>/);                      // the rest of the screen stays
+  assert.match(view, /<section id="today" aria-busy="true"><h3>Today<\/h3><ul id="list">/);
+  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  assert.ok(result.content.every((c) => c.type === "text"));              // a filled part comes back in words
+});
+
+e2e("a present into an id that isn't there changes nothing and says so", async () => {
+  const before = readFileSync(app.world.path("screen", "view.html"), "utf8");
+  script.push(() => fauxAssistantMessage([present({ at: "nowhere", html: `<p id="lost">lost</p>` })]));
+  await said("fill nowhere");
+  await settle();
+  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /no element with id="nowhere"/);
+  assert.equal(readFileSync(app.world.path("screen", "view.html"), "utf8"), before);
+  assert.equal(await page.$("#lost"), null);
 });
 
 e2e("a resize reflows by itself; only a new kind of screen wakes the agent", async () => {

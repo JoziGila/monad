@@ -27,7 +27,8 @@ const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
   switch (msg.type) {
-    case "view": return inOrder(async () => { await prepaint(msg.html); await render(msg.html, { v: msg.v, data: msg.data }); });
+    case "view": streams.delete(msg.stream); return inOrder(async () => { await prepaint(msg.html); render(msg.html, { v: msg.v, data: msg.data }); });
+    case "stream": return streamed(msg);
     case "data": return inOrder(() => bind(msg.data));
     case "state": return presence(msg.state, msg.since, msg.wake);
     case "said": return say(msg.text, "you");
@@ -66,37 +67,140 @@ function prepaint(html) {
   });
 }
 
-// A present lands as one native view transition scoped to the stage: elements that keep their
-// identity through the morph move and resize to their new place, new ones fade in, gone ones
-// fade out, and the rest crossfades. The dock stays live the whole time. CSS shapes the motion.
+// A present lands still: what didn't change doesn't move. What arrives fades up into place,
+// pieces the agent named (ids) that shift glide there from where they were, what goes simply goes.
+let live = "";                     // the last presented screen, to fall back to
 function render(html, { v, data: d } = {}) {
-  const update = () => morph(html, d);
-  let done;
-  if (stage.hasChildNodes() && !reduced && stage.startViewTransition) {
-    const t = stage.startViewTransition(update);
-    t.ready.catch(() => {});   // skipped by the next present, or aborted by a resize: the view still lands
-    done = t.updateCallbackDone;
-  } else done = Promise.resolve(update());
-  return done.then(() => {
-    if (zoomed && !zoomed.src.isConnected) closeZoom(true);
-    if (v !== -1 && past) scrubbed({ live: true });
-    if (v === undefined) return;
-    version = v;
-    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
-    runScripts();
-    fire("view", v);
-    settle(v);
+  if (v >= 0) live = html;
+  const before = measure();
+  enter(morph(html, d));
+  glide(before);
+  if (zoomed && !zoomed.src.isConnected) closeZoom(true);
+  if (v !== -1 && past) scrubbed({ live: true });
+  if (v === undefined) return;
+  version = v;
+  for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+  runScripts();
+  fire("view", v);
+  settle(v);
+}
+
+// While a present is still being written, it streams here. Each tick shows the longest stretch
+// that is whole, cut where no text-bearing element is left open, so a heading or a sentence
+// arrives complete and nothing half-written ever shows. While a stream runs nothing is taken
+// away: what the new HTML doesn't (yet) hold recedes, and the present that follows settles it.
+const streams = new Map();         // present call id -> { at, text, cut, queued }
+function streamed(msg) {
+  if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
+  if (past || SHOT) return;
+  let s = streams.get(msg.id);
+  if (!s) streams.set(msg.id, (s = { text: "", cut: "", queued: false }));
+  s.at = msg.at;
+  s.text = msg.reset ? msg.chunk : s.text + msg.chunk;
+  if (s.queued) return;
+  s.queued = true;
+  inOrder(async () => {
+    s.queued = false;
+    const cut = whole(s.text);
+    if (!streams.has(msg.id) || cut === s.cut) return;
+    const into = s.at ? document.getElementById(s.at) : stage;
+    if (!into || !stage.contains(into)) return;
+    await prepaint(cut);
+    if (!streams.has(msg.id)) return;
+    s.cut = cut;
+    const before = measure();
+    const added = morph(cut, null, { into, keep: true });
+    if (into !== stage && added.length) into.removeAttribute("aria-busy");
+    enter(added);
+    glide(before);
   });
 }
 
-function morph(html, d) {
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+const ATOM = /^(p|h[1-6]|li|dt|dd|td|th|caption|figcaption|legend|label|button|a|span|strong|em|b|i|u|s|q|small|mark|abbr|sub|sup|kbd|code|pre|blockquote|time|output|summary|option|select|textarea|svg|math|canvas|video|audio|picture|script|style|template)$|-/;
+const RAW = new Set(["script", "style", "textarea", "template"]);
+function whole(text) {
+  const open = [];
+  let cut = 0, i = 0, atoms = 0;
+  for (;;) {
+    const lt = text.indexOf("<", i);
+    if (lt < 0) break;
+    if (text.startsWith("<!--", lt)) { const e = text.indexOf("-->", lt + 4); if (e < 0) break; i = e + 3; if (!atoms) cut = i; continue; }
+    const end = tagEnd(text, lt);
+    if (end < 0) break;
+    const tag = text.slice(lt, end + 1), name = /^<\/?\s*([a-zA-Z][\w:-]*)/.exec(tag)?.[1]?.toLowerCase();
+    i = end + 1;
+    if (!name) continue;
+    if (tag[1] === "/") {
+      const k = open.lastIndexOf(name);
+      if (k < 0) continue;
+      for (const n of open.splice(k)) if (ATOM.test(n)) atoms--;
+    } else if (!VOID.has(name) && !tag.endsWith("/>")) {
+      open.push(name);
+      if (ATOM.test(name)) atoms++;
+      if (RAW.has(name)) { const close = text.toLowerCase().indexOf(`</${name}`, i); if (close < 0) break; i = close; }
+      continue;                      // an opening tag alone is never a place to cut
+    }
+    if (!atoms) cut = i;
+  }
+  return text.slice(0, cut);
+}
+function tagEnd(s, from) {
+  let q = null;
+  for (let i = from + 1; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = null; }
+    else if (c === '"' || c === "'") q = c;
+    else if (c === ">") return i;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- motion
+
+const FADE = [{ opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0)" }];
+const RISE = [{ transform: "translateY(6px)" }, { transform: "translateY(0)" }];
+function enter(nodes) {
+  if (reduced) return;
+  const fresh = new Set(nodes);
+  for (const n of nodes) {
+    if (fresh.has(n.parentElement) || !n.animate || RAW.has(n.localName) || !n.isConnected) continue;   // its parent carries it
+    n.animate(FADE, { duration: 420, easing: ease });
+    n.animate(RISE, { duration: 420, easing: ease, composite: "add" });   // on top of any transform of its own
+  }
+}
+function measure() {
+  const at = new Map();
+  if (!reduced) for (const el of stage.querySelectorAll("[id]")) at.set(el, el.getBoundingClientRect());
+  return at;
+}
+function glide(before) {
+  const moved = new Map();          // element -> how far it jumped on screen
+  for (const [el, a] of before) {
+    if (!el.isConnected) continue;
+    const b = el.getBoundingClientRect();
+    let dx = a.left - b.left, dy = a.top - b.top;
+    moved.set(el, [dx, dy]);
+    for (let p = el.parentElement; p && p !== stage; p = p.parentElement) {
+      const carried = moved.get(p);
+      if (carried) { dx -= carried[0]; dy -= carried[1]; break; }    // its parent's glide carries the rest
+    }
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) continue;
+    el._glide?.cancel();
+    el._glide = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: ease, composite: "add" });
+  }
+}
+
+function morph(html, d, { into = stage, keep = false } = {}) {
   const added = [];
-  Idiomorph.morph(stage, html, {
+  Idiomorph.morph(into, html, {
     morphStyle: "innerHTML",
     ignoreActiveValue: !!document.activeElement?.matches?.("#stage :is(input, textarea, select, [contenteditable])"),
     restoreFocus: true,
     callbacks: {
       afterNodeAdded(n) { if (n.nodeType === 1) added.push(n); },
+      // mid-stream, what the new HTML doesn't hold yet stays, receding, until the present lands
+      beforeNodeRemoved(n) { if (!keep) return true; n.nodeType === 1 && n.setAttribute("data-receding", ""); return false; },
       beforeNodeMorphed(from, to) {
         // a bound value belongs to data.json, not to the view's placeholder text
         if (from.nodeType === 1 && from.hasAttribute("data-bind") && from.dataset.bind === to.dataset?.bind) {
@@ -110,9 +214,10 @@ function morph(html, d) {
   });
   if (d) data = d;
   bind(data, { animate: false });
-  const auto = added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
+  const auto = !keep && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
   if (auto && !SHOT) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
   autoload();
+  return added;
 }
 
 // Scripts in the view run once, and again whenever their text changes.

@@ -27,18 +27,9 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #stage[data-past] { filter: saturate(0.35) brightness(0.92); transition: filter 400ms var(--ease-out); }
 #stage { transition: filter 400ms var(--ease-out); }
 
-/* A present: one view transition scoped to the stage. Everything the agent gave an id keeps its
-   identity, so it moves and resizes into place; its picture is never stretched, only revealed. */
-#stage [id] { view-transition-name: match-element; view-transition-class: piece; }
-::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: var(--ease-out); }
-::view-transition-group(.piece) { overflow: clip; }
-::view-transition-old(.piece), ::view-transition-new(.piece) {
-  width: 100%; height: 100%; object-fit: none; object-position: left top;
-}
-::view-transition-old(*) { animation: vt-out 180ms var(--ease-out) both; }
-::view-transition-new(*) { animation: vt-in 320ms var(--ease-out) 60ms both; }
-@keyframes vt-out { to { opacity: 0; } }
-@keyframes vt-in { from { opacity: 0; } }
+/* A present streams in. Mid-stream, what the new screen doesn't hold yet recedes; the present
+   that lands settles it. Arrivals and glides are played from monad.js. */
+#stage [data-receding] { opacity: 0.3; filter: saturate(0.4); pointer-events: none; transition: opacity 240ms var(--ease-out), filter 240ms var(--ease-out); }
 
 /* Zoom: one level of depth. A card opens large over a dimmed stage; Esc or a click outside closes it. */
 #zoom {

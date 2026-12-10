@@ -1,6 +1,8 @@
 // The screen: what the person sees. screen/view.html is the agent's draft; only `present`
-// copies it here and sends it to every page, so each change arrives whole. data.json is
-// live: values change on screen as soon as the file does. Pages report back how it rendered.
+// copies it here and sends it to every page. A present that carries its own HTML streams it
+// to the pages while the model is still writing it, as a preview the final present settles.
+// data.json is live: values change on screen as soon as the file does. Pages report back how
+// it rendered.
 
 import { readFileSync } from "node:fs";
 
@@ -16,6 +18,7 @@ export function createScreen(world) {
   const read = (f) => { try { return readFileSync(world.path("screen", f), "utf8"); } catch { return ""; } };
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
   const live = () => ({ type: "view", v, html, data });
+  const streams = new Map();          // present call id -> { at, sent, html, timer }
 
   function slot(version) {
     if (!reports.has(version)) {
@@ -50,14 +53,40 @@ export function createScreen(world) {
     },
 
     /** Show the draft: every page gets screen/view.html and data.json as they are now. */
-    present() {
+    present(stream) {
       readData();
       html = read("view.html"); v += 1;
       shownClass = sizeClass(viewport);
       slot(v);
-      if (!overlay) broadcast(live());
+      if (stream) this.settleStream(stream, false);
+      if (!overlay) broadcast({ ...live(), stream });
       return v;
     },
+
+    /** A present is still being written: send its HTML so far, a few times a second at most.
+     *  `at` is the id of the element it fills; none means the whole stage. */
+    stream(id, at, text) {
+      if (overlay || typeof text !== "string") return;
+      const s = streams.get(id) ?? { sent: "", timer: null };
+      streams.set(id, Object.assign(s, { at: typeof at === "string" ? at : null, html: text }));
+      s.timer ??= setTimeout(() => {
+        s.timer = null;
+        if (!streams.has(id) || s.html === s.sent) return;
+        const grows = s.html.startsWith(s.sent);
+        broadcast({ type: "stream", id, at: s.at, chunk: grows ? s.html.slice(s.sent.length) : s.html, reset: !grows });
+        s.sent = s.html;
+      }, 30);
+    },
+
+    /** The present landed (the view that follows settles it) or never will (pages roll back). */
+    settleStream(id, cancel = true) {
+      const s = streams.get(id);
+      if (!s) return;
+      clearTimeout(s.timer);
+      streams.delete(id);
+      if (cancel && s.sent) broadcast({ type: "stream", id, cancel: true });
+    },
+    get streaming() { return [...streams.keys()]; },
 
     /** data.json changed on disk: its values go out at once. */
     syncData() {
@@ -116,20 +145,32 @@ export function sizeClass(viewport) {
 
 function safeJson(text) { try { return JSON.parse(text || "{}"); } catch { return {}; } }
 
-/** Replace the element with the given id in an HTML string, keeping everything else byte for byte. */
-export function patchById(source, id, replacement) {
+/** Where the element with the given id sits in an HTML string: its open tag, its children and its end. */
+function locate(source, id) {
   const open = new RegExp(`<([a-zA-Z][\\w-]*)\\b[^>]*\\bid\\s*=\\s*["']${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'][^>]*>`);
   const m = open.exec(source);
   if (!m) return null;
-  const tag = m[1].toLowerCase(), start = m.index;
+  const tag = m[1].toLowerCase(), start = m.index, inner = start + m[0].length;
   const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
-  if (VOID.has(tag) || m[0].endsWith("/>")) return source.slice(0, start) + replacement + source.slice(start + m[0].length);
+  if (VOID.has(tag) || m[0].endsWith("/>")) return { start, inner, close: inner, end: inner, empty: true };
   const re = new RegExp(`<(/?)${tag}\\b[^>]*?(/?)>`, "gi");
-  re.lastIndex = start + m[0].length;
+  re.lastIndex = inner;
   let depth = 1, t;
   while ((t = re.exec(source))) {
     if (t[1]) depth -= 1; else if (!t[2]) depth += 1;
-    if (depth === 0) return source.slice(0, start) + replacement + source.slice(t.index + t[0].length);
+    if (depth === 0) return { start, inner, close: t.index, end: t.index + t[0].length };
   }
   return null;
+}
+
+/** Replace the element with the given id in an HTML string, keeping everything else byte for byte. */
+export function patchById(source, id, replacement) {
+  const at = locate(source, id);
+  return at ? source.slice(0, at.start) + replacement + source.slice(at.end) : null;
+}
+
+/** Replace what is inside the element with the given id, keeping the element itself. */
+export function fillById(source, id, children) {
+  const at = locate(source, id);
+  return at && !at.empty ? source.slice(0, at.inner) + children + source.slice(at.close) : null;
 }

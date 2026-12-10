@@ -1,9 +1,11 @@
 // The agent: a stock pi session with the world as its working directory, plus one small
 // extension that gives it one verb of its own, `present`. Text is thought; present is speech.
 //   present   screen/view.html is a private draft until the agent presents it. Presenting shows
-//             it to the person whole, hands back what they now see (a picture at their window
-//             and theme, plus anything cut off or broken), and commits it as a version. The
-//             agent refines by presenting again, and its turn ends when it stops calling tools.
+//             it to the person, hands back what they now see (a picture at their window and
+//             theme, plus anything cut off or broken), and commits it as a version. A present
+//             can carry its own HTML for the whole screen or one part (`at`): that HTML streams
+//             onto the screen as the model writes it, so the agent speaks in sentences, a frame
+//             first and each part as it's ready. Its turn ends when it stops calling tools.
 //   thought   plain text is the agent's inner voice: it stays in its context and in the log,
 //             and never reaches the person. A turn that ends without presenting is nudged once.
 //   context   past copies of the screen and past pictures shrink to stubs, only recent
@@ -16,7 +18,7 @@ import {
   formatSkillsForPrompt, loadSkillsFromDir,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { sizeClass } from "./screen.js";
+import { fillById, sizeClass } from "./screen.js";
 
 const VIEW = /(^|\/)screen\/view\.html$/;
 const DATA = /(^|\/)screen\/data\.json$/;
@@ -80,19 +82,34 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       name: "present",
       label: "Present",
       description:
-        "Show the person screen/view.html as it is now; until then it is your private draft. " +
+        "Show the person your screen. With html, it becomes the screen (or, with at, the inside of the element with that id) and " +
+        "streams onto their screen as you write it, each element appearing once it's whole. Without html, it shows " +
+        "screen/view.html as it is now, your private draft. Either way view.html then holds what they see. " +
         "Returns what they now see: a picture at their window size and theme, and anything cut off or broken. " +
-        "Present again to refine. Optionally ask to be woken later, without them asking.",
-      promptSnippet: "Show the draft screen to the person and see what they see",
+        "Present again to refine or to fill in more. Optionally ask to be woken later, without them asking.",
+      promptSnippet: "Speak: show the person a screen, or fill one part of it, and see what they see",
       executionMode: "sequential",   // a write in the same batch lands first
       parameters: Type.Object({
+        at: Type.Optional(Type.String({ description: "The id of an element on the screen to fill with html, leaving the rest as it is. Leave out for the whole screen." })),
+        html: Type.Optional(Type.String({ description: "The HTML to show. It streams to them while you write it." })),
         wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Come back to this after so many minutes: a countdown ending, a price to recheck, a nudge you promised." })),
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
-      async execute(_id, params) {
-        cycle.presented = true; cycle.presents += 1;
+      async execute(id, params) {
         const t0 = Date.now();
-        const v = screen.present();
+        if (typeof params.html === "string") {
+          const file = world.path("screen", "view.html");
+          const at = params.at?.replace(/^#/, "");
+          const next = at ? fillById(readFileSync(file, "utf8"), at, params.html) : params.html;
+          if (next === null) {
+            screen.settleStream(id);
+            throw new Error(`There is no element with id="${at}" on the screen to fill; nothing changed. Present the whole screen, or pick an id from screen/view.html.`);
+          }
+          writeFileSync(file, next);
+        }
+        cycle.presented = true; cycle.presents += 1;
+        const whole = !params.at || typeof params.html !== "string";
+        const v = screen.present(id);
         const report = await screen.reportFor(v);
         const commit = world.commit(cycle.trigger || `v${v}`) ?? world.head();
         world.log({ type: "screen", v, commit });
@@ -108,11 +125,23 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         lines.push(...report.problems);
         if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
-        const picture = !report.unseen && session?.model?.input?.includes("image") ? await camera?.look() : null;
+        // a filled-in part comes back as words alone, unless something broke: the rhythm stays quick
+        const look = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image");
+        const picture = look ? await camera?.look() : null;
         cycle.presentS += (Date.now() - t0) / 1000;
         return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
       },
     });
+
+    // speech streams: a present's html reaches the screen while the model is still writing it
+    pi.on("message_update", (e) => {
+      const ev = e.assistantMessageEvent;
+      if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;
+      const call = ev.partial?.content?.[ev.contentIndex];
+      if (call?.type === "toolCall" && call.name === "present") screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
+    });
+    // and a present that never lands is taken back
+    pi.on("tool_execution_end", (e) => { if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId); });
 
     // data.json is live; a broken edit is worth knowing about at once
     pi.on("tool_result", (e) => {
@@ -129,6 +158,8 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       cycle.tools += (m.content || []).filter((c) => c.type === "toolCall").length;
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
+      if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length")
+        for (const c of m.content || []) if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);
       if (m.stopReason === "error" && m.errorMessage) {
         if (AUTH.test(m.errorMessage)) onNeedsAuth(m.errorMessage);
         else onNotice({ level: "error", text: friendly(m.errorMessage) });
@@ -168,7 +199,10 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       let lastLook = null;
       for (const m of e.messages) {
         if (m.role === "assistant") {
-          for (const c of m.content || []) if (c.type === "toolCall" && VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) calls.push(c);
+          for (const c of m.content || []) {
+            if (c.type !== "toolCall") continue;
+            if ((VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) || (c.name === "present" && typeof c.arguments?.html === "string")) calls.push(c);
+          }
         }
         if (m.role === "toolResult" && m.toolName === "present" && m.content?.some((c) => c.type === "image")) lastLook = m;
       }
@@ -180,8 +214,9 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       const messages = e.messages.map((m) => {
         if (m.role === "assistant" && stale.length) {
           return { ...m, content: m.content.map((c) => {
-            if (!stale.includes(c) || c.name !== "write") return c;
+            if (!stale.includes(c) || !["write", "present"].includes(c.name)) return c;
             n++;
+            if (c.name === "present") return { ...c, arguments: { ...c.arguments, html: `[earlier screen html, ${c.arguments.html.length} chars; superseded, see screen/view.html]` } };
             return { ...c, arguments: { ...c.arguments, content: `[an earlier draft, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
           }) };
         }

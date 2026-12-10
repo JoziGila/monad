@@ -58,7 +58,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 
   let cycle = freshCycle();
   const meter = () => meterLine(cycle, session?.model?.contextWindow);
-  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, waiting: 0 }; }
+  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
   const bin = world.path("bin");
@@ -181,7 +181,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
       cycle.tools += cycle.waiting;
       const u = m.usage;
-      if (u) { cycle.cost += u.cost?.total || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
+      if (u) { cycle.cost += u.cost?.total || 0; cycle.wrote += u.output || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length")
@@ -205,7 +205,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     pi.on("agent_settled", () => {
       world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
       // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
-      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel });
+      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, wrote: cycle.wrote, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel });
       cycle = freshCycle();
       onState("idle", wake);
     });
@@ -354,10 +354,12 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 }
 
 /** One line of what this turn has cost so far. */
-function meterLine({ started, steps, context, cost }, window) {
+// Tokens written are where a turn's seconds go; money shows only where the provider prices it
+// (a Claude plan through the bridge has no per-turn price).
+function meterLine({ started, steps, context, wrote, cost }, window) {
   const s = started ? Math.round((Date.now() - started) / 1000) : 0;
   const k = (n) => n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n);
-  return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
+  return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };

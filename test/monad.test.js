@@ -356,20 +356,6 @@ e2e("a view's script reruns when its text changes, and what it set survives late
   assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);
 });
 
-e2e("a call that ran without its tools is retried once, with them", async () => {
-  script.push(() => {       // what a lost-tools call looks like: the draft changed by other means, no tool calls
-    writeFileSync(app.world.path("screen", "view.html"), `<main id="m"><h1 id="lost">Found</h1></main>`);
-    return fauxAssistantMessage("I'd present this, but I don't have a present tool.");
-  });
-  let retry = "";
-  script.push((ctx) => { retry = lastInput(ctx); return fauxAssistantMessage([present()]); });
-  await said("show it");
-  await page.waitForSelector("#lost");
-  await settle();
-  assert.match(retry, /tools were missing/);
-  assert.equal(log().filter((e) => e.type === "tools_lost").length, 1);
-});
-
 e2e("the picture is drawn by the page the person is using, even with another page open", async () => {
   const other = await browser.newPage({ viewport: { width: 800, height: 600 } });
   const asked = { mine: 0, other: 0 };

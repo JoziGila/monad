@@ -26,8 +26,10 @@ const VIEW = /(^|\/)screen\/view\.html$/;
 const DATA = /(^|\/)screen\/data\.json$/;
 const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
-const NUDGE = "Nothing reached them this turn; your words are private. If the screen should change, present it. If not, you can stop.";
-const RETRY = "Your tools were missing from that call (a hiccup in the connection), so nothing you did reached them through Monad. They're back now: check screen/view.html and present what you meant to show.";
+const NUDGE = "Nothing reached them this turn: your words are private, and no present ran. $present is available; if the screen should change, call it now. If not, you can stop.";
+// Through the Claude bridge, Claude Code sees every tool under an MCP prefix, so "present" in the
+// prompt isn't the name it can call. Saying the real name once keeps the first call from missing.
+const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
 const CUT = "v$v is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
@@ -60,7 +62,9 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
 
   let cycle = freshCycle();
   const meter = () => meterLine(cycle, session?.model?.contextWindow);
-  function freshCycle() { return { presented: false, nudged: false, retried: false, cut: null, draft: null, said: "", trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
+  const bridged = () => session?.model?.provider === BRIDGED;
+  const toolName = (name) => (bridged() ? PREFIX + name : name);
+  function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
   const bin = world.path("bin");
@@ -89,7 +93,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       sections.world =
         `Stage: ${width}×${height} px, a ${sizeClass(screen.viewport)}, in ${scheme} mode. ` +
         `Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
-        `They see screen v${screen.version}.`;
+        `They see screen v${screen.version}.` +
+        (bridged() ? `\nYour tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).` : "");
       sections.mind = mind();
       sections.recent = world.lastLines(14).map(line).join("\n") || "(nothing yet)";
       sections.skills = skills();
@@ -192,7 +197,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       const u = m.usage;
       if (u) { cycle.cost += u.cost?.total || 0; cycle.wrote += u.output || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
-      if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); cycle.said = text; }
+      if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length")
         for (const c of m.content || []) if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);
       if (m.stopReason === "error" && m.errorMessage) {
@@ -201,19 +206,10 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       }
     });
 
-    // A turn that never presented gets one gentle reminder. One that made no tool call at all
-    // yet changed the draft, or talks of presenting, ran without its tools (the Claude bridge
-    // can start a call before they load): it gets one more go, now with them.
+    // A turn that never presented gets one reminder, naming the tool exactly as the model sees it.
     pi.on("agent_before_settle", (e) => {
-      if (!cycle.trigger) return;
-      if (!cycle.presented && !cycle.retried && cycle.tools === 0
-          && (read(world.path("screen", "view.html")) !== cycle.draft || /\bpresent/i.test(cycle.said))) {
-        cycle.retried = true;
-        world.log({ type: "tools_lost", model: session?.model?.id });
-        return { entries: [...e.entries, { type: "custom_message", customType: "monad_retry", content: RETRY, display: false }], continue: true };
-      }
-      if (cycle.nudged) return;
-      const content = !cycle.presented ? NUDGE : cycle.cut ? CUT.replace("$v", cycle.cut) : null;
+      if (!cycle.trigger || cycle.nudged) return;
+      const content = !cycle.presented ? NUDGE.replace("$present", toolName("present")) : cycle.cut ? CUT.replace("$v", cycle.cut) : null;
       if (!content) return;
       cycle.nudged = true;
       return {
@@ -316,7 +312,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     try { rmSync(link, { force: true }); symlinkSync(file, link); } catch {}
   }
 
-  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); cycle.draft ??= read(world.path("screen", "view.html")); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
+  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
 
   fireWake = () => {
     const w = wake; setWake(null);

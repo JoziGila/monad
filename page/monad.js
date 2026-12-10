@@ -530,12 +530,26 @@ function overflow() {
     worstY = Math.max(worstY, b.bottom - bottom); worstX = Math.max(worstX, b.right - right);
     if (!cut.some((c) => c.contains(el))) cut.push(el);
   }
-  if (!cut.length || (worstY < 2 && worstX < 2)) return null;
-  const v = viewport();
-  const parts = [];
-  if (worstY >= 2) parts.push(`${Math.round(worstY)}px too tall`);
-  if (worstX >= 2) parts.push(`${Math.round(worstX)}px too wide`);
-  return `overflow: the view is ${parts.join(" and ")} for the ${v.width}×${v.height} stage, so part of it is cut off (${cut.slice(0, 4).map(describe).join("; ")}). The stage never scrolls: condense, rearrange, or move detail behind a tap.`;
+  const found = [];
+  if (cut.length && (worstY >= 2 || worstX >= 2)) {
+    const v = viewport(), parts = [];
+    if (worstY >= 2) parts.push(`${Math.round(worstY)}px too tall`);
+    if (worstX >= 2) parts.push(`${Math.round(worstX)}px too wide`);
+    found.push(`cut off: the screen is ${parts.join(" and ")} for the ${v.width}×${v.height} stage (${cut.slice(0, 4).map(describe).join("; ")}).`);
+  }
+  // inside the stage too: a box that hides part of what it holds, by clipping or by scrolling.
+  // Text truncated on purpose (ellipsis, line clamp) is a choice, not a cut.
+  const hidden = [];
+  for (const el of stage.querySelectorAll("*")) {
+    const o = getComputedStyle(el);
+    if (o.overflowX === "visible" && o.overflowY === "visible") continue;
+    if (o.textOverflow === "ellipsis" || (o.webkitLineClamp && o.webkitLineClamp !== "none")) continue;
+    const dy = el.scrollHeight - el.clientHeight, dx = el.scrollWidth - el.clientWidth;
+    if ((dy < 3 && dx < 3) || hidden.some((h) => h.contains(el))) continue;
+    hidden.push(el);
+    if (hidden.length <= 4) found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}${/auto|scroll/.test(o.overflowY + o.overflowX) ? " behind a scrollbar" : ""}.`);
+  }
+  return found;
 }
 
 let settleTimer;
@@ -549,8 +563,7 @@ async function settle(v) {
 }
 function report(v = version) {
   const found = [...new Set(problems.splice(0))];
-  const o = overflow();
-  if (o) found.push(o);
+  found.push(...overflow());
   for (const i of stage.querySelectorAll("img")) {
     if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
   }

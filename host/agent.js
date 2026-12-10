@@ -27,6 +27,7 @@ const DATA = /(^|\/)screen\/data\.json$/;
 const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const NUDGE = "Nothing reached them this turn; your words are private. If the screen should change, present it. If not, you can stop.";
+const CUT = "v$v is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 
@@ -58,7 +59,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 
   let cycle = freshCycle();
   const meter = () => meterLine(cycle, session?.model?.contextWindow);
-  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
+  function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
   const bin = world.path("bin");
@@ -135,11 +136,17 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         if (minutes > 0) setWake({ at: Date.now() + Math.min(minutes, MAX_WAKE) * 60_000, why: String(params.why || "").slice(0, 300) });
 
         const { width, height, scheme = "dark" } = screen.viewport;
+        const cut = report.problems.filter((p) => p.startsWith("cut off"));
+        cycle.cut = cut.length ? v : null;
+        const seen = `v${v} on a ${sizeClass(screen.viewport)} (${width}×${height} stage, ${scheme})`;
         const lines = [report.unseen
           ? `v${v} is up, but Monad isn't open right now; they'll see it when they come back.`
-          : `They now see v${v} on a ${sizeClass(screen.viewport)} (${width}×${height} stage, ${scheme}).`];
+          : cut.length
+            ? `NOT FITTING. They now see ${seen}, but part of it is cut off, and the stage never scrolls, so they can't reach it.`
+            : `They now see ${seen}.`];
         lines.push(...report.problems);
-        if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
+        if (cut.length) lines.push("Make it fit before you stop: condense, rearrange, or put depth behind a tap (data-zoom, details, a popover). Then present again.");
+        else if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
         // a filled-in part comes back as words alone, unless something broke: the rhythm stays quick
         const look = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image");
@@ -194,10 +201,12 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 
     // a turn that never presented gets one gentle reminder
     pi.on("agent_before_settle", (e) => {
-      if (cycle.presented || cycle.nudged || !cycle.trigger) return;
+      if (!cycle.trigger || cycle.nudged) return;
+      const content = !cycle.presented ? NUDGE : cycle.cut ? CUT.replace("$v", cycle.cut) : null;
+      if (!content) return;
       cycle.nudged = true;
       return {
-        entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content: NUDGE, display: false }],
+        entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }],
         continue: true,
       };
     });

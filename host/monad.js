@@ -119,20 +119,26 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     }
   };
 
-  // The screen fits any size by itself (fluid styles), so a resize needs no turn. Only a change
-  // of kind (desktop, tablet, phone) may call for a different composition: then the idle agent
-  // hears about it once, and decides.
-  let kindTimer;
+  // The screen fits any size by itself (fluid styles), so a resize needs no turn, unless the
+  // kind of screen changed (desktop, tablet, phone) or the screen no longer fits. Then the idle
+  // agent hears about it once, with what is cut off if anything, and recomposes.
+  let kindTimer, cutWoke = null;
   const resized = (page) => {
     if (page.shot || page.scrub !== undefined) return;
     clearTimeout(kindTimer);
     kindTimer = setTimeout(() => {
       const now = sizeClass(screen.viewport), was = screen.shownClass;
-      if (!was || now === was || state !== "idle" || screen.overlaid) return;
+      const cut = (screen.lastReport?.v === screen.version ? screen.lastReport.problems : []).filter((p) => p.startsWith("cut off"));
+      const newKind = was && now !== was, newlyCut = cut.length && cutWoke !== screen.version;
+      if (!(newKind || newlyCut) || state !== "idle" || screen.overlaid) return;
       screen.shownClass = now;          // once per change; the next present confirms it
+      if (cut.length) cutWoke = screen.version;
       const [w, h] = screen.viewport.window ?? [];
-      world.log({ type: "window", from: was, to: now, size: `${w}×${h}` });
-      agent.window(`Their screen changed from ${was} to ${now} (${w}×${h} window). It has already reflowed; recompose only if this kind of screen deserves a different layout.`);
+      world.log({ type: "window", from: was, to: now, size: `${w}×${h}`, cut: cut.length || undefined });
+      const change = newKind ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
+      agent.window(cut.length
+        ? `${change} (${w}×${h} window), and v${screen.version} no longer fits: ${cut.join(" ")} They can't scroll, so recompose it for this screen and present again.`
+        : `${change} (${w}×${h} window). It reflowed and everything still fits; recompose only if this kind of screen deserves a different layout.`);
     }, 800);
   };
 

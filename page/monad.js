@@ -87,8 +87,9 @@ function render(html, { v, data: d } = {}) {
 
 // While a present is still being written, it streams here. Each tick shows the longest stretch
 // that is whole, cut where no text-bearing element is left open, so a heading or a sentence
-// arrives complete and nothing half-written ever shows. While a stream runs nothing is taken
-// away: what the new HTML doesn't (yet) hold recedes, and the present that follows settles it.
+// arrives complete and nothing half-written ever shows. A part (at) is refilled in place. A
+// whole screen builds from the top of a clean stage: the screen before lifts off into a fading
+// layer out of flow. The present that lands settles it; one that never lands is taken back.
 const streams = new Map();         // present call id -> { at, text, cut, queued }
 function streamed(msg) {
   if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
@@ -103,17 +104,30 @@ function streamed(msg) {
     s.queued = false;
     const cut = whole(s.text);
     if (!streams.has(msg.id) || cut === s.cut) return;
-    const into = s.at ? document.getElementById(s.at) : stage;
+    const into = s.at ? stage.querySelector(`#${CSS.escape(s.at)}`) : stage;
     if (!into || !stage.contains(into)) return;
     await prepaint(cut);
     if (!streams.has(msg.id)) return;
+    if (!s.cut) clear(into);
     s.cut = cut;
     const before = measure();
-    const added = morph(cut, null, { into, keep: true });
-    if (into !== stage && added.length) into.removeAttribute("aria-busy");
+    const added = morph(cut, null, { into, partial: true });
+    if (into !== stage) into.removeAttribute("aria-busy");
     enter(added);
     glide(before);
   });
+}
+function clear(into) {
+  if (into !== stage) return into.replaceChildren();
+  document.getElementById("ghost")?.remove();
+  if (reduced || !stage.hasChildNodes()) return stage.replaceChildren();
+  const ghost = document.createElement("div");
+  ghost.id = "ghost";
+  ghost.className = stage.className;
+  ghost.append(...stage.childNodes);         // the very nodes, so charts and canvases fade as they were
+  stage.before(ghost);
+  ghost.addEventListener("animationend", () => ghost.remove(), { once: true });
+  setTimeout(() => ghost.remove(), 1000);
 }
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
@@ -191,7 +205,7 @@ function glide(before) {
   }
 }
 
-function morph(html, d, { into = stage, keep = false } = {}) {
+function morph(html, d, { into = stage, partial = false } = {}) {
   const added = [];
   Idiomorph.morph(into, html, {
     morphStyle: "innerHTML",
@@ -199,8 +213,6 @@ function morph(html, d, { into = stage, keep = false } = {}) {
     restoreFocus: true,
     callbacks: {
       afterNodeAdded(n) { if (n.nodeType === 1) added.push(n); },
-      // mid-stream, what the new HTML doesn't hold yet stays, receding, until the present lands
-      beforeNodeRemoved(n) { if (!keep) return true; n.nodeType === 1 && n.setAttribute("data-receding", ""); return false; },
       beforeNodeMorphed(from, to) {
         // a bound value belongs to data.json, not to the view's placeholder text
         if (from.nodeType === 1 && from.hasAttribute("data-bind") && from.dataset.bind === to.dataset?.bind) {
@@ -214,7 +226,7 @@ function morph(html, d, { into = stage, keep = false } = {}) {
   });
   if (d) data = d;
   bind(data, { animate: false });
-  const auto = !keep && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
+  const auto = !partial && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
   if (auto && !SHOT) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
   autoload();
   return added;

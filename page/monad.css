@@ -14,22 +14,24 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 .dark body { background: radial-gradient(1400px 600px at 50% -20%, color-mix(in oklab, var(--foreground) 4%, transparent), transparent 70%), var(--background); }
 
 /* The stage: fixed, never scrolls. The view's root fills it. */
-#stage {
+#stage, #ghost {
   position: fixed; inset: 0;
   container: stage / size;          /* @container variants and cq units follow the stage, not the window */
   padding: var(--pad) var(--pad) calc(var(--dock) + 4px);
   display: flex; flex-direction: column; gap: 1rem;
   overflow: hidden;
 }
-#stage > :is(main, section, article, div, form, m-empty) { flex: 1 1 auto; min-height: 0; }
-#stage > :is(header, nav) { flex: 0 0 auto; }
+:is(#stage, #ghost) > :is(main, section, article, div, form, m-empty) { flex: 1 1 auto; min-height: 0; }
+:is(#stage, #ghost) > :is(header, nav) { flex: 0 0 auto; }
 
 #stage[data-past] { filter: saturate(0.35) brightness(0.92); transition: filter 400ms var(--ease-out); }
 #stage { transition: filter 400ms var(--ease-out); }
 
-/* A present streams in. Mid-stream, what the new screen doesn't hold yet recedes; the present
-   that lands settles it. Arrivals and glides are played from monad.js. */
-#stage [data-receding] { opacity: 0.3; filter: saturate(0.4); pointer-events: none; transition: opacity 240ms var(--ease-out), filter 240ms var(--ease-out); }
+/* A whole new screen streams in on a clean stage: the one before lifts off into #ghost, out of
+   flow, and fades while the new one builds from the top. Arrivals and glides play from monad.js. */
+#ghost { pointer-events: none; z-index: 0; animation: lift-off 360ms var(--ease-out) both; }
+@keyframes lift-off { to { opacity: 0; filter: blur(6px); } }
+@media (prefers-reduced-motion: reduce) { #ghost { animation-duration: 1ms; } }
 
 /* Zoom: one level of depth. A card opens large over a dimmed stage; Esc or a click outside closes it. */
 #zoom {

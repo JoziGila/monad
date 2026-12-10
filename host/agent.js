@@ -203,22 +203,22 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
   await loader.reload();
 
   const runtime = modelRuntime ?? await ModelRuntime.create();
-  let model;
-  if (modelSpec) {
-    const [provider, ...rest] = modelSpec.split("/");
-    model = runtime.getModel(provider, rest.join("/"));
-    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
-  }
-
   ({ session } = await createAgentSession({
     cwd: world.dir, agentDir,
-    model,
     modelRuntime: runtime,
     resourceLoader: loader,
     tools: ["read", "bash", "edit", "write", "present"],
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".monad", "sessions")),
   }));
   await session.bindExtensions?.({});
+
+  // Resolve the model only now: extension providers (such as claude-bridge) register on bind.
+  if (modelSpec) {
+    const [provider, ...rest] = modelSpec.split("/");
+    const model = runtime.getModel(provider, rest.join("/"));
+    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
+    await session.setModel(model);
+  }
 
   // pi's own session file is the full transcript; link it into the world so the agent can grep it
   const file = session.sessionManager?.getSessionFile?.();

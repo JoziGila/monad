@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Monad: a chatless agent. You talk. It keeps a living screen.
 //
-//   monad [world] [--port 4747] [--model provider/id] [--extension path] [--no-open]
+//   monad [--dir path] [--port 4747] [--model provider/id] [--extension path] [--no-open]
 //   monad login <provider> [--api-key]
 //
 // The world defaults to ~/.monad/world and is created from the template on first run.
 
 import { spawn } from "node:child_process";
+import { parseArgs } from "node:util";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -24,9 +25,6 @@ import { bridgePath } from "./claude-code.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const args = process.argv.slice(2);
-const flag = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args.splice(i, 2)[1] : fallback; };
-const flags = (name) => { const out = []; let i; while ((i = args.indexOf(`--${name}`)) >= 0) out.push(args.splice(i, 2)[1]); return out; };
-const bool = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? (args.splice(i, 1), true) : false; };
 
 const isMain = process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
 
@@ -40,11 +38,18 @@ if (isMain && args[0] === "login") {
 }
 
 async function main() {
-  const port = Number(flag("port", process.env.MONAD_PORT || 4747));
-  const model = flag("model", process.env.MONAD_MODEL);
-  const extensions = flags("extension");
-  const open = !bool("no-open") && process.stdout.isTTY;
-  const dir = resolve(args[0] || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
+  const { values } = parseArgs({
+    args,
+    options: {
+      dir: { type: "string" }, port: { type: "string" }, model: { type: "string" },
+      extension: { type: "string", multiple: true }, "no-open": { type: "boolean" },
+    },
+  });
+  const port = Number(values.port || process.env.MONAD_PORT || 4747);
+  const model = values.model || process.env.MONAD_MODEL;
+  const extensions = values.extension || [];
+  const open = !values["no-open"] && process.stdout.isTTY;
+  const dir = resolve(values.dir || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
   const app = await startMonad({ dir, port, model, extensions, warm: true });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.model}\n`);
   if (open) openBrowser(app.url);

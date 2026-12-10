@@ -208,9 +208,29 @@ function glide(before) {
   }
 }
 
+// Models write Basecoat's variants the way shadcn and older Basecoat spelled them: class="btn
+// btn-outline btn-sm", "btn-sm-ghost", "badge-secondary". This Basecoat reads data-variant and
+// data-size, so those classes would silently render as the primary button; translate them.
+const SPELLED = /^(btn|badge)-(?:(xs|sm|lg|icon)(?:-(icon))?-?)?(primary|secondary|outline|ghost|link|destructive)?$/;
+function variants(root) {
+  for (const el of root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
+    for (const c of [...el.classList]) {
+      const m = c.match(SPELLED);
+      if (!m || !(m[2] || m[4])) continue;
+      const [, base, size, icon, variant] = m;
+      el.classList.replace(c, base);
+      if (variant && variant !== "primary") el.dataset.variant ??= variant;
+      if (size) el.dataset.size ??= icon ? `icon-${size}` : size;
+    }
+  }
+}
+
 function morph(html, d, { into = stage, partial = false } = {}) {
   const added = [];
-  Idiomorph.morph(into, html, {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  variants(t.content);
+  Idiomorph.morph(into, t.content, {
     morphStyle: "innerHTML",
     ignoreActiveValue: !!document.activeElement?.matches?.("#stage :is(input, textarea, select, [contenteditable])"),
     restoreFocus: true,
@@ -519,6 +539,7 @@ let since = 0, clock, captionTimer;
 
 function presence(next, at, wake) {
   if (next !== state) queueMicrotask(() => fire("state", next));
+  if (next === "working" && state !== "working") thoughtEl.hidden = true;   // a new run (words or a tap) makes the last thought stale
   state = next;
   if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
@@ -585,7 +606,6 @@ function speak() {
   const text = input.value.trim();
   if (!text || ws?.readyState !== 1) return;
   send({ type: "say", text, about: zoomed?.about });
-  thoughtEl.hidden = true;   // their new words make the last thought stale
   say(text, "you");
   input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
   presence("working", state === "working" ? since : Date.now());

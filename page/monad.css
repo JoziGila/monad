@@ -26,6 +26,9 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 }
 @layer base {                                          /* so any flex utility the agent writes wins */
   :is(#stage, #ghost) > * { flex: 0 1 auto; min-height: 0; }
+  /* a capped, centred column keeps its full width while it streams in, rather than growing with
+     each card and re-centring the whole screen as it goes */
+  :is(#stage, #ghost) > [class*="max-w-"] { width: 100%; }
   :is(#stage, #ghost) > :is(header, nav) { flex-shrink: 0; }
   :is(#stage, #ghost) > :is(.fill, m-empty) { flex: 1 1 auto; }
 }

@@ -114,6 +114,16 @@ e2e("the person speaks, the agent writes, the screen morphs, the run is committe
   assert.match(commits, /^hello$/m);
 });
 
+e2e("each step ends with one meter line, and the world's bin/ is on the shell's PATH", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web && command -v screen" }), present()]));
+  await said("meter");
+  await settle();
+  const [shell, shown] = toolResults().slice(-2);
+  assert.match(shell, /bin\/web\n.*bin\/screen/);
+  assert.doesNotMatch(shell, /\[meter\]/);
+  assert.match(shown, /\[meter\] \d+s into this turn, step 1, context \d/);
+});
+
 e2e("a tap reaches the agent as a ui_event and is logged", async () => {
   let seen = "";
   script.push((ctx) => { seen = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "screen/view.html", edits: [{ oldText: "Hello", newText: "Going" }] }), present()]); });

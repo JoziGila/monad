@@ -8,11 +8,13 @@
 //             first and each part as it's ready. Its turn ends when it stops calling tools.
 //   thought   plain text is the agent's inner voice: it stays in its context and in the log,
 //             and never reaches the person. A turn that ends without presenting is nudged once.
+//   meter     every step ends with one line of what the turn has cost so far: seconds, steps,
+//             context size, money. Nothing is decided for the agent; it just sees the bill.
 //   context   past copies of the screen and past pictures shrink to stubs, only recent
 //             exchanges stay, and compaction keeps the agent's own mind.md instead of a summary
 
 import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
   formatSkillsForPrompt, loadSkillsFromDir,
@@ -50,7 +52,14 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
   };
 
   let cycle = freshCycle();
-  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0 }; }
+  const meter = () => meterLine(cycle);
+  function freshCycle() { return { presented: false, nudged: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, waiting: 0 }; }
+
+  // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
+  const bin = world.path("bin");
+  if (!(process.env.PATH || "").split(delimiter).includes(bin)) process.env.PATH = [bin, process.env.PATH].filter(Boolean).join(delimiter);
+  const modules = join(here, "..", "node_modules");
+  if (!(process.env.NODE_PATH || "").split(delimiter).includes(modules)) process.env.NODE_PATH = [modules, process.env.NODE_PATH].filter(Boolean).join(delimiter);
 
   // a wake-up the agent asked for when presenting; survives restarts in .monad/wake.json
   const wakeFile = world.path(".monad", "wake.json");
@@ -145,11 +154,18 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     // and a present that never lands is taken back
     pi.on("tool_execution_end", (e) => { if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId); });
 
-    // data.json is live; a broken edit is worth knowing about at once
     pi.on("tool_result", (e) => {
-      if (!["write", "edit"].includes(e.toolName) || !DATA.test(e.input?.path || "")) return;
-      screen.syncData();
-      if (screen.dataError) return { content: [...e.content, { type: "text", text: `\n${screen.dataError}` }] };
+      const add = [];
+      // data.json is live; a broken edit is worth knowing about at once
+      if (["write", "edit"].includes(e.toolName) && DATA.test(e.input?.path || "")) {
+        screen.syncData();
+        if (screen.dataError) add.push(screen.dataError);
+      }
+      // the meter rides on the step's last result, so it is written once and stays cache-stable
+      if (--cycle.waiting === 0) add.push(meter());
+      if (!add.length) return;
+      const words = e.content.filter((c) => c.type !== "image"), pictures = e.content.filter((c) => c.type === "image");
+      return { content: [...words, { type: "text", text: `\n${add.join("\n")}` }, ...pictures] };   // a picture stays last
     });
 
     // thought: kept, logged, never shown (unless the person opens the inner-voice view)
@@ -157,7 +173,10 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       const m = e.message;
       if (m.role !== "assistant") return;
       cycle.steps.push(Math.round((m.durationMs ?? 0) / 100) / 10);          // seconds per model call, for the turn record
-      cycle.tools += (m.content || []).filter((c) => c.type === "toolCall").length;
+      cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
+      cycle.tools += cycle.waiting;
+      const u = m.usage;
+      if (u) { cycle.cost += u.cost?.total || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length")
@@ -181,7 +200,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     pi.on("agent_settled", () => {
       world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
       // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
-      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, model: session?.model?.id, thinking: session?.thinkingLevel });
+      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel });
       cycle = freshCycle();
       onState("idle", wake);
     });
@@ -327,6 +346,13 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     stop() { return session.abort(); },
     dispose() { clearTimeout(wakeTimer); session.dispose(); },
   };
+}
+
+/** One line of what this turn has cost so far. */
+function meterLine({ started, steps, context, cost }) {
+  const s = started ? Math.round((Date.now() - started) / 1000) : 0;
+  const k = context >= 1000 ? `${Math.round(context / 100) / 10}k` : String(context);
+  return `[meter] ${s}s into this turn, step ${steps.length}, context ${k} tokens${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };

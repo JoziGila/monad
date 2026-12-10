@@ -310,12 +310,7 @@ function openZoom(src) {
   src.setAttribute("data-zoom-source", "");
   zoomed = { src, clone, about: { id: src.id || undefined, label: titleOf(src) } };
   if (!reduced) {
-    const to = clone.getBoundingClientRect();
-    clone.style.transformOrigin = "top left";
-    clone.animate([
-      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`, opacity: 0.6 },
-      { transform: "none", opacity: 1 },
-    ], { duration: 440, easing: ease });
+    clone.animate(morphFrames(from, clone.getBoundingClientRect(), clone), { duration: 440, easing: ease });
   }
   send({ type: "event", action: "zoom", target: zoomed.about.id, label: zoomed.about.label, values: {}, deliver: "later", v: version });
   input.placeholder = "Ask about this";
@@ -328,13 +323,19 @@ function closeZoom(instant = false) {
   const done = () => { zoomLayer.hidden = true; zoomLayer.replaceChildren(); src.removeAttribute("data-zoom-source"); };
   input.placeholder = state === "working" ? "Add to that, or press Esc to stop" : "Say something";
   if (instant || reduced || !src.isConnected) return done();
-  const from = clone.getBoundingClientRect(), to = src.getBoundingClientRect();
   zoomLayer.setAttribute("data-closing", "");
-  clone.style.transformOrigin = "top left";
-  clone.animate([
-    { transform: "none" },
-    { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`, opacity: 0.4 },
-  ], { duration: 300, easing: ease, fill: "forwards" }).finished.then(done);
+  clone.animate(morphFrames(src.getBoundingClientRect(), clone.getBoundingClientRect(), clone).reverse(), { duration: 300, easing: ease, fill: "forwards" }).finished.then(done);
+}
+
+/** Frames that grow a card from a small rect into the big one without stretching its text:
+ *  one uniform scale (by width) and a clip that reveals the extra height. */
+function morphFrames(small, big, el) {
+  const k = small.width / big.width, radius = getComputedStyle(el).borderRadius;
+  const hidden = Math.max(0, big.height - small.height / k);
+  return [
+    { transformOrigin: "top left", transform: `translate(${small.left - big.left}px, ${small.top - big.top}px) scale(${k})`, clipPath: `inset(0 0 ${hidden}px 0 round ${radius})`, opacity: 0.6 },
+    { transformOrigin: "top left", transform: "none", clipPath: `inset(0 0 0 0 round ${radius})`, opacity: 1 },
+  ];
 }
 
 zoomLayer.addEventListener("click", (e) => { if (e.target === zoomLayer) closeZoom(); });
@@ -421,7 +422,7 @@ function presence(next, at, wake) {
   if (next === "working") clock = setInterval(tick, 1000);
   if (next === "idle") {
     if (wake?.at) {   // the agent will look again by itself; say when, quietly
-      statusEl.textContent = `back ${new Date(wake.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      statusEl.textContent = `back ${hm(wake.at)}`;
       statusEl.setAttribute("data-on", "");
       statusEl.title = "Monad will check back by itself then";
     }
@@ -442,6 +443,11 @@ function say(text, kind = "you") {
   caption.title = text;
   if (kind === "info") fadeCaption(5000);
 }
+// the agent's own line (<m-say>) takes the caption slot, so the echo of their words steps aside
+document.addEventListener("monad:say", () => fadeCaption(0));
+// 24-hour, like the clock on the screen
+const hm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
 function fadeCaption(ms) {
   clearTimeout(captionTimer);
   captionTimer = setTimeout(() => caption.removeAttribute("data-on"), ms);
@@ -472,6 +478,7 @@ function speak() {
   const text = input.value.trim();
   if (!text || ws?.readyState !== 1) return;
   send({ type: "say", text, about: zoomed?.about });
+  thoughtEl.hidden = true;   // their new words make the last thought stale
   say(text, "you");
   input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
   presence("working", state === "working" ? since : Date.now());
@@ -484,7 +491,7 @@ function scrubbed(msg) {
   past = !msg.live;
   stage.toggleAttribute("data-past", past);
   if (past) {
-    const when = new Date(msg.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const when = hm(msg.at);
     say(`Looking back · ${msg.index + 1} of ${msg.total} · ${when} · Alt → to return`, "info-hold");
   } else if (caption.dataset.kind === "info-hold") fadeCaption(0);
 }
@@ -496,7 +503,7 @@ let thoughtsOn = new URLSearchParams(location.search).has("thoughts") || localSt
 let thoughtTimer;
 function thought(text) {
   if (!thoughtsOn || SHOT) return;
-  thoughtEl.textContent = text;
+  thoughtEl.textContent = text.replace(/\*\*|__|`/g, "");   // markdown marks read as noise in plain mono
   thoughtEl.hidden = false;
   thoughtEl.removeAttribute("data-fading");
   clearTimeout(thoughtTimer);

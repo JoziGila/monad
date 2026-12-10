@@ -17,7 +17,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #stage {
   position: fixed; inset: 0;
   padding: var(--pad) var(--pad) calc(var(--dock) + 4px);
-  display: flex; flex-direction: column; gap: var(--s4);
+  display: flex; flex-direction: column; gap: 1rem;
   overflow: hidden;
 }
 #stage > :is(main, section, article, div, form, m-empty) { flex: 1 1 auto; min-height: 0; }
@@ -43,13 +43,13 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #zoom[data-closing] { animation: zoom-out 260ms var(--ease-out) forwards; }
 #zoom > .zoomed {
   cursor: auto; width: min(60rem, 100%); max-height: 100%; overflow: auto; scrollbar-width: thin;
-  padding: var(--s6); gap: var(--s4);
+  padding: 2rem; gap: 1rem;
   box-shadow: 0 40px 120px -40px oklch(0 0 0 / 0.9), 0 0 0 1px oklch(0 0 0 / 0.5);
 }
 #zoom > .zoomed .fill { flex: none; min-height: 14rem; }
 #zoom > .zoomed > header { padding-right: 2.25rem; }
 #zoom > .zoomed > .m-close {
-  position: absolute; top: var(--s3); right: var(--s3); width: 2rem; height: 2rem; padding: 0;
+  position: absolute; top: 0.75rem; right: 0.75rem; width: 2rem; height: 2rem; padding: 0;
   border-radius: 50%; background: transparent; border: 0; color: var(--muted-foreground); font-size: 1.1rem; cursor: pointer;
 }
 #zoom > .zoomed > .m-close:hover { color: var(--foreground); background: var(--accent); }

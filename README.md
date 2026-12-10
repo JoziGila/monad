@@ -1,128 +1,185 @@
+<div align="center">
+
 # Monad
 
-**A chatless agent.** You talk. It keeps a living screen.
+**An agent without a chat. You talk; it keeps a living screen.**
 
-Monad replaces the chat transcript with two things: a chatbox for you, and a
-fixed-viewport canvas the agent owns. Its words are private thought; its screen
-is how it talks. It drafts the screen as a file and presents it when it's ready,
-and each present hands back a picture of what you now see, so it can look and
-refine. When you tap something
-on that screen, the tap flows back to the agent as an event.
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Principles](#principles) · [Configuration](#configuration) · [Architecture](docs/architecture.md)
 
-Think of a great chief of staff keeping a briefing wall: always current, always
-a step ahead, never cluttered.
+</div>
 
-> Status: early, but it runs. See [docs/architecture.md](docs/architecture.md)
-> for how it fits together.
+<br>
 
-## Try it
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screen-light.png">
+  <img alt="A Monad screen: a weekend plan for Lisbon with a timeline, a budget, the weather and a rain chart, above a single composer." src="docs/assets/screen-light.png">
+</picture>
+
+<br>
+
+## Why
+
+Chat makes an agent narrate. Every answer is a new wall of text, and the thing you
+actually wanted (the plan, the numbers, the next step) scrolls away.
+
+Monad gives the agent one screen instead. It decides what belongs there, keeps it
+current, and changes it in place as the work moves. Its words are private thought;
+the screen is how it speaks. Think of a chief of staff keeping a briefing wall:
+always current, never cluttered.
+
+## Quick start
+
+Monad needs Node 22 or later and git.
 
 ```sh
 git clone https://github.com/JoziGila/monad && cd monad
 npm install
-npx playwright install chromium   # optional: lets the agent screenshot its own screen
-npm start                         # opens http://127.0.0.1:4747
+npm start
 ```
 
-The first screen asks you to choose a mind: sign in with Google AI Ultra
-(Gemini), Claude Pro or Max, ChatGPT, or paste an API key. Sign-in happens on
-the page; there is no terminal setup. Claude plans run through Claude Code via
-[pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge) (an optional
-dependency, installed by default), so they use your plan rather than extra usage.
-Skip it with `npm install --omit=optional`. Type
-`/connect` at any time to switch, or `/model provider/id` to pick a model.
+A browser opens at `http://127.0.0.1:4747`. Choose a mind and sign in on the
+page: there is no terminal setup. Then say something.
 
-| Flag | |
-| --- | --- |
-| `--dir <path>` | the world folder (default `~/.monad/world`) |
-| `--port <n>` | default 4747 |
-| `--model provider/id` | or `MONAD_MODEL` |
-| `--thinking level` | how hard the model thinks per step: off, minimal, low (default), medium, high |
-| `--extension <path>` | load a pi extension, repeatable (e.g. pi-claude-bridge) |
-| `--no-open` | don't open a browser |
+To let the agent see its own screen (recommended), install Chromium once:
+`npx playwright install chromium`.
 
-**The web.** The agent reaches the internet from its shell through `bin/web`.
-Reading and browsing pages need nothing; search needs one key:
-`TAVILY_API_KEY` (1,000 free searches a month), `BRAVE_API_KEY` or
-`EXA_API_KEY`, in the environment or as a `KEY=value` line in the world's
-`.monad/env` (never committed; the agent can save one you give it).
+> [!WARNING]
+> The agent runs a real shell on your machine, as you, starting in its world
+> folder. There is no sandbox yet. Run it where you would run a coding agent.
 
-`monad login <provider>` runs pi's sign-in in the terminal, if you prefer.
+## How it works
 
-Monad follows your system's light or dark mode.
-
-**Keys.** Type anywhere to talk. `Alt T` shows the agent's inner voice, faintly. `Enter` sends, `Esc` stops the agent or closes
-a zoomed card. `Alt ←` / `Alt →` scrub through every screen the agent has made.
-
-## The idea in one paragraph
-
-Monad runs a stock [pi](https://github.com/badlogic/pi-mono) agent inside a
-single folder. The agent drafts `screen/view.html` with ordinary file tools, and
-one tool of its own, `present`, shows it. The page morphs to the new version
-without ever blanking, and the agent gets back a picture of what you see.
-Prebuilt UI pieces are plain web components the agent can use, fork or ignore.
-Interactions come back as typed events through a few HTML attributes.
-
-**Every screen is a commit.** The world folder is a git repo, and each present
-is a commit, so any past screen can be scrubbed back to, diffed or branched.
-
-## The agent's world
-
-Everything the agent knows and does lives in one folder:
+Monad runs a stock [pi](https://github.com/earendil-works/pi) agent inside one
+folder. Everything the agent knows and does is a file in it.
 
 ```
-world/
-  AGENTS.md          the agent's system prompt (edit it, it's yours)
-  mind.md            the agent's working memory, kept by the agent
+~/.monad/world/
+  AGENTS.md        the prompt, a plain file you can read and edit
+  mind.md          working memory, kept by the agent itself
   screen/
-    view.html        what you see (the agent edits this)
-    data.json        live values, bound with data-bind="/path"
-    local/           components the agent wrote for this world
-  log/
-    thread.jsonl     append-only story: your words, taps, screen versions
-    session.jsonl    link to pi's full session file
-    web/             every page the agent read, whole, for grep
-  ui/
-    theme.css        shadcn tokens tuned for Geist
-    shadcn/          SKILL.md: shadcn-in-plain-HTML markup reference
-    components/      optional pieces as pi skills: m-chart/, m-stat/, m-table/, m-timeline/ ...
-  bin/               on the agent's PATH, and its own to grow
-    screen           patch <id> | size | history
-    web              search | read (many pages at once, as text) | browse (Chromium)
+    view.html      the draft of what you see
+    data.json      live values, bound into the page
+    local/         components the agent wrote for this world
+  bin/             the agent's own commands, on its PATH: screen, web, and whatever it adds
+  log/             the append-only story: your words, taps, thoughts, every version
 ```
 
-The screen speaks shadcn/ui in plain HTML ([Basecoat](https://basecoatui.com)
-classes, live Tailwind, Geist type, Lucide icons), so it looks like a Vercel product by
-default. Prebuilt pieces are optional pi skills: the agent sees a one-line list
-and reads one only when it wants it, and it can write any HTML, CSS or script it
-likes. Only the last few exchanges stay in the model's context; what matters
-long-term lives in `mind.md`.
+**Text is thought, `present` is speech.** The agent has pi's read, write, edit
+and bash, and one tool of its own. It drafts `screen/view.html` with ordinary
+file edits, then calls `present`. Your page morphs to the new version without
+blanking, streaming in as the model writes it, and the tool returns a picture of
+what you now see, at your window size and theme, with anything clipped or broken.
+If it looks wrong, the agent fixes it and presents again. Plain text never
+reaches you; `Alt T` shows it faintly if you're curious.
 
-When a new Monad version changes the prompt or the pieces, your world picks up
-the change on the next start, except for any file you or the agent edited.
+**Every screen is a commit.** The world is a git repo and each present is a
+commit, so `Alt ←` and `Alt →` scrub through every screen the agent has made.
+
+**The screen talks back.** A few HTML attributes turn the page into an interface:
+
+```html
+<button class="btn" data-action="hold" data-hotel="memmo">Hold it</button>
+<span data-bind="/trip/total" data-format="currency:EUR"></span>
+```
+
+A tap, a change or a submitted form reaches the agent as a typed event.
+`data-bind` values update the moment `data.json` changes, with no model turn, so
+a background script can keep numbers moving. Scripts on the screen get
+`monad.send()` for anything else. Cards open in place to show detail, and the
+agent only hears about it quietly.
+
+**It knows its own clock and bill.** After every step, one line is appended to
+the last tool result:
+
+```
+[meter] 41s into this turn, step 4, context 18.2k of 200k tokens, $0.12 so far
+```
+
+No rule comes with it. The model sees the cost of working serially and stops
+doing it.
+
+**Memory is a file.** Only the last few exchanges stay in the model's context.
+What matters long term lives in `mind.md`, which the agent rewrites as it learns
+about you. The full log stays on disk for `grep`.
 
 ## Principles
 
-- **Files, not APIs.** Models are best at editing files, so the screen is a file.
-- **One voice, one way back.** Only `screen/` reaches you; only UI events reach the agent.
-- **Dumb runtime, smart agent.** The page morphs, animates, binds and emits. It never decides what to show.
-- **Never flash.** Every change morphs in place, so focus, scroll and state survive.
-- **Calm by default.** At most four focal groups, one accent, nothing that isn't about now.
-- **Alive, with meaning.** Every motion says something: listening, working, changed, settled.
+- **Files, not APIs.** Models are best at files, grep and git, so the screen,
+  the memory and the history are all files.
+- **Few tools, freedom first.** A shell and one verb. Following Microsoft's
+  FreeHand, the prompt describes the world rather than listing rules, and the
+  tools the agent writes in `bin/` persist, so it gets faster over time.
+- **One voice, one way back.** Only the screen reaches you; only your words and
+  the screen's events reach the agent.
+- **The medium does the work.** Fluid grids, container queries and clamped type
+  make every screen responsive. Resizing never costs a turn.
+- **Never flash.** Changes morph in place, so focus, scroll and state survive.
+  Stillness is the premium: what didn't change doesn't move.
+- **Premium by default.** The screen speaks shadcn/ui in plain HTML through
+  [Basecoat](https://basecoatui.com), with Tailwind, Geist type and
+  [Lucide](https://lucide.dev) icons. Charts, stats, tables and timelines ship
+  as optional components the agent can use, fork or ignore.
 
-## Repository layout
+## Configuration
 
-| Path | What it is |
+**Models.** The first screen offers Google AI Ultra (Gemini), Claude Pro or Max,
+ChatGPT, or an API key for any provider pi supports. Claude plans run through
+Claude Code via [pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge),
+an optional dependency installed by default, so they use your plan. Skip it with
+`npm install --omit=optional`. Type `/connect` to switch at any time, or
+`/model provider/id` to pick a model. `monad login <provider>` signs in from the
+terminal if you prefer.
+
+**The web.** The agent reaches the internet from its shell with `bin/web`
+(`search`, `read`, `browse`). Reading pages needs nothing. Search needs one key:
+`TAVILY_API_KEY` (1,000 free searches a month), `BRAVE_API_KEY` or `EXA_API_KEY`,
+in your environment or as a line in the world's `.monad/env`, which is never
+committed:
+
+```sh
+echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/world/.monad/env
+```
+
+**Flags.**
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--dir <path>` | `~/.monad/world` | the world folder (`MONAD_WORLD`) |
+| `--port <n>` | `4747` | (`MONAD_PORT`) |
+| `--model provider/id` | your sign-in | (`MONAD_MODEL`) |
+| `--thinking <level>` | `low` | off, minimal, low, medium, high (`MONAD_THINKING`) |
+| `--extension <path>` | | load a pi extension, repeatable |
+| `--no-open` | | don't open a browser |
+
+**Keys.** Type anywhere to talk. `Enter` sends. `Esc` stops the agent, closes a
+card or returns from the past. `Alt ←` `Alt →` scrub history. `Alt T` shows the
+inner voice. Monad follows your system's light or dark mode.
+
+## Repository
+
+| Path | |
 | --- | --- |
-| [`host/`](host/) | Node process: embeds pi, owns the log, watches `screen/`, serves the page |
-| [`page/`](page/) | The browser runtime: morph, bind, animate, emit events |
-| [`world/`](world/) | The template folder each agent lives in |
-| [`docs/`](docs/) | Architecture and design notes |
+| [`host/`](host/) | the Node process: embeds pi, keeps the log, watches the screen, serves the page |
+| [`page/`](page/) | the browser runtime: morph, stream, bind, animate, emit events |
+| [`world/`](world/) | the template every world starts from: prompt, theme, components, `bin/` |
+| [`docs/`](docs/architecture.md) | architecture notes |
+
+`npm test` runs the suite against a scripted model (Playwright and Chromium required).
+
+## Credits
+
+Monad stands on [pi](https://github.com/earendil-works/pi) by Mario Zechner, the
+agent and sign-in underneath everything. Its shape owes a lot to Microsoft's
+[FreeHand](https://github.com/microsoft/FreeHand): a shell, its own memory and a
+meter. The screen is built with [Basecoat](https://basecoatui.com),
+[Geist](https://vercel.com/font), [Lucide](https://lucide.dev) and
+[Idiomorph](https://github.com/bigskysoftware/idiomorph).
 
 ## Contributing
 
-It is early and the shape is still moving, so issues and discussion are the best
-way in right now. See [CONTRIBUTING.md](CONTRIBUTING.md).
+It's early and the shape still moves, so issues and discussion are the best way
+in. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

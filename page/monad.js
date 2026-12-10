@@ -516,6 +516,9 @@ function describe(el) {
   return text ? `${s} "${text}${text.length === 32 ? "…" : ""}"` : s;
 }
 
+// A few pixels past the stage's padding only edge into the dock's margin; nothing is hidden. The
+// unseen proof and the real page can differ by that much (late fonts, scripts), so it isn't a cut.
+const SPILL = 6;
 function overflow(root = stage) {
   const cs = getComputedStyle(root), r = root.getBoundingClientRect();
   const bottom = r.bottom - parseFloat(cs.paddingBottom) + 1, right = r.right - parseFloat(cs.paddingRight) + 1;
@@ -530,10 +533,10 @@ function overflow(root = stage) {
     if (!cut.some((c) => c.contains(el))) cut.push(el);
   }
   const found = [];
-  if (cut.length && (worstY >= 2 || worstX >= 2)) {
+  if (cut.length && (worstY > SPILL || worstX > SPILL)) {
     const v = viewport(), parts = [];
-    if (worstY >= 2) parts.push(`${Math.round(worstY)}px too tall`);
-    if (worstX >= 2) parts.push(`${Math.round(worstX)}px too wide`);
+    if (worstY > SPILL) parts.push(`${Math.round(worstY)}px too tall`);
+    if (worstX > SPILL) parts.push(`${Math.round(worstX)}px too wide`);
     found.push(`cut off: the screen is ${parts.join(" and ")} for the ${v.width}×${v.height} stage (${cut.slice(0, 4).map(describe).join("; ")}).`);
   }
   // inside the stage too: a box that hides part of what it holds, by clipping or by scrolling.

@@ -140,6 +140,13 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     }, 800);
   };
 
+  // a page that was looking back returns to the live screen
+  const backToLive = (page) => {
+    page.scrub = undefined;
+    page.send(JSON.stringify(screen.current()));
+    page.send(JSON.stringify({ type: "scrubbed", live: true }));
+  };
+
   const onPage = async (msg, page) => {
     switch (msg.type) {
       case "hello":
@@ -148,7 +155,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
       case "say": {
         const text = String(msg.text || "").trim().slice(0, 8000);
         if (!text) return;
-        if (page.scrub !== undefined) { page.scrub = undefined; page.send(JSON.stringify({ type: "view", v: screen.version, html: screen.html, data: safe(screen.dataText) })); page.send(JSON.stringify({ type: "scrubbed", live: true })); }
+        if (page.scrub !== undefined) backToLive(page);
         if (text === "/connect" || text === "/model") { connect.open(); break; }
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
         world.log({ type: "say", text, about });
@@ -185,12 +192,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         // walk the committed versions; the newest one is the live screen
         const list = history();
         const at = Math.max(0, (page.scrub ?? list.length - 1) + Math.sign(msg.step || 0));
-        if (!list.length || at >= list.length - 1) {
-          page.scrub = undefined;
-          page.send(JSON.stringify({ type: "view", v: screen.version, html: screen.html, data: safe(screen.dataText) }));
-          page.send(JSON.stringify({ type: "scrubbed", live: true }));
-          break;
-        }
+        if (!list.length || at >= list.length - 1) { backToLive(page); break; }
         page.scrub = at;
         const snap = world.screenAt(list[at].commit);
         page.send(JSON.stringify({ type: "view", v: -1, html: snap.html ?? "", data: safe(snap.data) }));

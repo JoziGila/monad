@@ -22,7 +22,8 @@ export function createScreen(world) {
 
   const read = (f) => { try { return readFileSync(world.path("screen", f), "utf8"); } catch { return ""; } };
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
-  const live = () => ({ type: "view", v, html, data });
+  // what every page shows: the world's screen, or a system screen (sign-in) over it
+  const current = () => (overlay ? { type: "view", v: -2, html: overlay, data: {} } : { type: "view", v, html, data });
   const streams = new Map();          // present call id -> { at, sent, html, timer }
 
   function slot(version) {
@@ -64,7 +65,7 @@ export function createScreen(world) {
       shownClass = sizeClass(viewport);
       slot(v);
       if (stream) this.settleStream(stream, false);
-      if (!overlay) broadcast({ ...live(), stream });
+      if (!overlay) broadcast({ ...current(), stream });
       return v;
     },
 
@@ -91,7 +92,6 @@ export function createScreen(world) {
       streams.delete(id);
       if (cancel && s.sent) broadcast({ type: "stream", id, cancel: true });
     },
-    get streaming() { return [...streams.keys()]; },
 
     /** data.json changed on disk: its values go out at once. */
     syncData() {
@@ -109,17 +109,17 @@ export function createScreen(world) {
     get version() { return v; },
     get shownClass() { return shownClass; },
     set shownClass(c) { shownClass = c; },
-    get dataText() { return dataText; },
     get dataError() { return dataError; },
     get viewport() { return viewport; },
     get lastReport() { return lastReport; },
     get html() { return html; },
     broadcast,
+    current,
 
     attach(page) {
       page.joined = Date.now();
       pages.add(page);
-      page.send(JSON.stringify(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live()));
+      page.send(JSON.stringify(current()));
       return () => pages.delete(page);
     },
 
@@ -154,7 +154,7 @@ export function createScreen(world) {
     /** Show a system screen over the world's, or pass null to hand the screen back. */
     setOverlay(next) {
       overlay = next;
-      broadcast(overlay ? { type: "view", v: -2, html: overlay, data: {} } : live());
+      broadcast(current());
     },
     get overlaid() { return overlay !== null; },
   };
@@ -165,8 +165,6 @@ export function sizeClass(viewport) {
   const w = viewport?.window?.[0] ?? viewport?.width ?? 1440;
   return w < 640 ? "phone" : w < 1024 ? "tablet" : "desktop";
 }
-
-function safeJson(text) { try { return JSON.parse(text || "{}"); } catch { return {}; } }
 
 /** Where the element with the given id sits in an HTML string: its open tag, its children and its end. */
 function locate(source, id) {

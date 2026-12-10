@@ -52,7 +52,8 @@ npm start
 A browser opens at `http://127.0.0.1:4747`. Choose a mind and sign in on the
 page: there is no terminal setup. Then say something.
 
-To let the agent see its own screen (recommended), install Chromium once:
+The agent sees each screen it presents as a picture your own page draws of itself, so what it
+sees is what you see. For its web browsing (`bin/web browse`), install Chromium once:
 `npx playwright install chromium`.
 
 > [!WARNING]

@@ -8,7 +8,7 @@ Monad is three small parts around a stock pi agent. The agent has one verb of it
 1. **Host** (`host/`). One Node process.
    - `monad.js` is the CLI and wires everything together.
    - `agent.js` embeds the pi SDK with the world folder as `cwd`, plus one small extension:
-     - **present.** `screen/view.html` is the agent's private draft. `present` shows it to the person whole, waits for their browser to report how it rendered, and returns what they now see: a picture at their window size and light or dark (from the camera), plus anything cut off or broken. Each present is a git commit, a log line and a pi custom entry, so the history, scrubbing and pi's tree all line up. It can also ask to be woken later (a countdown, a recheck, a promised nudge), and that survives restarts.
+     - **present.** `screen/view.html` is the agent's private draft. `present` shows it to the person whole, waits for their browser to report how it rendered, and returns what they now see: a picture of their screen, drawn by their own page from what it shows at that moment, plus anything cut off or broken. Each present is a git commit, a log line and a pi custom entry, so the history, scrubbing and pi's tree all line up. It can also ask to be woken later (a countdown, a recheck, a promised nudge), and that survives restarts.
      - **Thought.** Plain text is the agent's inner voice. It stays in its context and goes to the log, and never reaches the screen. Nothing is forced or blocked. If a turn ends without a present, the agent is nudged once ("Nothing reached them this turn; your words are private…").
      - **Run setup.** Every run starts with the stage size and theme, the time, `mind.md` (with its age), the recent story, and the pieces listed as pi skills from `ui/` and `screen/local/`.
      - **Context.** Old drafts of the screen and all but the latest picture shrink to stubs, and only the last few exchanges stay verbatim. Compaction keeps `mind.md` and the recent story instead of a model-written summary.
@@ -16,7 +16,7 @@ Monad is three small parts around a stock pi agent. The agent has one verb of it
    - `claude-code.js` signs in to a Claude plan through Claude Code's own `auth login`, for pi-claude-bridge.
    - `screen.js` holds what the person sees (the last presented version plus live data) and fans it out to pages.
    - `world.js` copies the template, keeps the log and runs git. Monad's own pieces (`ui/` except the theme: base styles, components, skills) are never copied; the server serves them from the app, so a fix reaches every world on restart. A world overrides one by keeping its own copy at the same path, or a component in `screen/local/`. The few files a world does own a copy of (prompt, theme, `bin/`) are brought up to date on start, but only while nobody has changed them.
-   - `camera.js` is a headless page that mirrors the person's window size and theme, for the picture `present` returns.
+   - The person's page is the one they touched last; its render reports count, and it draws the picture `present` returns ([modern-screenshot](https://github.com/qq15725/modern-screenshot), MIT), so a random or timed script can't show the agent anything else.
    - `server.js` serves the page, the world's `ui/` and `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
 2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).
    - `monad.js` morphs each presented view with Idiomorph, so focus, values and scroll survive.
@@ -91,5 +91,5 @@ screen deserves a different layout.
 | Morph | Idiomorph inside a stage-scoped view transition |
 | Components | optional vanilla custom elements as pi skills, autoloaded from `ui/components/` or `screen/local/` |
 | Versions | git in the world folder, one commit per present |
-| Seeing | headless Playwright mirroring the person's window (optional dependency) |
+| Seeing | the person's own page pictures itself (modern-screenshot) |
 | Tests | pi's scripted faux model plus Playwright, `npm test` |

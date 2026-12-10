@@ -3,7 +3,7 @@
    page runtime relies on: change marks, entrances, focus, depth on tap, and fitting any size. */
 
 @layer base {
-  @scope (#stage, #zoom) {
+  @scope (#stage, #zoom, #ghost) {
     :scope {
       font-family: var(--font-sans);
       font-size: clamp(14px, 0.9cqmin + 6px, 20px);   /* type follows the stage, phone to wall */

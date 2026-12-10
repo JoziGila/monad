@@ -1,3 +1,8 @@
+---
+name: m-clock
+description: <m-clock> The time and date, large and quiet. Optional; read before using it.
+---
+
 # m-clock
 
 The time, large and light, with the date beneath. Ticks by itself.

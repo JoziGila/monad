@@ -19,6 +19,7 @@ import { createAgent } from "./agent.js";
 import { createHost } from "./server.js";
 import { createCamera } from "./camera.js";
 import { createConnect } from "./connect.js";
+import { bridgePath } from "./claude-code.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -59,17 +60,21 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
   screen.sync();
   const camera = createCamera({ url: () => url, screen, world });
 
-  let state = "idle", since = 0;
-  const setState = (next) => {
-    if (next === state) return;
-    state = next; since = next === "working" ? Date.now() : 0;
-    screen.broadcast({ type: "state", state, since });
+  let state = "idle", since = 0, wake = null;
+  const setState = (next, nextWake = null) => {
+    const at = nextWake?.at ?? null;
+    if (next === state && at === (wake?.at ?? null)) return;
+    state = next; since = next === "working" ? Date.now() : 0; wake = next === "idle" && at ? { at } : null;
+    screen.broadcast({ type: "state", state, since, wake });
   };
   const notice = ({ level, text }) => { screen.broadcast({ type: "notice", level, text }); if (level === "error") console.error(`  ! ${text}`); };
 
   let agent, connect, waiting = null;   // waiting: what the person said before a model was connected
-  const needsAuth = () => { setState("idle"); connect.open(); };
-  agent = await createAgent({ world, screen, here, model, extensions, modelRuntime, onState: setState, onNotice: notice, onNeedsAuth: needsAuth });
+  const needsAuth = () => { setState("idle", agent?.wake); connect.open(); };
+  // Claude plans through Claude Code, when pi-claude-bridge is installed (tests pass their own list)
+  const bridge = modelRuntime ? null : bridgePath();
+  const all = bridge && !extensions.some((e) => e.includes("pi-claude-bridge")) ? [...extensions, bridge] : extensions;
+  agent = await createAgent({ world, screen, here, model, extensions: all, modelRuntime, onState: setState, onNotice: notice, onNeedsAuth: needsAuth });
   connect = createConnect({
     runtime: agent.runtime,
     session: agent.session,
@@ -105,10 +110,27 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
     }
   };
 
+  // The window changed and the screen no longer fits: the agent re-lays it out by itself,
+  // once per size, and only while it's idle (a run in progress sees the new size anyway).
+  let reflowTimer, reflowed = "";
+  const reflow = (report, page) => {
+    if (page.shot || !page.resized || Date.now() - page.resized > 3000 || page.scrub !== undefined) return;
+    page.resized = 0;
+    const o = report.problems?.find((p) => p.startsWith("overflow"));
+    const size = `${report.viewport?.width}×${report.viewport?.height}`;
+    clearTimeout(reflowTimer);
+    if (!o || state !== "idle" || screen.overlaid || size === reflowed) return;
+    reflowTimer = setTimeout(() => {
+      reflowed = size;
+      world.log({ type: "window", size });
+      agent.window(`The window is now ${size} px and the screen no longer fits: ${o}`);
+    }, 1200);
+  };
+
   const onPage = async (msg, page) => {
     switch (msg.type) {
       case "hello":
-        page.send(JSON.stringify({ type: "state", state, since }));
+        page.send(JSON.stringify({ type: "state", state, since, wake }));
         break;
       case "say": {
         const text = String(msg.text || "").trim().slice(0, 8000);
@@ -118,14 +140,14 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
         world.log({ type: "say", text, about });
         screen.broadcast({ type: "said", text });
-        if (screen.overlaid || !(await connect.ready())) { waiting = text; setState("idle"); if (!screen.overlaid) connect.open(); break; }
+        if (screen.overlaid || !(await connect.ready())) { waiting = text; setState("idle", agent?.wake); if (!screen.overlaid) connect.open(); break; }
         agent.say(about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text);
         break;
       }
       case "event": {
         const { action, target, label, values, deliver } = msg;
         if (!action) return;
-        if (action.startsWith("monad.")) { setState("idle"); connect.event(msg); break; }
+        if (action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
         world.log({ type: "event", action, target, label, values, deliver: deliver === "later" ? "later" : undefined, v: msg.v });
         agent.event(msg);
         break;
@@ -135,9 +157,11 @@ export async function startMonad({ dir, port = 4747, model, extensions = [], mod
         break;
       case "render":
         screen.rendered(msg, page);
+        reflow(msg, page);
         break;
       case "viewport":
         screen.setViewport(msg.viewport, page);
+        page.resized = Date.now();
         break;
       case "scrub": {
         // walk the committed versions; the newest one is the live screen

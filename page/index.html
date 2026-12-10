@@ -2,6 +2,11 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
+  <script>/* follow the system's light or dark, before first paint */
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => document.documentElement.classList.toggle("dark", scheme.matches);
+    paint(); scheme.addEventListener("change", paint);
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <title>Monad</title>

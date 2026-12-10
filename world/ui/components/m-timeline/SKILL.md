@@ -1,3 +1,8 @@
+---
+name: m-timeline
+description: <m-timeline> A day or plan, top to bottom, with "now" marked. Optional; read before using it.
+---
+
 # m-timeline
 
 A day, an itinerary or a plan, top to bottom, with the present marked.

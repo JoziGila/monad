@@ -3,12 +3,19 @@
 // events. Its actions start with "monad." so the host routes them here, not to the agent.
 // Every sign-in flow is pi's own (OAuth, device codes, API keys); this only gives it a face.
 
+import * as claudeCode from "./claude-code.js";
+
+// Claude plans go through Claude Code when pi-claude-bridge is installed (uses the plan itself);
+// otherwise through pi's own Claude sign-in, which Anthropic bills as extra usage.
+const CLAUDE = claudeCode.available()
+  ? { provider: "claude-bridge", type: "claude-code", title: "Claude Pro or Max", note: "Sign in with Claude · uses your plan, through Claude Code", model: "claude-opus-5-5" }
+  : { provider: "anthropic", type: "oauth", title: "Claude Pro or Max", note: "Sign in with Claude · counts as extra usage", model: "claude-opus-5-5" };
 const FEATURED = [
   { provider: "google-ai-ultra", type: "oauth", title: "Google AI Ultra", note: "Sign in with Google · Gemini 4", model: "gemini-4-hydrogen" },
-  { provider: "anthropic", type: "oauth", title: "Claude Pro or Max", note: "Sign in with Claude · counts as extra usage", model: "claude-opus-5-5" },
+  CLAUDE,
   { provider: "openai", type: "oauth", title: "ChatGPT", note: "Sign in with your ChatGPT plan", model: "gpt-6.2-sol" },
 ];
-const PREFERRED = Object.fromEntries(FEATURED.map((f) => [f.provider, f.model]));
+const PREFERRED = { ...Object.fromEntries(FEATURED.map((f) => [f.provider, f.model])), anthropic: "claude-opus-5-5" };
 
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -21,7 +28,7 @@ export function createConnect({ runtime, session, show, done }) {
   <section id="connect-intro" class="flex flex-col gap-6">
     <div class="flex items-center gap-2 text-muted-foreground"><span class="size-2 rounded-full bg-foreground"></span><span class="font-mono text-xs tracking-wide">MONAD</span></div>
     <h1 id="connect-title" class="text-5xl font-semibold tracking-tighter leading-[1.02]">Choose a mind<br>to think with.</h1>
-    <p id="connect-lede" class="text-muted-foreground text-base max-w-md">Monad runs on a model you already have. Sign in once and it stays on this computer, in pi's own keychain.</p>
+    <p id="connect-lede" class="text-muted-foreground text-base max-w-md">Monad thinks with a model you already pay for. Sign in once; it stays on this computer.</p>
     ${aside}
   </section>
   <section id="connect-step" class="flex flex-col gap-3">${body}</section>
@@ -80,7 +87,7 @@ export function createConnect({ runtime, session, show, done }) {
       </div>`);
     } else if (url) {
       parts.push(`<div class="card focus" id="connect-url">
-        <header><h2>Finish signing in in your browser</h2>${instructions ? `<p>${esc(instructions)}</p>` : ""}</header>
+        <header><h2>Finish in your browser</h2>${instructions ? `<p>${esc(instructions)}</p>` : ""}</header>
         <footer><a class="btn" href="${esc(url)}">Open sign-in page ↗</a></footer>
       </div>`);
     }
@@ -103,10 +110,10 @@ export function createConnect({ runtime, session, show, done }) {
   }
 
   async function login(providerId, type) {
-    const provider = runtime.getProviders().find((p) => p.id === providerId);
+    const provider = type === "claude-code" ? { id: providerId, name: "Claude" } : runtime.getProviders().find((p) => p.id === providerId);
     if (!provider) return choose(`Unknown provider ${providerId}.`);
     const controller = new AbortController();
-    const name = type === "oauth" ? provider.auth?.oauth?.name || provider.name : provider.auth?.apiKey?.name || provider.name;
+    const name = type === "claude-code" ? "Claude, through Claude Code" : type === "oauth" ? provider.auth?.oauth?.name || provider.name : provider.auth?.apiKey?.name || provider.name;
     flow = { controller, provider: providerId, title: name };
     render();
     const interaction = {
@@ -126,7 +133,9 @@ export function createConnect({ runtime, session, show, done }) {
       },
     };
     try {
-      await runtime.login(providerId, type, interaction);
+      if (type === "claude-code") {
+        if (!(await claudeCode.status()).loggedIn) await claudeCode.login(interaction);
+      } else await runtime.login(providerId, type, interaction);
       flow = null;
       const models = await runtime.getAvailable(providerId);
       const model = runtime.getModel(providerId, PREFERRED[providerId] || "") || models[0];
@@ -144,6 +153,7 @@ export function createConnect({ runtime, session, show, done }) {
     /** Is there a model we can actually use? */
     async ready() {
       if (!session.model) return false;
+      if (session.model.provider === CLAUDE.provider && CLAUDE.type === "claude-code") return (await claudeCode.status()).loggedIn === true;
       try { return runtime.hasConfiguredAuth(session.model.provider) || (await runtime.checkAuth(session.model.provider)) !== undefined; }
       catch { return false; }
     },

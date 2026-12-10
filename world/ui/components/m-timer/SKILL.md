@@ -1,3 +1,8 @@
+---
+name: m-timer
+description: <m-timer> A countdown ring that can tap you when it ends. Optional; read before using it.
+---
+
 # m-timer
 
 A countdown with a ring. Runs in the page, so it never needs you to tick it.

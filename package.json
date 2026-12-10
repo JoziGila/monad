@@ -24,6 +24,7 @@
     "ws": "^8.18.0"
   },
   "optionalDependencies": {
+    "pi-claude-bridge": "^0.13.3",
     "playwright": "^1.63.0"
   }
 }

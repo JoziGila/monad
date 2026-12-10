@@ -1,3 +1,8 @@
+---
+name: m-say
+description: <m-say> One caption line above the input that fades by itself. Optional; read before using it.
+---
+
 # m-say
 
 One short line for the person to hear, shown as a caption just above where they type.

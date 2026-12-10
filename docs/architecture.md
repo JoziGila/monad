@@ -11,13 +11,17 @@ agent speaks by editing files, and the host turns those edits into a living page
      - It adds the stage size, `mind.md` and the recent story to the system prompt.
      - It reports render problems after every screen write.
      - It streams a half-written `view.html` to the page.
-     - It sends a text-only reply back once ("the person cannot see text").
+     - It gives the agent one tool of its own, `done`, which ends a turn and can ask to be woken later (a countdown, a recheck, a promised nudge). The wake-up survives restarts.
+     - It asks the provider to always call a tool, so the agent can't answer in prose. Where a provider can't do that (Anthropic while thinking), a text-only reply is sent back once instead.
      - It stubs stale copies of the screen out of context and keeps a short window of exchanges.
      - It commits the world when the agent settles.
+     - It lists the pieces in `ui/` and `screen/local/` as pi skills, rescanned every run.
+     - On compaction, it keeps `mind.md` and the recent story instead of asking a model for a summary.
    - `connect.js` is the in-page sign-in. It drives pi's own `ModelRuntime.login`, so OAuth device codes, paste-back URLs and API keys all render as screens.
+   - `claude-code.js` signs in to a Claude plan through Claude Code's own `auth login`, for pi-claude-bridge.
    - `screen.js` holds the live view and data, and fans them out to pages.
-   - `world.js` copies the template, keeps the log and runs git.
-   - `camera.js` takes headless screenshots for `bin/screen shot`.
+   - `world.js` copies the template, keeps the log and runs git. On start it brings the world's copy of Monad's files up to date, but only files nobody has changed.
+   - `camera.js` takes headless screenshots for `bin/screen shot`, at the person's window size and light or dark mode.
    - `server.js` serves the page, the world's `ui/` and `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
 2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).
    - `monad.js` morphs each new view with Idiomorph, so focus, values and scroll survive.
@@ -57,10 +61,19 @@ file you can read and edit.
 
 ## Text output
 
-pi models can always produce text. Monad never shows text to the person. If a
-turn ends without touching the screen, the agent is sent back once with
-"That reply was text, and the person cannot see text. Put it on the screen."
-That keeps any model working, with no extra tool.
+Monad never shows text to the person. `before_provider_request` sets each API's
+"must call a tool" option (`tool_choice: any` or `required`, Gemini's `ANY`
+mode), and `done` is how a turn ends. `done` stops the run even when it is
+batched with other calls, unless the screen just reported a problem. Anthropic
+refuses forced tool use while extended thinking is on, and Claude Code through
+the bridge doesn't expose it, so there a turn that ends in prose without
+touching the screen is sent back once instead.
+
+## Changing windows
+
+The page reports its size and light or dark mode. If the window changes and the
+finished screen no longer fits, the idle agent is told once for that size and
+re-lays it out.
 
 ## Stack
 

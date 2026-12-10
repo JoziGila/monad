@@ -1,3 +1,8 @@
+---
+name: m-empty
+description: <m-empty> A calm centred placeholder. Optional; read before using it.
+---
+
 # m-empty
 
 A calm, centred placeholder for a screen with nothing to show yet.

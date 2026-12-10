@@ -24,7 +24,10 @@ npm start                         # opens http://127.0.0.1:4747
 
 The first screen asks you to choose a mind: sign in with Google AI Ultra
 (Gemini), Claude Pro or Max, ChatGPT, or paste an API key. Sign-in happens on
-the page, through pi's own providers; there is no terminal setup. Type
+the page; there is no terminal setup. Claude plans run through Claude Code via
+[pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge) (an optional
+dependency, installed by default), so they use your plan rather than extra usage.
+Skip it with `npm install --omit=optional`. Type
 `/connect` at any time to switch, or `/model provider/id` to pick a model.
 
 | Flag | |
@@ -36,6 +39,8 @@ the page, through pi's own providers; there is no terminal setup. Type
 | `--no-open` | don't open a browser |
 
 `monad login <provider>` runs pi's sign-in in the terminal, if you prefer.
+
+Monad follows your system's light or dark mode.
 
 **Keys.** Type anywhere to talk. `Enter` sends, `Esc` stops the agent or closes
 a zoomed card. `Alt ←` / `Alt →` scrub through every screen the agent has made.
@@ -69,17 +74,21 @@ world/
     session.jsonl    link to pi's full session file
   ui/
     theme.css        shadcn tokens tuned for Geist
-    basecoat.md      shadcn-in-plain-HTML reference
-    components/      optional pieces: <m-chart>, <m-stat>, <m-table>, <m-timeline> ...
+    shadcn/          SKILL.md: shadcn-in-plain-HTML markup reference
+    components/      optional pieces as pi skills: m-chart/, m-stat/, m-table/, m-timeline/ ...
   bin/
     screen           screen shot | patch <id> | size | report | history
 ```
 
 The screen speaks shadcn/ui in plain HTML ([Basecoat](https://basecoatui.com)
 classes, live Tailwind, Geist type), so it looks like a Vercel product by
-default. Prebuilt pieces are optional: the agent can write any HTML, CSS or
-script it likes. Only the last few exchanges stay in the model's context; what
-matters long-term lives in `mind.md`.
+default. Prebuilt pieces are optional pi skills: the agent sees a one-line list
+and reads one only when it wants it, and it can write any HTML, CSS or script it
+likes. Only the last few exchanges stay in the model's context; what matters
+long-term lives in `mind.md`.
+
+When a new Monad version changes the prompt or the pieces, your world picks up
+the change on the next start, except for any file you or the agent edited.
 
 ## Principles
 

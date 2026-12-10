@@ -1,3 +1,8 @@
+---
+name: m-table
+description: <m-table> Wraps a <table> to sort it and cap visible rows. Optional; read before using it.
+---
+
 # m-table
 
 Wrap a plain `<table>` to make it sortable (click a header) and keep it inside the screen.

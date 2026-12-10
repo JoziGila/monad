@@ -1,3 +1,8 @@
+---
+name: m-stat
+description: <m-stat> A big number with label, unit, delta; tweens when it changes. Optional; read before using it.
+---
+
 # m-stat
 
 A number that matters, with its label sitting on it.

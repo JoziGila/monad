@@ -1,8 +1,11 @@
 // The world: one folder the agent lives in. The log only grows; screen/ is versioned with git.
 
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
+
+// what belongs to the person and the agent, never touched by an update
+const OWN = /^(screen\/|mind\.md$|log\/|\.)/;
 
 export function openWorld(dir, template) {
   const fresh = !existsSync(join(dir, "screen", "view.html"));
@@ -19,6 +22,7 @@ export function openWorld(dir, template) {
     git("add", "-A");
     git("commit", "-q", "-m", "A new world");
   }
+  update(dir, template, git);
 
   const logPath = join(dir, "log", "thread.jsonl");
 
@@ -53,4 +57,59 @@ export function openWorld(dir, template) {
       return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).slice(-n).map((l) => JSON.parse(l));
     },
   };
+}
+
+/**
+ * Bring a world's own copy of Monad's files (prompt, pieces, helpers) up to date, without
+ * ever overwriting what the agent or the person changed. A file is replaced only while it
+ * is still exactly what Monad last installed; the record of that is .monad/template.json,
+ * or for older worlds the first commit, which is the template as it was copied.
+ */
+function update(dir, template, git) {
+  const recordPath = join(dir, ".monad", "template.json");
+  const files = walk(template).filter((f) => !OWN.test(f));
+  const hash = (paths) => paths.length ? execFileSync("git", ["hash-object", "--stdin-paths"], { input: paths.join("\n"), encoding: "utf8" }).trim().split("\n") : [];
+  const now = Object.fromEntries(hash(files.map((f) => join(template, f))).map((h, i) => [files[i], h]));
+
+  let installed;
+  try { installed = JSON.parse(readFileSync(recordPath, "utf8")); }
+  catch {
+    installed = {};
+    try {
+      const root = git("rev-list", "--max-parents=0", "HEAD").split("\n")[0];
+      for (const row of git("ls-tree", "-r", root).split("\n")) {
+        const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(row);
+        if (m && !OWN.test(m[2])) installed[m[2]] = m[1];
+      }
+    } catch {}
+  }
+
+  const current = (f) => existsSync(join(dir, f)) ? hash([join(dir, f)])[0] : null;
+  let changed = false;
+  for (const f of files) {
+    const have = current(f);
+    const untouched = have !== null && have === installed[f];
+    if (have === now[f]) continue;
+    if ((have === null && !(f in installed)) || untouched) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      cpSync(join(template, f), join(dir, f));
+      changed = true;
+    }
+  }
+  for (const f of Object.keys(installed)) {
+    if (f in now || current(f) !== installed[f]) continue;
+    rmSync(join(dir, f));
+    try { const d = dirname(join(dir, f)); if (!readdirSync(d).length) rmSync(d, { recursive: true }); } catch {}
+    changed = true;
+  }
+  writeFileSync(recordPath, JSON.stringify(now, null, 1));
+  if (changed) {
+    git("add", "-A");
+    try { git("diff", "--cached", "--quiet"); } catch { git("commit", "-q", "-m", "Monad update"); }
+  }
+}
+
+function walk(root, at = root) {
+  return readdirSync(at, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(root, join(at, e.name)) : [relative(root, join(at, e.name)).split("\\").join("/")]);
 }

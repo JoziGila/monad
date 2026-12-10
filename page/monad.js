@@ -32,7 +32,7 @@ function receive(msg) {
     case "view": return render(msg.html, { v: msg.v, data: msg.data });
     case "partial": return partial(msg.id, msg.html);
     case "data": return bind(msg.data);
-    case "state": return presence(msg.state, msg.since);
+    case "state": return presence(msg.state, msg.since, msg.wake);
     case "said": return say(msg.text, "you");
     case "notice": return say(msg.text, msg.level);
     case "css": return refreshCss();
@@ -182,13 +182,20 @@ function bind(next, { animate = true } = {}) {
   for (const el of stage.querySelectorAll("[data-bind]")) {
     const v = pointer(data, el.dataset.bind);
     if (v === undefined) continue;
-    if (el.localName.includes("-")) { el.value = v; continue; }            // components take values
+    if (el.localName.includes("-")) { give(el, v); continue; }             // components take values
     if (el.matches("input, select, textarea")) { if (el !== document.activeElement) el.value = v; continue; }
     if (el.matches("progress, meter")) { el.value = v; continue; }
     if (typeof v === "number") { tween(el, v, animate); continue; }
     const text = String(v);
     if (el.textContent !== text) { el.textContent = text; if (animate) mark(el); }
   }
+}
+
+/** Hand a value to a component, waiting for it to load: a property set before then would hide its setter. */
+function give(el, v) {
+  if (customElements.get(el.localName)) { el.value = v; return; }
+  el._pending = v;
+  customElements.whenDefined(el.localName).then(() => { if ("_pending" in el) { const p = el._pending; delete el._pending; el.value = p; } });
 }
 
 function format(el, n) {
@@ -229,7 +236,7 @@ function autoload() {
     if (!tag.startsWith("m-") || loading.has(tag) || customElements.get(tag)) continue;
     loading.add(tag);
     import(`/components/${tag}.js`).catch(() => {
-      problems.push(`<${tag}> is not a component. Check ui/INDEX.md, or write screen/local/${tag}.js.`);
+      problems.push(`<${tag}> is not a component. See the skills list, or write screen/local/${tag}/${tag}.js.`);
       report();
     });
   }
@@ -354,6 +361,7 @@ function viewport() {
     width: Math.round(r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
     height: Math.round(r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)),
     window: [innerWidth, innerHeight],
+    scheme: document.documentElement.classList.contains("dark") ? "dark" : "light",
   };
 }
 
@@ -405,6 +413,7 @@ addEventListener("error", (e) => { problems.push(`error: ${e.message} (${(e.file
 addEventListener("unhandledrejection", (e) => { problems.push(`error: ${e.reason?.message || e.reason}`); });
 
 let resizeTimer;
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => send({ type: "viewport", viewport: viewport() }));
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { send({ type: "viewport", viewport: viewport() }); report(); }, 250);
@@ -414,16 +423,21 @@ addEventListener("resize", () => {
 
 let since = 0, clock, captionTimer;
 
-function presence(next, at) {
+function presence(next, at, wake) {
   if (next !== state) queueMicrotask(() => fire("state", next));
   state = next;
   if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
   input.placeholder = next === "working" ? "Add to that, or press Esc to stop" : next === "offline" ? "Reconnecting…" : "Say something";
   clearInterval(clock);
-  statusEl.removeAttribute("data-on");
+  statusEl.removeAttribute("data-on"); statusEl.title = "";
   if (next === "working") clock = setInterval(tick, 1000);
   if (next === "idle") {
+    if (wake?.at) {   // the agent will look again by itself; say when, quietly
+      statusEl.textContent = `back ${new Date(wake.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      statusEl.setAttribute("data-on", "");
+      statusEl.title = "Monad will check back by itself then";
+    }
     for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
     if (caption.dataset.kind === "you") fadeCaption(2500);
   }

@@ -54,8 +54,8 @@ export function createHost({ root, world, screen, api, onPage }) {
     if (vendor[p]) return file(res, vendor[p], "max-age=86400");
     const comp = /^\/components\/(m-[a-z0-9-]+)\.js$/.exec(p);
     if (comp) {
-      const local = world.path("screen", "local", `${comp[1]}.js`);
-      return file(res, existsSync(local) ? local : world.path("ui", "components", `${comp[1]}.js`));
+      const n = comp[1], at = [["screen", "local", n, `${n}.js`], ["screen", "local", `${n}.js`], ["ui", "components", n, `${n}.js`]];
+      return file(res, at.map((parts) => world.path(...parts)).find(existsSync) ?? world.path(...at[2]));
     }
     for (const [prefix, base] of mounts) {
       if (p.startsWith(prefix)) return file(res, inside(base, p.slice(prefix.length)), prefix === "/fonts/" ? "max-age=86400" : "no-cache");

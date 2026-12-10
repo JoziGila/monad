@@ -1,3 +1,8 @@
+---
+name: m-steps
+description: <m-steps> A stepper for multi-step tasks. Optional; read before using it.
+---
+
 # m-steps
 
 Where the person is in a multi-step task. Show one step's content at a time beneath it.

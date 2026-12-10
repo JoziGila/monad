@@ -3,7 +3,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, cpSync, rmSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { patchById } from "../host/screen.js";
 import { openWorld } from "../host/world.js";
 import { startMonad } from "../host/monad.js";
+import { requireTool } from "../host/agent.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -34,6 +35,33 @@ test("a world keeps an append-only log and versions its screen", () => {
   const commit = world.commit("changed");
   assert.match(commit, /^[0-9a-f]{7,}$/);
   assert.equal(world.screenAt(commit).html, "<h1>v2</h1>");
+});
+
+test("an update refreshes Monad's files in a world but never what was changed there", () => {
+  const old = mkdtempSync(join(tmpdir(), "monad-tpl-"));
+  cpSync(join(here, "world"), old, { recursive: true });
+  writeFileSync(join(old, "ui", "gone.md"), "old piece");
+  writeFileSync(join(old, "AGENTS.md"), "old prompt");
+  writeFileSync(join(old, "ui", "theme.css"), "old theme");
+  const dir = mkdtempSync(join(tmpdir(), "monad-up-"));
+  openWorld(dir, old);
+  writeFileSync(join(dir, "ui", "theme.css"), "my theme");      // changed in the world
+  rmSync(join(dir, ".monad", "template.json"));                 // an older world: falls back to the first commit
+  openWorld(dir, join(here, "world"));
+  assert.equal(readFileSync(join(dir, "AGENTS.md"), "utf8"), readFileSync(join(here, "world", "AGENTS.md"), "utf8"));
+  assert.equal(readFileSync(join(dir, "ui", "theme.css"), "utf8"), "my theme");
+  assert.equal(existsSync(join(dir, "ui", "gone.md")), false);
+  assert.match(execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" }), /^Monad update$/m);
+});
+
+test("every provider is asked to always call a tool, except where it can't", () => {
+  assert.deepEqual(requireTool({ tools: [1] }, "anthropic-messages").tool_choice, { type: "any" });
+  assert.equal(requireTool({ tools: [1], thinking: { type: "adaptive" } }, "anthropic-messages"), undefined);
+  assert.equal(requireTool({ tools: [1] }, "openai-responses").tool_choice, "required");
+  assert.equal(requireTool({ tools: [1] }, "openai-codex-responses").tool_choice, "required");
+  assert.equal(requireTool({ tools: [1], generation_config: { x: 1 } }, "google-interactions").generation_config.tool_choice, "any");
+  assert.equal(requireTool({ config: { tools: [1] } }, "google-generative-ai").config.toolConfig.functionCallingConfig.mode, "ANY");
+  assert.equal(requireTool({ messages: [] }, "openai-completions"), undefined);
 });
 
 // ---------------------------------------------------------------- end to end
@@ -156,4 +184,48 @@ e2e("bin/screen shot photographs the screen as the person sees it", async () => 
   const out = (await run(join(app.world.dir, "bin", "screen"), ["shot"])).stdout.trim();
   assert.match(out, /\.png$/);
   assert.ok(readFileSync(out).length > 5000);
+});
+
+e2e("pieces are offered as skills, and done ends the turn and can set a wake-up", async () => {
+  let prompt = "", asked = 0;
+  script.push((ctx) => {
+    prompt = JSON.stringify(ctx);
+    return fauxAssistantMessage([
+      fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Timer set</h1></main>` }),
+      fauxToolCall("done", { wake_in_minutes: 30, why: "see if the tea is ready" }),
+    ]);
+  });
+  const before = faux.state?.callCount;
+  await said("remind me about the tea");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Timer set");
+  await settle();
+  assert.match(prompt, /m-chart\/SKILL\.md/);
+  assert.match(prompt, /shadcn\/SKILL\.md/);
+  assert.ok(existsSync(app.world.path(".monad", "wake.json")));
+  await page.waitForFunction(() => /back/.test(document.querySelector("#status")?.textContent || ""));
+  assert.equal(app.agent.session.messages.at(-1).role, "toolResult");   // no extra model call after done
+
+  let woke = "";
+  script.push((ctx) => { woke = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "screen/view.html", edits: [{ oldText: "Timer set", newText: "Tea is ready" }] })]); });
+  app.agent.wakeNow();
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Tea is ready");
+  await settle();
+  assert.match(woke, /wake: .*tea is ready/);
+  assert.equal(existsSync(app.world.path(".monad", "wake.json")), false);
+  assert.equal(log().filter((e) => e.type === "wake").length, 1);
+});
+
+e2e("when the window shrinks and the screen no longer fits, the agent re-lays it out", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><div id="tall" style="height: 600px">tall</div></main>` })]));
+  await said("something tall");
+  await page.waitForSelector("#tall");
+  await settle();
+  let note = "";
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><div id="tall" style="height: 200px">fits</div></main>` })]); });
+  await page.setViewportSize({ width: 1280, height: 520 });
+  await page.waitForFunction(() => document.querySelector("#tall")?.textContent === "fits", null, { timeout: 15000 });
+  await settle();
+  assert.match(note, /window is now \d+×\d+ px .*overflow/);
+  assert.equal(log().filter((e) => e.type === "window").length, 1);
+  await page.setViewportSize({ width: 1280, height: 800 });
 });

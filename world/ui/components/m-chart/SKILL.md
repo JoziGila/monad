@@ -1,3 +1,8 @@
+---
+name: m-chart
+description: <m-chart> Line, area, bar or spark chart, labels on the data, tweens on change. Optional; read before using it.
+---
+
 # m-chart
 
 A quiet chart with labels on the data, not in a legend. Hover shows values without waking you.

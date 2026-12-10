@@ -1,3 +1,8 @@
+---
+name: shadcn-html
+description: "shadcn/ui as plain HTML classes (Basecoat) with live Tailwind. Buttons, cards, badges, items, alerts, tables, tabs, inputs, selects, tooltips and dialogs. Read it for exact markup."
+---
+
 # shadcn/ui in plain HTML (Basecoat)
 
 The page loads Basecoat (MIT, basecoatui.com), shadcn/ui's design system as CSS classes, and

@@ -27,6 +27,7 @@ const DATA = /(^|\/)screen\/data\.json$/;
 const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const NUDGE = "Nothing reached them this turn; your words are private. If the screen should change, present it. If not, you can stop.";
+const RETRY = "Your tools were missing from that call (a hiccup in the connection), so nothing you did reached them through Monad. They're back now: check screen/view.html and present what you meant to show.";
 const CUT = "v$v is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
@@ -59,7 +60,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
 
   let cycle = freshCycle();
   const meter = () => meterLine(cycle, session?.model?.contextWindow);
-  function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
+  function freshCycle() { return { presented: false, nudged: false, retried: false, cut: null, draft: null, said: "", trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
   const bin = world.path("bin");
@@ -150,7 +151,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
         // a filled-in part comes back as words alone, unless something broke: the rhythm stays quick
         const look = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image");
-        const picture = look ? await camera?.look() : null;
+        const picture = look ? await camera?.look(report.mirror) : null;
         cycle.presentS += (Date.now() - t0) / 1000;
         return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
       },
@@ -190,7 +191,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       const u = m.usage;
       if (u) { cycle.cost += u.cost?.total || 0; cycle.wrote += u.output || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
-      if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
+      if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); cycle.said = text; }
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length")
         for (const c of m.content || []) if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);
       if (m.stopReason === "error" && m.errorMessage) {
@@ -199,9 +200,18 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
       }
     });
 
-    // a turn that never presented gets one gentle reminder
+    // A turn that never presented gets one gentle reminder. One that made no tool call at all
+    // yet changed the draft, or talks of presenting, ran without its tools (the Claude bridge
+    // can start a call before they load): it gets one more go, now with them.
     pi.on("agent_before_settle", (e) => {
-      if (!cycle.trigger || cycle.nudged) return;
+      if (!cycle.trigger) return;
+      if (!cycle.presented && !cycle.retried && cycle.tools === 0
+          && (read(world.path("screen", "view.html")) !== cycle.draft || /\bpresent/i.test(cycle.said))) {
+        cycle.retried = true;
+        world.log({ type: "tools_lost", model: session?.model?.id });
+        return { entries: [...e.entries, { type: "custom_message", customType: "monad_retry", content: RETRY, display: false }], continue: true };
+      }
+      if (cycle.nudged) return;
       const content = !cycle.presented ? NUDGE : cycle.cut ? CUT.replace("$v", cycle.cut) : null;
       if (!content) return;
       cycle.nudged = true;
@@ -305,7 +315,7 @@ export async function createAgent({ world, screen, camera, here, model: modelSpe
     try { rmSync(link, { force: true }); symlinkSync(file, link); } catch {}
   }
 
-  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
+  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); cycle.draft ??= read(world.path("screen", "view.html")); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
 
   fireWake = () => {
     const w = wake; setWake(null);

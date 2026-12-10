@@ -26,6 +26,7 @@ function connect() {
 const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
+  if (SHOT) return;               // the camera only ever shows what a person's page mirrors to it
   switch (msg.type) {
     case "view": streams.delete(msg.stream); return inOrder(async () => { await prepaint(msg.html); render(msg.html, { v: msg.v, data: msg.data }); });
     case "stream": return streamed(msg);
@@ -567,9 +568,42 @@ function report(v = version) {
   for (const i of stage.querySelectorAll("img")) {
     if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
   }
-  send({ type: "render", v, problems: found, viewport: viewport() });
-  if (SHOT) window.__monad = { v, problems: found };
+  if (!SHOT) send({ type: "render", v, problems: found, viewport: viewport(), mirror: mirror() });
 }
+
+// ---------------------------------------------------------------- mirror
+
+// The agent's picture is of the person's own screen, not a second rendering of the view: their
+// page sends what its stage holds right now (what scripts drew, live values, each component's
+// insides, canvas pixels), and the camera page only displays it. Its scripts never run there.
+function deep(root, fn) {
+  for (const el of root.querySelectorAll("*")) { fn(el); if (el.shadowRoot) deep(el.shadowRoot, fn); }
+}
+function mirror() {
+  const shadowRoots = [], canvases = [];
+  deep(stage, (el) => {
+    if (el.shadowRoot) shadowRoots.push(el.shadowRoot);
+    if (el.localName === "canvas") { try { canvases.push(el.toDataURL()); } catch { canvases.push(null); } }
+  });
+  return { html: stage.getHTML({ shadowRoots }), canvases };
+}
+if (SHOT) window.__mirror = async ({ html, canvases = [] }) => {
+  await prepaint(html);
+  stage.setHTMLUnsafe(html);
+  const drawn = [];
+  let i = 0;
+  deep(stage, (el) => {
+    if (el.localName !== "canvas") return;
+    const src = canvases[i++];
+    if (!src) return;
+    const img = new Image();
+    img.src = src;
+    drawn.push(img.decode().then(() => el.getContext("2d").drawImage(img, 0, 0), () => {}));
+  });
+  const images = [...stage.querySelectorAll("img")].map((im) => im.decode().catch(() => {}));
+  await Promise.race([Promise.all([document.fonts.ready, ...drawn, ...images]), new Promise((r) => setTimeout(r, 3000))]);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
 
 addEventListener("error", (e) => { problems.push(`error: ${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`); });
 addEventListener("unhandledrejection", (e) => { problems.push(`error: ${e.reason?.message || e.reason}`); });

@@ -1,6 +1,7 @@
-// The camera: a headless browser that looks at the screen exactly as the person does (their
-// window size, their light or dark), so every present hands the agent a picture of what it
-// said. It stays open as one more page on the screen, so a look is a wait and a screenshot.
+// The camera: a headless browser that pictures the person's screen at their window size and in
+// their light or dark, so every present hands the agent a picture of what it said. It renders
+// nothing itself: the person's page mirrors its stage (DOM as it stands, components' insides,
+// canvas pixels) and the camera shows exactly that, so a random or timed script can't differ.
 // Playwright is optional and loaded on first use; without it the agent works from the report.
 
 export function createCamera({ url, screen }) {
@@ -29,8 +30,6 @@ export function createCamera({ url, screen }) {
       await p.goto(`${url()}/?shot`, { waitUntil: "load" });
       setup = key;
     }
-    await p.waitForFunction((v) => window.__monad?.v >= v, screen.version, { timeout: 8000 }).catch(() => {});
-    await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
     return p;
   }
 
@@ -38,11 +37,12 @@ export function createCamera({ url, screen }) {
     /** Open the camera ahead of time, so the first present doesn't wait for a browser to start. */
     warm() { aim().catch(() => { blind = true; }); },
 
-    /** The screen as a picture for the model, or null when there is no camera. */
-    async look() {
-      if (blind) return null;
+    /** The person's screen, as their page mirrored it, as a picture for the model; null without a camera. */
+    async look(mirror) {
+      if (blind || !mirror) return null;
       try {
         const p = await aim();
+        await p.evaluate((m) => window.__mirror(m), mirror);
         return { type: "image", data: (await p.screenshot({ type: "jpeg", quality: 80 })).toString("base64"), mimeType: "image/jpeg" };
       } catch { blind = true; return null; }     // no Playwright or no Chromium: the agent works from the report alone
     },

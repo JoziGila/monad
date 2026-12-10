@@ -42,9 +42,10 @@ Skip it with `npm install --omit=optional`. Type
 | `--no-open` | don't open a browser |
 
 **The web.** The agent reaches the internet from its shell through `bin/web`.
-Search works without a key (DuckDuckGo); for reliable search set one of
+Reading and browsing pages need nothing; search needs one key:
 `TAVILY_API_KEY` (1,000 free searches a month), `BRAVE_API_KEY` or
-`EXA_API_KEY` before starting Monad.
+`EXA_API_KEY`, in the environment or as a `KEY=value` line in the world's
+`.monad/env` (never committed; the agent can save one you give it).
 
 `monad login <provider>` runs pi's sign-in in the terminal, if you prefer.
 

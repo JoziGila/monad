@@ -486,7 +486,9 @@ function overflow() {
 let settleTimer;
 async function settle(v) {
   clearTimeout(settleTimer);
-  await Promise.race([Promise.all([document.fonts.ready, ready()]), new Promise((r) => setTimeout(r, 800))]);
+  // images too, so the report (and the agent's picture) shows them loaded or names them broken
+  const images = [...stage.querySelectorAll("img")].map((i) => i.decode().catch(() => {}));
+  await Promise.race([Promise.all([document.fonts.ready, ready(), ...images]), new Promise((r) => setTimeout(r, images.length ? 3000 : 800))]);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   settleTimer = setTimeout(() => report(v), reduced ? 0 : 60);
 }
@@ -494,6 +496,9 @@ function report(v = version) {
   const found = [...new Set(problems.splice(0))];
   const o = overflow();
   if (o) found.push(o);
+  for (const i of stage.querySelectorAll("img")) {
+    if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
+  }
   send({ type: "render", v, problems: found, viewport: viewport() });
   if (SHOT) window.__monad = { v, problems: found };
 }

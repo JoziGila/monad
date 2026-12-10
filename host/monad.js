@@ -52,6 +52,8 @@ async function main() {
   const extensions = values.extension || [];
   const open = !values["no-open"] && process.stdout.isTTY;
   const dir = resolve(values.dir || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
+  // the world's secrets (TAVILY_API_KEY and the like) live in .monad/env, outside its git history
+  try { process.loadEnvFile(join(dir, ".monad", "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
   const app = await startMonad({ dir, port, model, thinking, extensions, warm: true });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.model}\n`);
   if (open) openBrowser(app.url);

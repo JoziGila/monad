@@ -70,12 +70,13 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     execFile(process.execPath, [world.path("bin", "mcp"), "skills"], { cwd: world.dir, env: { ...process.env, NODE_PATH: join(root, "node_modules") }, timeout: 60_000 }, (e) => e && console.error(`  ! MCP skills: ${String(e.message).split("\n")[0]}`));
   screen.restore();
 
-  let state = "idle", since = 0, wake = null;
+  let state = "idle", since = 0, wake = null, missed = false, recheck = () => {};
   const setState = (next, nextWake = null) => {
     const at = nextWake?.at ?? null;
     if (next === state && at === (wake?.at ?? null)) return;
     state = next; since = next === "working" ? Date.now() : 0; wake = next === "idle" && at ? { at } : null;
     screen.broadcast({ type: "state", state, since, wake });
+    if (state === "idle" && missed) { missed = false; recheck(); }   // a resize that came mid-turn
   };
   const notice = ({ level, text }) => { screen.broadcast({ type: "notice", level, text }); if (level === "error") console.error(`  ! ${text}`); };
 
@@ -124,14 +125,15 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   // kind of screen changed (desktop, tablet, phone) or the screen no longer fits. Then the idle
   // agent hears about it once, with what is cut off if anything, and recomposes.
   let kindTimer, cutWoke = null;
-  const resized = (page) => {
-    if (page.scrub !== undefined) return;
+  const resized = (page) => { if (page.scrub === undefined) recheck(); };
+  recheck = () => {
     clearTimeout(kindTimer);
     kindTimer = setTimeout(() => {
       const now = sizeClass(screen.viewport), was = screen.shownClass;
       const cut = (screen.lastReport?.v === screen.version ? screen.lastReport.problems : []).filter((p) => p.startsWith("cut off"));
       const newKind = was && now !== was, newlyCut = cut.length && cutWoke !== screen.version;
-      if (!(newKind || newlyCut) || state !== "idle" || screen.overlaid) return;
+      if (!(newKind || newlyCut) || screen.overlaid) return;
+      if (state !== "idle") return void (missed = true);
       screen.shownClass = now;          // once per change; the next present confirms it
       if (cut.length) cutWoke = screen.version;
       const [w, h] = screen.viewport.window ?? [];

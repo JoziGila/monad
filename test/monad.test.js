@@ -393,4 +393,21 @@ e2e("the picture is drawn by the page the person is using, even with another pag
   assert.equal(result.content.at(-1).type, "image");
   assert.deepEqual(asked, { mine: 1, other: 0 });
 });
+
+e2e("a resize during a turn is heard once the turn ends", async () => {
+  const heard = [];
+  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 3" })]));
+  for (let i = 0; i < 3; i++) script.push((ctx) => { heard.push(lastInput(ctx)); return fauxAssistantMessage(/phone/.test(lastInput(ctx)) ? [present()] : []); });
+  await said("take a while");
+  await page.waitForTimeout(500);
+  await page.setViewportSize({ width: 400, height: 800 });           // a phone, while the agent works
+  await settle();
+  await page.waitForTimeout(2500);
+  await settle();
+  assert.ok(heard.some((t) => /from desktop to phone/.test(t)), heard.join("\n---\n"));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(1500);
+  await settle();
+  script.length = 0;
+});
 });

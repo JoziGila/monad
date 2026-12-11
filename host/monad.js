@@ -156,6 +156,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     switch (msg.type) {
       case "hello":
         page.send(JSON.stringify({ type: "state", state, since, wake }));
+        resized(page);          // a page opened at another kind of size
         break;
       case "say": {
         const text = String(msg.text || "").trim().slice(0, 8000);
@@ -185,6 +186,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         break;
       case "active":
         screen.touched(page);
+        resized(page);
         break;
       case "seen":
         screen.seen(msg);

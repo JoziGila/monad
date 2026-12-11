@@ -416,4 +416,16 @@ e2e("a resize during a turn is heard once the turn ends", async () => {
   await settle();
   script.length = 0;
 });
+
+e2e("a second page opened at another kind of size wakes the agent", async () => {
+  let note = "";
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present()]); });
+  const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  await phone.goto(page.url());
+  await phone.waitForTimeout(2000);
+  await settle();
+  assert.match(note, /from desktop to phone/);
+  await phone.close();
+  script.length = 0;
+});
 });

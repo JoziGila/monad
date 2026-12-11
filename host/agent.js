@@ -48,6 +48,7 @@ const moves = (n) => n > WINDOW && (n - WINDOW) % STEP === 0;          // the wi
 const FOLD = process.env.MONAD_CONTEXT === "fold", KEEP = Number(process.env.MONAD_FOLD_KEEP ?? 1);
 // MONAD_SLEEP=1 (on trial): sleep after MONAD_SLEEP_AFTER quiet minutes (default 20), once at least
 // MONAD_SLEEP_MIN exchanges (default 3) happened since the last sleep. Stays until the lab has judged it.
+const MIND = 2000;         // mind.md's budget in tokens: it rides along with every run, so it stays about a page
 const SLEEP = process.env.MONAD_SLEEP === "1", SLEEP_AFTER = Number(process.env.MONAD_SLEEP_AFTER ?? 20), SLEEP_MIN = Number(process.env.MONAD_SLEEP_MIN ?? 3);
 
 export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
@@ -122,11 +123,12 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     const text = read(world.path("log", "thread.jsonl")), story = text ? text.split("\n") : [];
     const n = story.slice(last.line).filter((l) => /"type":"(say|event)"/.test(l) && !/"deliver":"later"/.test(l)).length;
     if (!always && n < SLEEP_MIN) return false;
-    world.log({ type: "sleep", exchanges: n, from: last.line + 1 });
+    const mind = Math.round(read(world.path("mind.md")).length / 4);       // ~tokens, logged so its growth has a shape
+    world.log({ type: "sleep", exchanges: n, from: last.line + 1, mind });
     writeFileSync(sleepFile, JSON.stringify({ at: Date.now(), line: story.length + 1 }));
     cycle = { ...freshCycle(), sleep: true, trigger: "sleep" };
     onState("sleeping");
-    run(session.sendCustomMessage({ customType: "monad_sleep", content: sleepNote(n, last), display: false }, { deliverAs: "steer", triggerTurn: true }));
+    run(session.sendCustomMessage({ customType: "monad_sleep", content: sleepNote(n, last, mind), display: false }, { deliverAs: "steer", triggerTurn: true }));
     return true;
   };
   // they speak, tap or a wake comes due while it sleeps: the turn becomes theirs
@@ -451,7 +453,7 @@ function meterLine({ started, steps, context, wrote, cost }, window) {
 }
 
 /** What a sleep begins with: why now, where the story since the last one is, and what this time is for. */
-function sleepNote(n, last) {
+function sleepNote(n, last, mind) {
   return [
     `sleep: they've been away a while, and nobody is watching; this time is yours. Since you last ${last.at ? `slept (${new Date(last.at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })})` : "woke into this world"}, ` +
       `${n} exchange${n === 1 ? "" : "s"} happened: log/thread.jsonl from line ${last.line + 1} (log/session.jsonl has every step).`,
@@ -459,7 +461,8 @@ function sleepNote(n, last) {
       "Then distill what would make the next time better. Tools: work you did by hand and will do again becomes a script in bin/. " +
       "Skills: know-how you'd otherwise rediscover (how to get a thing done for them, what a source is good for, what a subject needs) becomes skills/<name>/SKILL.md, " +
       "a name and a description of when to read it in its front matter; skills are listed for you every run and read when they fit. A piece of screen you'll want again goes in screen/local/<name>/, like ui/components/. " +
-      "Mind: correct mind.md where the record says otherwise, fold in what you learned about them, drop what no longer matters; keep it short, it is the first thing you'll see. " +
+      `Mind: mind.md rides along with every run, so it holds only who they are, what they're after and what's open now, about a page (it is ~${mind} tokens; keep it under ${MIND}). ` +
+      "Correct it where the record says otherwise, move lasting know-how out of it into skills, and drop what no longer matters. " +
       "Source: when Monad itself is what fell short (host/, page/, ui/, the prompt), change it and promote. " +
       "Better an improved page than a new one. If you can see what they'll want next, get it ready.",
     "Ground every change in what the log shows. Leave the screen they left as it is and don't present. If they speak, they come first.",

@@ -488,6 +488,7 @@ e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, no
   await settle();
   assert.match(note, /^sleep: .*nobody is watching/);
   assert.match(note, /log\/thread\.jsonl from line 1\b/);
+  assert.match(note, /it is ~\d+ tokens; keep it under 2000/);
   assert.equal(orb, "sleeping");
   assert.equal(app.screen.version, v);
   assert.ok(!app.agent.session.messages.some((m) => m.customType === "monad_nudge" && m.timestamp > Date.now() - 5000));

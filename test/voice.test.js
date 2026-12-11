@@ -205,17 +205,20 @@ test("the quick lane answers side questions and sends anything to show or change
   for (const t of ["Who is the president of Albania?", "how do I boil an egg", "what makes rain"]) assert.ok(!SCREEN_ASK.test(t), t);
 
   const calls = [];
-  const fetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body), auth: init.headers.authorization }); return new Response(JSON.stringify({ output: [{ type: "web_search_call" }, { type: "message", content: [{ type: "output_text", text: "SAY: Bajram Begaj. | president.al" }] }] }), { status: 200 }); };
-  const env = { OPENAI_API_KEY: "sk-test" };
-  assert.deepEqual(await quickTurn({ text: "who is Albania's president now" }, { env, fetch }), { route: "say", say: "Bajram Begaj.", source: "president.al" });
-  assert.equal(calls[0].auth, "Bearer sk-test");
-  assert.deepEqual(calls[0].body.tools, [{ type: "web_search" }]);
-  assert.deepEqual(await quickTurn({ text: "build me a chart" }, { env, fetch }), { route: "screen", task: "build me a chart" });
-  assert.equal(calls.length, 1, "a plain build request needs no model call");
-  assert.deepEqual(await quickTurn({ text: "who won" }, { env: {}, fetch }), { route: "screen", task: "who won" }, "no key: the screen answers");
-  assert.deepEqual(await quickTurn({ text: "who won" }, { env, fetch: async () => { throw new Error("down"); } }), { route: "screen", task: "who won" }, "down: the screen answers");
-  assert.deepEqual(await quickTurn({ text: "who won" }, { env, fetch: async () => new Response("no", { status: 500 }) }), { route: "screen", task: "who won" });
-  await assert.rejects(quickTurn({ text: "  " }, { env, fetch }), /words are required/);
+  const ask = async (q) => { calls.push(q); return "SAY: Bajram Begaj. | president.al"; };
+  assert.deepEqual(await quickTurn({ text: "who is Albania's president now" }, { ask, search: true }), { route: "say", say: "Bajram Begaj.", source: "president.al" });
+  assert.equal(calls[0].text, "who is Albania's president now");
+  assert.match(calls[0].system, /search the web once/);
+  await quickTurn({ text: "who is president now" }, { ask });
+  assert.match(calls[1].system, /cannot look anything up here[\s\S]*reply SCREEN/, "a mind without search never answers current facts from memory");
+  assert.deepEqual(await quickTurn({ text: "build me a chart" }, { ask }), { route: "screen", task: "build me a chart" });
+  assert.equal(calls.length, 2, "a plain build request needs no model call");
+  assert.deepEqual(await quickTurn({ text: "who won" }, { ask: async () => { throw new Error("down"); } }), { route: "screen", task: "who won" }, "down: the screen answers");
+  const hangs = ({ signal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+  const alive = setTimeout(() => {}, 5000);
+  assert.deepEqual(await quickTurn({ text: "who won" }, { ask: hangs, timeout: 50 }), { route: "screen", task: "who won" }, "slow: the screen answers");
+  clearTimeout(alive);
+  await assert.rejects(quickTurn({ text: "  " }, { ask }), /words are required/);
 
   assert.match(quickFor({ say: "Bajram Begaj.", source: "president.al" }), /\(from president\.al\): Bajram Begaj\. .*like it on the screen/);
   assert.ok(acceptsOffer("Yes please") && acceptsOffer("sure") && acceptsOffer("put it up"));

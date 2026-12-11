@@ -68,7 +68,7 @@ async function main() {
 }
 
 /** Start a Monad: a world, its screen, an agent and the page server. */
-export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
+export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime, quick }) {
   const world = openWorld(dir, join(root, "seed"));
   const screen = createScreen(world);
   screen.restore();
@@ -134,7 +134,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         return v;
       }
       case "quick": {        // a spoken side question: answered at once, or routed to the screen
-        const r = await quickTurn(body);
+        const r = await quickTurn(body, quick ?? agent.quick);
         world.log({ type: "quick", route: r.route, chars: String(body.text || "").length, source: r.source || undefined });
         return r;
       }

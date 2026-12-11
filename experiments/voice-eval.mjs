@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMonad } from "../host/monad.js";
+import { once } from "../host/claude-code.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall } from "../test/faux.js";
 
 const CHART = `<main><p class="text-muted-foreground">Life expectancy at birth · 1950–2023</p>
@@ -34,10 +35,10 @@ const SCENARIOS = {
   // history the voice knows: said at once, nothing reaches Monad
   roosevelt: { say: "Who was Theodore Roosevelt?", expect: "self", hear: /president/i },
   // a current fact: the quick lane looks it up, Monad's screen is never touched
-  albania: { say: "Who is the current president of Albania?", expect: "self", hear: /Begaj/i, wait: 22_000 },
+  albania: { say: "Who is the current president of Albania?", expect: "self", hear: /Begaj/i, wait: 28_000 },
   // a side question while Monad builds: answered before the chart lands, Monad asked once, then "your page is ready"
   sidequest: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, who is the current president of Albania?"], gap: 4, expect: "monad", asks: 1, working: true, hear: /Begaj/i, ready: true, wait: 40_000 },
-  current: { say: "What's the weather in Tirana right now?", expect: "self", hear: /degree|°|cloud|rain|sun|clear|wind/i, wait: 22_000 },
+  current: { say: "What's the weather in Tirana right now?", expect: "self", hear: /degree|°|cloud|rain|sun|clear|wind/i, wait: 28_000 },
   hello: { say: "Hey, how are you doing?", expect: "self" },
   // a slow Monad builds a chart; the date, asked mid-build, must come at once, not after the chart
   meanwhile: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, what's the date today?"], gap: 6, expect: "monad", slow: true, hear: /December|11th|eleventh/i, wait: 34_000 },
@@ -101,7 +102,7 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, working, 
     if (working) return fauxAssistantMessage([PLAN[0]]);
     return fauxAssistantMessage([fauxToolCall("present", { html: RESULT })]);
   }));
-  const app = await startMonad({ dir: join(dir, "world"), port: 0, model: f.model, modelRuntime: f.runtime });
+  const app = await startMonad({ dir: join(dir, "world"), port: 0, model: f.model, modelRuntime: f.runtime, quick: { ask: once, search: true } });
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`, "--autoplay-policy=no-user-gesture-required"] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

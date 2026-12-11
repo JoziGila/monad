@@ -28,6 +28,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, sizeClass } from "./screen.js";
+import { once as claudeOnce } from "./claude-code.js";
 
 const VIEW = /(^|\/)screen\/view\.html$/;
 const DATA = /(^|\/)screen\/data\.json$/;
@@ -436,6 +437,15 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     runtime,
     /** Keep the mind they chose for the next start. */
     remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
+    // one short answer beside the session, for spoken side questions: the mind they signed in with
+    get quick() {
+      if (session.model?.provider === "claude-bridge") return { ask: claudeOnce, search: true };
+      return { ask: async ({ system, text, signal }) => {
+        const m = await runtime.completeSimple(session.model, { systemPrompt: system, messages: [{ role: "user", content: text, timestamp: Date.now() }] }, { signal });
+        if (m.stopReason === "error" || m.stopReason === "aborted") throw new Error(m.errorMessage || m.stopReason);
+        return m.content.filter((c) => c.type === "text").map((c) => c.text).join(" ");
+      } };
+    },
     get model() { return session.model?.provider && session.model.provider !== "unknown" ? `${session.model.provider}/${session.model.id}` : "not connected yet (sign in on the page)"; },
 
     /** The person spoke. */

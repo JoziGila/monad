@@ -3,7 +3,7 @@
 
 import { Idiomorph } from "/vendor/idiomorph.js";
 import { createZoom, ZOOMABLE } from "/page/zoom.js";
-import { createReporter } from "/page/report.js";
+import { createReporter, overflow } from "/page/report.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
@@ -36,6 +36,7 @@ function receive(msg) {
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
+    case "proof": return inOrder(() => proof(msg));
   }
 }
 
@@ -305,6 +306,29 @@ function refreshWorldCss() {
     document.head.append(link);
   }
   link.href = `/ui/theme.css?t=${Date.now()}`;
+}
+
+// ---------------------------------------------------------------- proof
+
+// Before a screen is shown, it is laid out here, unseen, on a stage of the same size: if it
+// doesn't fit, it never reaches them, and the agent hears what to fix.
+async function proof({ id, html }) {
+  let found = [];
+  const layer = document.createElement("main");
+  layer.id = "proof";
+  layer.setAttribute("aria-hidden", "true");
+  try {
+    await prepaint(html);
+    layer.append(prepare(html));
+    document.body.append(layer);
+    autoload(layer);
+    const images = [...layer.querySelectorAll("img")].map((i) => i.decode().catch(() => {}));
+    await Promise.race([Promise.all([document.fonts.ready, ready(), ...images]), new Promise((r) => setTimeout(r, 1500))]);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    found = overflow(layer);
+  } catch { found = []; }
+  layer.remove();
+  send({ type: "answer", id, answer: found.map(String) });
 }
 
 // ---------------------------------------------------------------- zoom & reporter

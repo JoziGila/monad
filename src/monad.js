@@ -173,6 +173,9 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
       case "stop":
         agent.stop();
         break;
+      case "answer":
+        screen.answered(msg);
+        break;
       case "render":
         screen.rendered(msg, page);
         resized(page);

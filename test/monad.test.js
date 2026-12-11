@@ -223,25 +223,28 @@ e2e("live JSON updates: a page fetches /ui/stats.json and reacts to monad.on('ch
   assert.equal(faux.state.callCount, calls);
 });
 
-e2e("a screen that doesn't fit reports exact overflow in one round-trip, isn't committed, and nudges the agent to tighten it", async () => {
+e2e("a screen that doesn't fit is never shown: it is laid out unseen first, and the agent hears what to fix", async () => {
   const tall = Array.from({ length: 60 }, (_, i) => `<p>line ${i}</p>`).join("");
   const boxed = `<div class="card h-24"><section>${Array.from({ length: 12 }, (_, i) => `<p>row ${i}</p>`).join("")}</section></div>`;
-  const commitsBefore = app.world.screens().length;
+  const versionBefore = app.screen.version, commitsBefore = app.world.screens().length;
   let nudge = "";
   script.push(() => fauxAssistantMessage([
-    fauxToolCall("write", { path: "ui/overflow.html", content: `<main id="m" class="stack">${boxed}${tall}<button>Dead</button></main>` }),
+    fauxToolCall("write", { path: "ui/overflow.html", content: `<main id="m" class="stack">${boxed}${tall}</main>` }),
     present({ file: "overflow.html" }),
   ]));
-  script.push((ctx) => { nudge = lastInput(ctx); return fauxAssistantMessage([]); });
+  script.push((ctx) => { nudge = lastInput(ctx); return fauxAssistantMessage([present({ file: "overflow.html", html: `<main id="m"><p id="fits">Fits</p><button>Dead</button></main>` })]); });
   await said("too much");
   await settle();
-  const result = toolResults().at(-1);
-  assert.match(result, /^NOT FITTING\./);
-  assert.match(result, /cut off: the screen is \d+px too tall/);
-  assert.match(result, /cut off: div\.card\.h-24 .*hides \d+px of what it holds/);
-  assert.match(result, /1 button has no data-action/);
-  assert.equal(app.world.screens().length, commitsBefore, "overflowing screen is not committed to history");
-  assert.match(nudge, /still cut off/);
+  const [refused, shown] = toolResults().slice(-2);
+  assert.match(refused, /^Not shown: ui\/overflow\.html doesn't fit their/);
+  assert.match(refused, /cut off: the screen is \d+px too tall/);
+  assert.match(refused, /cut off: div\.card\.h-24 .*hides \d+px of what it holds/);
+  assert.match(nudge, /no present ran/);
+  assert.equal(app.screen.version, versionBefore + 1, "the screen that doesn't fit never went out");
+  assert.equal(app.world.screens().length, commitsBefore + 1);
+  assert.equal(await page.evaluate(() => !!document.getElementById("proof")), false);
+  assert.equal(await page.textContent("#fits"), "Fits");          // the one that fits is what they see
+  assert.match(shown, /1 button has no data-action/);
 });
 
 e2e("text is private thought, and a turn that never presents is nudged once", async () => {

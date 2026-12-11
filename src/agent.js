@@ -152,6 +152,19 @@ export async function createAgent({
           throw new Error(`ui/${target} does not exist. Pass html or create ui/${target} first.`);
         }
 
+        // it has to fit before they see it: laid out unseen at their size first
+        const unfit = (await screen.proof(readFileSync(fullPath, "utf8"))).filter((p) => p.startsWith("cut off"));
+        if (unfit.length) {
+          screen.settleStream(id);           // anything already streamed is taken back
+          const { width, height } = screen.viewport;
+          cycle.presentS += (Date.now() - t0) / 1000;
+          return { content: [{ type: "text", text: [
+            `Not shown: ui/${target} doesn't fit their ${sizeClass(screen.viewport)} (${width}×${height} stage), and the stage never scrolls. They still see ui/${screen.file} (v${screen.version}).`,
+            ...unfit,
+            MAKE_FIT,
+          ].join("\n") }], details: { shown: false, file: target, problems: unfit } };
+        }
+
         const whole = !params.at || typeof params.html !== "string";
         const wantLook = whole && Boolean(session?.model?.input?.includes("image"));
         cycle.presented = true;

@@ -30,6 +30,8 @@ export function createScreen(world) {
   let overlay = null;
   let shownClass = null;
   const streams = new Map();          // present call id -> { at, sent, html, timer }
+  const asks = new Map();             // ask id -> resolve
+  let seq = 0;
 
   const readUi = (f) => { try { return readFileSync(world.path("ui", f), "utf8"); } catch { return ""; } };
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
@@ -81,6 +83,21 @@ export function createScreen(world) {
       const report = await Promise.race([slot(version).promise, timeout]);
       return { ...report, problems: [...own, ...(report.problems || [])] };
     },
+
+    /** Ask the person's own page something and wait for its answer, or `none` if there is no
+     *  page or it can't say in time. proof: lay a would-be screen out, unseen: what would be cut off. */
+    ask(type, extra, none, ms) {
+      const page = theirs();
+      if (!page || overlay) return Promise.resolve(none);
+      const id = ++seq;
+      page.send(JSON.stringify({ type, id, ...extra }));
+      return new Promise((resolve) => {
+        asks.set(id, resolve);
+        setTimeout(() => { asks.delete(id); resolve(none); }, ms);
+      });
+    },
+    proof(html) { return this.ask("proof", { html }, [], 3000); },
+    answered({ id, answer }) { asks.get(id)?.(answer); asks.delete(id); },
 
     /** A present is still being written: stream its HTML so far, throttled to ~30fps. */
     stream(id, at, text) {

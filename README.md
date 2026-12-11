@@ -128,6 +128,9 @@ accordingly. Scripts it saves in `bin/` stay, so it gets faster over time.
 - **Reach the world.** `bin/web` searches, reads many pages at once and browses
   in Chromium. MCP servers connect through pi, and the agent calls their tools
   from short scripts, so a large server costs almost no context.
+- **Talk.** Press the mic in the dock and speak. OpenAI's GPT-Live answers you
+  at once and hands real work to Monad, then tells you in a sentence what landed
+  on the screen. Say "stop" to stop it.
 - **Look the part.** shadcn/ui in plain HTML through Basecoat, live Tailwind,
   Geist and Lucide, in light and dark. Charts, tables, stats and timelines ship
   as optional components the agent can use, fork or ignore.
@@ -166,6 +169,19 @@ A server that signs in with OAuth needs one login:
 `PI_CODING_AGENT_DIR=~/.monad/keys/pi npx pi mcp login <server>`. Add
 `"exposure": "direct"` to a server to hand its tools to the agent as plain
 tools instead.
+
+**Voice** uses OpenAI's [GPT-Live](https://developers.openai.com/api/docs/guides/live)
+(`gpt-live-1.1`) and needs an API key with billing, since no subscription covers
+realtime voice. Monad itself keeps your sign-in:
+
+```sh
+echo "OPENAI_API_KEY=sk-..." >> ~/.monad/keys/env
+```
+
+The key stays in the host; the page only trades its WebRTC offer for an answer
+at `/api/voice`. GPT-Live bills by the minute while the mic is on, and the page
+closes the conversation after three quiet minutes. `MONAD_VOICE` picks a voice
+(such as `meridian` or `halo`), `MONAD_VOICE_MODEL` another model.
 
 <details>
 <summary><strong>Flags and keys</strong></summary>

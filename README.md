@@ -6,6 +6,7 @@
 You talk. It keeps one living screen.</p>
 
 <p>
+<a href="https://jozigila.github.io/monad/">Website</a> ·
 <a href="#quick-start">Quick start</a> ·
 <a href="#how-it-works">How it works</a> ·
 <a href="#what-it-can-do">What it can do</a> ·

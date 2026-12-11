@@ -297,8 +297,10 @@ e2e("the draft stays private until present, which shows it whole and returns wha
   assert.equal(log().at(-1).type, "screen");
 });
 
-e2e("pieces are files to find with the shell, not a list in the prompt, and present can set a wake-up", async () => {
-  script.push(() => {
+e2e("pieces are offered as skills, and present can set a wake-up", async () => {
+  let prompt = "";
+  script.push((ctx) => {
+    prompt = JSON.stringify(ctx);
     return fauxAssistantMessage([
       fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Timer set</h1></main>` }),
       present({ wake_in_minutes: 30, why: "see if the tea is ready" }),
@@ -307,9 +309,8 @@ e2e("pieces are files to find with the shell, not a list in the prompt, and pres
   await said("remind me about the tea");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Timer set");
   await settle();
-  const system = app.agent.session.agent.state.systemPrompt;
-  assert.doesNotMatch(system, /available_skills|SKILL\.md</);
-  assert.match(system, /ui\/README\.md/);
+  assert.match(prompt, /m-chart\/SKILL\.md/);
+  assert.match(prompt, /shadcn\/SKILL\.md/);
   assert.ok(existsSync(app.world.path(".monad", "wake.json")));
   await page.waitForFunction(() => /back/.test(document.querySelector("#status")?.textContent || ""));
 

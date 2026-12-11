@@ -376,7 +376,7 @@ function autoload(root = stage) {
     if (!tag.startsWith("m-") || loading.has(tag) || customElements.get(tag)) continue;
     loading.add(tag);
     import(`/components/${tag}.js`).catch(() => {
-      problems.push(`<${tag}> is not a component. ls ui/components for the ready ones, or write screen/local/${tag}/${tag}.js.`);
+      problems.push(`<${tag}> is not a component. See the skills list, or write screen/local/${tag}/${tag}.js.`);
       report();
     });
   }

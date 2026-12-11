@@ -10,8 +10,8 @@
 //             and never reaches the person. A turn that ends without presenting is nudged once.
 //   meter     every step ends with one line of what the turn has cost so far: seconds, steps,
 //             context size, money. Nothing is decided for the agent; it just sees the bill.
-//   context   built for the prompt cache: the system prompt is only AGENTS.md, static (pieces
-//             are files in ui/ the agent finds with its shell, as FreeHand would have it); each run appends a short note of now (time, stage, mind.md
+//   context   built for the prompt cache: the system prompt holds only what rarely changes
+//             (AGENTS.md, pieces); each run appends a short note of now (time, stage, mind.md
 //             when it changed); the window and the stubs for past screens move in steps, so
 //             between steps every request extends the last one and is read back from cache.
 //             Compaction keeps the agent's own mind.md instead of a summary
@@ -20,7 +20,7 @@ import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync 
 import { delimiter, join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
-  createMcpExtension, createCodemodeExtension,
+  formatSkillsForPrompt, loadSkillsFromDir, createMcpExtension, createCodemodeExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, sizeClass } from "./screen.js";
@@ -44,6 +44,15 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
   // change reaches it through a handover
   const prompt = () => read(join(here, "..", "AGENTS.md"));
+
+  // pieces are pi skills, rescanned every run: Monad's own and the agent's own in screen/local/;
+  // by name, the agent's wins
+  const skills = () => {
+    const byName = new Map();
+    for (const dir of [join(here, "..", "ui"), world.path("screen", "local")])
+      if (existsSync(dir)) for (const skill of loadSkillsFromDir({ dir, source: "world" }).skills) byName.set(skill.name, skill);
+    return formatSkillsForPrompt([...byName.values()], "read").trim();
+  };
 
   // each run begins with a note of now, added to the story so the cached prefix holds:
   // the time and stage, and mind.md whenever it changed or the window is about to drop the last copy
@@ -96,6 +105,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
       const sections = e.systemPromptOptions.sections;
       if (bridged()) sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
+      sections.skills = skills();
       return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
@@ -104,16 +114,19 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       name: "present",
       label: "Present",
       description:
-        "Speak: show the person a screen. html becomes the whole screen, or with at the inside of the element with that id; " +
-        "it streams to them as you write. Without html, screen/view.html (your draft) is shown. A screen that doesn't fit " +
-        "their window isn't shown; you hear what to fix. Returns what they now see, with a picture.",
+        "Show the person your screen. With html, it becomes the screen (or, with at, the inside of the element with that id) and " +
+        "streams onto their screen as you write it, each element appearing once it's whole. Without html, it shows " +
+        "screen/view.html as it is now, your private draft. Either way view.html then holds what they see. " +
+        "A screen that doesn't fit their window isn't shown; you hear what to fix. " +
+        "Returns what they now see: a picture of their screen, and anything broken. " +
+        "Present again to refine or to fill in more. Optionally ask to be woken later, without them asking.",
       promptSnippet: "Speak: show the person a screen, or fill one part of it, and see what they see",
       executionMode: "sequential",   // a write in the same batch lands first
       parameters: Type.Object({
-        at: Type.Optional(Type.String({ description: "Id of the element to fill; leave out for the whole screen." })),
-        html: Type.Optional(Type.String({ description: "The HTML." })),
-        wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Wake yourself after this many minutes." })),
-        why: Type.Optional(Type.String({ description: "What to do then, for future you." })),
+        at: Type.Optional(Type.String({ description: "The id of an element on the screen to fill with html, leaving the rest as it is. Leave out for the whole screen." })),
+        html: Type.Optional(Type.String({ description: "The HTML to show. It streams to them while you write it." })),
+        wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Come back to this after so many minutes: a countdown ending, a price to recheck, a nudge you promised." })),
+        why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(id, params) {
         const t0 = Date.now();

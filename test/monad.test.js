@@ -226,17 +226,33 @@ e2e("text is private thought: it is logged, and a turn that never presents is nu
   assert.equal(log().filter((e) => e.type === "thought").at(-1).text, "Here is the answer in prose.");
 });
 
-e2e("old copies of the screen shrink to stubs in the model's context", async () => {
-  let ctxSeen;
-  script.push((ctx) => { ctxSeen = ctx; return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Latest</h1></main>` }), present()]); });
-  await said("again");
-  await settle();
-  const writes = ctxSeen.messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((c) => c.type === "toolCall" && c.name === "write" && /view\.html$/.test(c.arguments.path));
+e2e("the model's context only grows between steps, so the prompt cache holds; at a step, old copies of the screen shrink to stubs", async () => {
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    script.push((ctx) => { seen.push(structuredClone(ctx)); return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Draft ${i}</h1></main>` }), present()]); });
+    await said(`draft ${i}`);
+    await settle();
+  }
+  const story = (ctx) => ctx.messages.filter((m) => m.role !== "system");
+  const prompt = (ctx) => JSON.stringify([ctx.systemPrompt, ctx.messages.filter((m) => m.role === "system")]);
+  const steps = [];
+  for (let i = 1; i < seen.length; i++) {
+    const [before, after] = [story(seen[i - 1]), story(seen[i])];
+    assert.equal(prompt(seen[i]), prompt(seen[i - 1]), "the system prompt never changes between runs");
+    assert.match(JSON.stringify(after.at(-2)), /Now: .*They see screen v\d+/, "a note of now comes just before their words");
+    assert.match(JSON.stringify(after.at(-1)), new RegExp(`draft ${i}`));
+    if (JSON.stringify(after.slice(0, before.length)) !== JSON.stringify(before)) steps.push(i);   // anything but an append
+  }
+  assert.equal(steps.length, 1, "four runs in a row change the history once, at the step");
+  const ctx = seen[steps[0]];
+  const writes = ctx.messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((c) => c.type === "toolCall" && c.name === "write" && /view\.html$/.test(c.arguments.path));
   assert.ok(writes.length >= 3);
   assert.ok(writes.slice(0, -1).every((c) => c.arguments.content.startsWith("[an earlier draft")));
   assert.ok(!writes.at(-1).arguments.content.startsWith("[an earlier draft"));
-  const pictures = ctxSeen.messages.filter((m) => m.role === "toolResult" && m.toolName === "present" && m.content.some((c) => c.type === "image"));
+  const pictures = ctx.messages.filter((m) => m.role === "toolResult" && m.toolName === "present" && m.content.some((c) => c.type === "image"));
   assert.ok(pictures.length <= 1);   // only the latest look costs tokens
+  const turn = readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "turn").at(-1);
+  assert.deepEqual(Object.keys(turn.input), ["fresh", "cacheRead", "cacheWrite"]);   // what each turn read from cache, for the lab
 });
 
 e2e("tapping a card with detail opens it in place without waking the agent", async () => {

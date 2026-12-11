@@ -10,8 +10,11 @@
 //             and never reaches the person. A turn that ends without presenting is nudged once.
 //   meter     every step ends with one line of what the turn has cost so far: seconds, steps,
 //             context size, money. Nothing is decided for the agent; it just sees the bill.
-//   context   past copies of the screen and past pictures shrink to stubs, only recent
-//             exchanges stay, and compaction keeps the agent's own mind.md instead of a summary
+//   context   built for the prompt cache: the system prompt holds only what rarely changes
+//             (AGENTS.md, pieces); each run appends a short note of now (time, stage, mind.md
+//             when it changed); the window and the stubs for past screens move in steps, so
+//             between steps every request extends the last one and is read back from cache.
+//             Compaction keeps the agent's own mind.md instead of a summary
 
 import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -25,6 +28,7 @@ import { fillById, sizeClass } from "./screen.js";
 const VIEW = /(^|\/)screen\/view\.html$/;
 const DATA = /(^|\/)screen\/data\.json$/;
 const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
+const STEP = 4;            // the window and the stubs move every few exchanges, not every one
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const NUDGE = "Nothing reached them this turn: your words are private, and no present ran. $present is available; if the screen should change, call it now. If not, you can stop.";
 // Through the Claude bridge, Claude Code sees every tool under an MCP prefix, so "present" in the
@@ -33,6 +37,8 @@ const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
 const CUT = "v$v is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
+const starts = (messages) => messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
+const moves = (n) => n > WINDOW && (n - WINDOW) % STEP === 0;          // the window's front moves on this exchange
 
 export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
@@ -48,24 +54,32 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     return formatSkillsForPrompt([...byName.values()], "read").trim();
   };
 
-  // working memory, with how fresh it is, so the agent can judge when it's due a rewrite
-  const mind = () => {
+  // each run begins with a note of now, added to the story so the cached prefix holds:
+  // the time and stage, and mind.md whenever it changed or the window is about to drop the last copy
+  let lastMind;
+  const now = () => {
+    const { width, height, scheme = "dark" } = screen.viewport;
+    const lines = [`Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
+      `They see screen v${screen.version} on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.`];
     const text = read(world.path("mind.md"));
-    if (!text) return "(empty: write mind.md)";
-    let age = "";
-    try {
-      const t = statSync(world.path("mind.md")).mtimeMs;
-      const since = world.lastLines(400).filter((e) => (e.type === "say" || e.type === "event") && Date.parse(e.at) > t).length;
-      age = `\n\n(mind.md last changed ${clock(t)}, ${since} exchange${since === 1 ? "" : "s"} ago)`;
-    } catch {}
-    return text + age;
+    const n = starts(session?.messages ?? []).length + 1;
+    if (text !== lastMind || moves(n)) {
+      lastMind = text;
+      lines.push(`Your mind.md:\n${text || "(empty: write mind.md)"}`);
+      if (moves(n)) lines.push("Older exchanges have left your context; log/thread.jsonl keeps them.");
+    } else {
+      let since = 0, t = 0;
+      try { t = statSync(world.path("mind.md")).mtimeMs; since = world.lastLines(400).filter((e) => (e.type === "say" || e.type === "event") && Date.parse(e.at) > t).length; } catch {}
+      lines.push(`mind.md is as above, last changed ${clock(t)}, ${since} exchange${since === 1 ? "" : "s"} ago.`);
+    }
+    return lines.join("\n\n");
   };
 
   let cycle = freshCycle();
   const meter = () => meterLine(cycle, session?.model?.contextWindow);
   const bridged = () => session?.model?.provider === BRIDGED;
   const toolName = (name) => (bridged() ? PREFIX + name : name);
-  function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
+  function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, fresh: 0, read: 0, cached: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
   for (const bin of [join(here, "..", "bin"), world.path("bin")])     // the world's own copy first
@@ -89,16 +103,10 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     pi.on("before_agent_start", (e) => {
       // every run thinks at Monad's level, whatever level a model switch brought with it
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
-      const { width, height, scheme = "dark" } = screen.viewport;
       const sections = e.systemPromptOptions.sections;
-      sections.world =
-        `Stage: ${width}×${height} px, a ${sizeClass(screen.viewport)}, in ${scheme} mode. ` +
-        `Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
-        `They see screen v${screen.version}.` +
-        (bridged() ? `\nYour tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).` : "");
-      sections.mind = mind();
-      sections.recent = world.lastLines(14).map(line).join("\n") || "(nothing yet)";
+      if (bridged()) sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       sections.skills = skills();
+      return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
     // speech: the one way anything reaches the person
@@ -209,7 +217,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
       cycle.tools += cycle.waiting;
       const u = m.usage;
-      if (u) { cycle.cost += u.cost?.total || 0; cycle.wrote += u.output || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
+      if (u) { cycle.cost += u.cost?.total || 0; cycle.wrote += u.output || 0; cycle.fresh += u.input || 0; cycle.read += u.cacheRead || 0; cycle.cached += u.cacheWrite || 0; cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0); }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) { world.log({ type: "thought", text: text.slice(0, 4000) }); onThought(text); }
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length")
@@ -235,7 +243,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     pi.on("agent_settled", () => {
       world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
       // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
-      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, wrote: cycle.wrote, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel });
+      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, wrote: cycle.wrote, input: { fresh: cycle.fresh, cacheRead: cycle.read, cacheWrite: cycle.cached }, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel });
       cycle = freshCycle();
       onState("idle", wake);
     });
@@ -243,19 +251,19 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     // compaction keeps what the agent chose to remember, not a third party's summary
     pi.on("session_before_compact", (e) => ({
       compaction: {
-        summary: `Your working memory (mind.md) when the transcript was compacted:\n\n${mind()}\n\nThe story just before:\n${world.lastLines(30).map(line).join("\n")}`,
+        summary: `Your working memory (mind.md) when the transcript was compacted:\n\n${read(world.path("mind.md")) || "(empty)"}\n\nThe story just before:\n${world.lastLines(30).map(line).join("\n")}`,
         firstKeptEntryId: e.preparation.firstKeptEntryId,
         tokensBefore: e.preparation.tokensBefore,
       },
     }));
 
-    // context: only the current draft and the latest picture cost tokens. Earlier ones shrink to
-    // stubs, but only before the current run: the prompt cache breaks at a run's start anyway,
-    // so within a run the history stays byte-stable and every step reads it from cache.
+    // context: only the last WINDOW to WINDOW+STEP exchanges stay, and before the latest step only
+    // the last draft and picture stay whole; earlier ones shrink to stubs. Both move every STEP
+    // exchanges, together, so between steps the history is byte-stable and is read from cache.
     pi.on("context", (e) => {
-      const starts = e.messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
-      const run = starts.at(-1) ?? 0;
-      const cut = starts.length > WINDOW ? starts[starts.length - WINDOW] : 0;   // keep the last few exchanges, cut where one begins
+      const at = starts(e.messages), k = at.length;
+      const run = at[Math.max(0, Math.floor(k / STEP) * STEP - 1)] ?? 0;          // stale copies before here shrink
+      const cut = k > WINDOW ? at[Math.floor((k - WINDOW) / STEP) * STEP] : 0;   // keep the last few exchanges, cut where one begins
       const calls = [];
       let lastLook = null;
       e.messages.forEach((m, i) => {
@@ -263,31 +271,33 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
           if (c.type !== "toolCall") continue;
           if ((VIEW.test(c.arguments?.path || "") && ["write", "read"].includes(c.name)) || (c.name === "present" && typeof c.arguments?.html === "string")) calls.push([c, i]);
         }
-        if (m.role === "toolResult" && m.toolName === "present" && m.content?.some((c) => c.type === "image")) lastLook = m;
+        if (i < run && m.role === "toolResult" && m.toolName === "present" && m.content?.some((c) => c.type === "image")) lastLook = m;
       });
-      const stale = new Set(calls.slice(0, -1).filter(([, i]) => i < run).map(([c]) => c));
+      const stale = new Set(calls.filter(([, i]) => i < run).slice(0, -1).map(([c]) => c));   // the last one before it stays whole
       const staleIds = new Set([...stale].map((c) => c.id));
-      let n = 0;
       const shrink = (c) => c.name === "present"
         ? { ...c, arguments: { ...c.arguments, html: `[earlier screen html, ${c.arguments.html.length} chars; superseded, see screen/view.html]` } }
         : { ...c, arguments: { ...c.arguments, content: `[an earlier draft, ${c.arguments.content?.length ?? 0} chars; superseded, see screen/view.html]` } };
       const messages = e.messages.map((m, i) => {
         if (i >= run) return m;
         if (m.role === "assistant" && m.content?.some((c) => stale.has(c) && (c.name === "write" || c.name === "present"))) {
-          n++;
           return { ...m, content: m.content.map((c) => stale.has(c) && (c.name === "write" || c.name === "present") ? shrink(c) : c) };
         }
         if (m.role === "toolResult" && staleIds.has(m.toolCallId) && m.toolName === "read") {
-          n++;
           return { ...m, content: [{ type: "text", text: "[an earlier read of the draft; superseded, see screen/view.html]" }] };
         }
         if (m.role === "toolResult" && m.toolName === "present" && m !== lastLook && m.content?.some((c) => c.type === "image")) {
-          n++;
           return { ...m, content: [...m.content.filter((c) => c.type !== "image"), { type: "text", text: "[picture of an earlier version]" }] };
         }
         return m;
       });
-      return n || cut ? { messages: messages.slice(cut) } : undefined;
+      // each run's note of now goes just before what began it, so their words stay last
+      const story = [];
+      for (const m of messages.slice(cut)) {
+        if (m.customType === "monad_now") story.splice(story.findLastIndex((x) => x.role === "user" || STARTS.has(x.customType)), 0, m);
+        else story.push(m);
+      }
+      return { messages: story };
     });
   };
 

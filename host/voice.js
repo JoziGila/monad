@@ -86,4 +86,4 @@ export async function startVoice({ sdp }, { env = process.env, fetch = globalThi
 }
 
 /** How a spoken message reaches the agent: the words, and what being heard asks of it. */
-export const spokenNote = "(They said this aloud and hear you through their voice. Put the one thing they should hear in a single short <m-say> line on the screen; it is read to them.)";
+export const spokenNote = "(They said this aloud. Answer on the screen exactly as fully as if they had typed it: speaking is not a reason to show less. Also add one short <m-say> line, the gist for the ear, which their voice reads to them.)";

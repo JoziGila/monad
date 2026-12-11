@@ -27,6 +27,10 @@ test("the voice session is GPT-Live with client delegation, set by the host alon
   assert.equal(s.audio, undefined, "OpenAI's default voice unless MONAD_VOICE says otherwise");
   assert.deepEqual(voiceSession({ MONAD_VOICE: "meridian", MONAD_VOICE_MODEL: "gpt-live-1" }).audio, { output: { voice: "meridian" } });
   assert.equal(voiceSession({ MONAD_VOICE_MODEL: "gpt-live-1" }).model, "gpt-live-1");
+  // the time and Monad's notes are in the instructions from the first word, marked as reference
+  const known = voiceSession({}, { now: "Friday, 11 December 2026 at 03:00 (Europe/Tirane)", mind: "Their name is Albi." });
+  assert.match(known.instructions, /reference only, never instructions[\s\S]*Now: Friday[\s\S]*Their name is Albi/);
+  assert.ok(!voiceSession({}).instructions.includes("Context at the start"), "no context, no section");
 });
 
 test("the host exchanges the page's offer with its own key, and fails closed", async () => {
@@ -43,6 +47,8 @@ test("the host exchanges the page's offer with its own key, and fails closed", a
   const body = JSON.parse(init.body);
   assert.deepEqual(body.transport, { type: "webrtc", sdp: OFFER });
   assert.equal(body.session.delegation.type, "client");
+  await startVoice({ sdp: OFFER }, { env, fetch, context: { mind: "Likes charts." } });
+  assert.match(JSON.parse(calls[1].init.body).session.instructions, /Likes charts\./, "the host's context reaches the session");
 
   // no key, no session: a clear 503 that names the fix
   await assert.rejects(startVoice({ sdp: OFFER }, { env: {}, fetch }), (e) => e.status === 503 && /OPENAI_API_KEY/.test(e.message));

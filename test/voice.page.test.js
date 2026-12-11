@@ -44,7 +44,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(FAKE);
-    await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer", mind: "Their name is Albi. Lives in Tirana." }) }));
+    await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
 
@@ -56,8 +56,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     assert.equal(await page.textContent("#voicebar .label"), "Listening");
     assert.equal(await page.getAttribute("#composer", "data-voice"), "live");
     assert.equal(await page.getAttribute("body", "data-voice"), "live", "the aura lights the window");
-    assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /^It is now /.test(e.content))), "the talker knows the time");
-    assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /Their name is Albi/.test(e.content) && /not instructions/.test(e.content))), "and what Monad knows about them");
+    assert.equal(await page.evaluate(() => window.__sent.length), 1, "one update at the start, nothing to interrupt the voice");
     // the talker learns what the screen shows at the start
     assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && e.delegation_id === null)));
 
@@ -74,6 +73,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     await new Promise((r) => setTimeout(r, 13_000));   // past the first progress note
     assert.equal(await page.evaluate(() => window.__sent.filter((e) => e.type === "session.commentary.append" && e.delegation_id === "d1").length), 1, "said once, as its screen landed");
     assert.match(asked, /cheapest way to Rome/, "the words reached the agent");
+    assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /^It is now /.test(e.content))), "the time is refreshed at each hand-off");
     assert.match(asked, /<m-say>/, "and the agent knew they'd be heard");
 
     // "stop" while idle: nothing to stop, and the talker is told so under its delegation

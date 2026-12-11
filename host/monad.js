@@ -124,12 +124,13 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
       }
       case "history": return history();
       case "voice": {        // the page's WebRTC offer, answered by GPT-Live with the host's key
-        const v = await startVoice(body);
-        world.log({ type: "voice", session: v.session });
-        // what Monad knows about them (mind.md), so the voice greets them by name and keeps context
+        // what Monad knows about them (mind.md) and the time, so the voice knows them from its first word
         let mind = "";
-        try { mind = readFileSync(world.path("mind.md"), "utf8").trim().slice(0, 4000); } catch {}
-        return { ...v, mind };
+        try { mind = readFileSync(world.path("mind.md"), "utf8").trim().slice(0, 6000); } catch {}
+        const now = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" }) + ` (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+        const v = await startVoice(body, { context: { now, mind } });
+        world.log({ type: "voice", session: v.session });
+        return v;
       }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // screen: small helpers for the screen. Talks to the Monad host. (Showing it is `present`.)
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const HELP = `screen: helpers for your screen (present is how you show it)
   screen patch <id>    replace the element with that id in the draft view.html with HTML from stdin
   screen size          the stage size in px, and light or dark
-  screen history       every presented version: time and git commit (git show <commit>:screen/view.html)`;
+  screen history       every presented version: time and commit (git --git-dir=.monad/history show <commit>:screen/view.html)`;
 
-const world = join(__dirname, "..");
+const world = join(import.meta.dirname, "..");
 let host;
 try { host = JSON.parse(readFileSync(join(world, ".monad", "host.json"), "utf8")).url; }
 catch { console.error("screen: Monad is not running"); process.exit(1); }

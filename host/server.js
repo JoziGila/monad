@@ -1,4 +1,4 @@
-// One HTTP server: the page, Monad's ui/ (or the world's copy), screen/ assets, one WebSocket,
+// One HTTP server: the page, Monad's ui/, screen/ assets, one WebSocket,
 // and a tiny local API for bin/screen. Bound to localhost only.
 
 import { createServer } from "node:http";
@@ -60,14 +60,11 @@ export function createHost({ root, world, screen, api, onPage }) {
       res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }).end(svg);
       return;
     }
-    if (p.startsWith("/ui/")) {           // the world's copy if it made one, else Monad's own
-      const rel = p.slice(4), own = inside(world.path("ui"), rel);
-      return file(res, own && existsSync(own) ? own : inside(join(root, "world", "ui"), rel));
-    }
+    if (p.startsWith("/ui/")) return file(res, inside(join(root, "ui"), p.slice(4)));
     const comp = /^\/components\/(m-[a-z0-9-]+)\.js$/.exec(p);
-    if (comp) {
-      const n = comp[1], at = [["screen", "local", n, `${n}.js`], ["screen", "local", `${n}.js`], ["ui", "components", n, `${n}.js`]];
-      return file(res, [...at.map((parts) => world.path(...parts)), join(root, "world", ...at[2])].find(existsSync));
+    if (comp) {                           // the agent's own in screen/local/ first, then Monad's
+      const n = comp[1];
+      return file(res, [world.path("screen", "local", n, `${n}.js`), world.path("screen", "local", `${n}.js`), join(root, "ui", "components", n, `${n}.js`)].find(existsSync));
     }
     for (const [prefix, base] of mounts) {
       if (p.startsWith(prefix)) return file(res, inside(base, p.slice(prefix.length)), prefix === "/fonts/" ? "max-age=86400" : "no-cache");

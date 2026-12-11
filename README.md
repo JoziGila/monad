@@ -58,7 +58,8 @@ npm start
 ```
 
 Your browser opens at `127.0.0.1:4747`. Choose a model, sign in on the page,
-and say something. There is no terminal setup.
+and say something. There is no terminal setup. The clone you just made is the
+agent's world, its own code included.
 
 > [!WARNING]
 > The agent runs a real shell on your machine, as you. There is no sandbox yet.
@@ -76,17 +77,30 @@ without a flash. The tool hands back a picture of exactly what you now see, so
 the agent can look and refine. Plain text never reaches you (`Alt T` reveals
 it, faintly).
 
-**Everything is a file.** Memory, history and the screen itself are files the
-agent already knows how to read, edit, grep and commit.
+**Everything is a file, and the world is the repo.** Your clone holds Monad's
+code and the agent's life side by side. The agent can change any of it.
 
 ```
-~/.monad/world/
-  AGENTS.md      the prompt, yours to read and edit
-  mind.md        working memory the agent keeps for itself
-  screen/        view.html, the screen; data.json, its live values
-  bin/           the agent's own commands: web, screen, and what it adds
-  log/           the append-only story of your words, taps and screens
+monad/
+  AGENTS.md      the prompt
+  host/ page/ ui/  Monad's own code: the agent's to improve
+  bin/           the agent's commands: web, screen, promote, and what it adds
+  checks/        the floor every new version must pass
+  boot.js        runs the version tagged live
+  mind.md        working memory           ┐
+  screen/        the screen and its data  │ this machine only, never
+  log/           the append-only story    │ committed; every screen is
+  .monad/        sessions, history        ┘ a commit in .monad/history
+~/.monad/keys/   logins and secrets, outside the clone
 ```
+
+**It changes itself, safely.** `npm start` runs `boot.js`, which runs the
+commit tagged `live`, never the working tree. The agent edits its own code like
+any file and runs `promote "why"`. The running version checks that commit with
+its own `checks/` (never the candidate's), on a scripted model in a throwaway
+world. If it passes, the new version takes over when the turn ends; if it
+crashes in its first five minutes, the last live one comes back and the log
+says why. After five quiet minutes it becomes `live`.
 
 **A shell and a meter.** After Microsoft's FreeHand: a few tools, a prompt that
 describes a world instead of listing rules, and one line after every step.
@@ -184,7 +198,9 @@ as plain tools instead of through scripts.
 | --- | --- |
 | [`host/`](host/) | the Node process: embeds pi, keeps the log, serves the page |
 | [`page/`](page/) | the browser runtime: stream, morph, bind, fit, emit |
-| [`world/`](world/) | the template each world starts from |
+| [`ui/`](ui/) | styles, components and the shadcn reference the agent builds with |
+| [`checks/`](checks/) | the floor a new version must pass to take over |
+| [`seed/`](seed/) | the first screen and an empty mind for a new world |
 | [`docs/`](docs/architecture.md) | architecture |
 
 `npm test` runs the suite against pi's scripted model. It needs Playwright and Chromium.

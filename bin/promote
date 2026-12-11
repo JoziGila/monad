@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// promote "why": commit your changes to Monad itself (this folder is Monad's own code) and ask the
+// running version to take them up. It checks the commit with its own checks first; you hear why
+// if it doesn't pass, and the person sees nothing. A commit that passes takes over when your turn
+// ends. Your screen, mind.md and log are never part of a commit.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const world = join(import.meta.dirname, "..");
+const git = (...a) => execFileSync("git", a, { cwd: world, encoding: "utf8" }).trim();
+const why = process.argv.slice(2).join(" ").trim();
+if (git("status", "--porcelain")) {
+  if (!why) { console.error('promote "what changed and why"'); process.exit(1); }
+  git("add", "-A");
+  git("commit", "-q", "-m", why);
+}
+const sha = git("rev-parse", "HEAD");
+const host = JSON.parse(readFileSync(join(world, ".monad", "host.json"), "utf8")).url;
+console.log(`checking ${sha.slice(0, 7)}…`);
+fetch(`${host}/api/promote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sha }) })
+  .then((r) => r.json())
+  .then((out) => {
+    if (out.error) { console.error(out.error); process.exit(1); }
+    console.log(out.ok ? out.note : `Not taken: the checks failed.\n${out.why}`);
+    process.exit(out.ok ? 0 : 1);
+  });

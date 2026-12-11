@@ -4,7 +4,8 @@
 //   monad [--dir path] [--port 4747] [--model provider/id] [--thinking low] [--extension path] [--no-open]
 //   monad login <provider> [--api-key]
 //
-// The world defaults to ~/.monad/world and is created from the template on first run.
+// The world is this clone: run `node boot.js` in it to run the live version with handovers,
+// or this file directly to run the working tree as it is.
 
 import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -20,6 +21,7 @@ import { createAgent } from "./agent.js";
 import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
+import { promote } from "./handover.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -50,7 +52,7 @@ async function main() {
   const thinking = values.thinking || process.env.MONAD_THINKING || "low";
   const extensions = values.extension || [];
   const open = !values["no-open"] && process.stdout.isTTY;
-  const dir = resolve(values.dir || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
+  const dir = resolve(values.dir || process.env.MONAD_WORLD || root);
   // logins and secrets live in ~/.monad/keys, never in the world: keys/env (TAVILY_API_KEY and the
   // like), and pi's own folder keys/pi (model logins, mcp.json, MCP sign-ins)
   const keys = resolve(process.env.MONAD_KEYS || join(homedir(), ".monad", "keys"));
@@ -66,18 +68,20 @@ async function main() {
 
 /** Start a Monad: a world, its screen, an agent and the page server. */
 export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
-  const world = openWorld(dir, join(root, "world"));
+  const world = openWorld(dir, join(root, "seed"));
   const screen = createScreen(world);
   screen.restore();
 
-  let state = "idle", since = 0, wake = null, missed = false, recheck = () => {};
+  let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, idle = [];
   const setState = (next, nextWake = null) => {
     const at = nextWake?.at ?? null;
     if (next === state && at === (wake?.at ?? null)) return;
     state = next; since = next === "working" ? Date.now() : 0; wake = next === "idle" && at ? { at } : null;
     screen.broadcast({ type: "state", state, since, wake });
     if (state === "idle" && missed) { missed = false; recheck(); }   // a resize that came mid-turn
+    if (state === "idle") for (const fn of idle.splice(0)) fn();
   };
+  const whenIdle = (fn) => (state === "idle" ? fn() : idle.push(fn));
   const notice = ({ level, text }) => { screen.broadcast({ type: "notice", level, text }); if (level === "error") console.error(`  ! ${text}`); };
 
   let agent, connect, waiting = null;   // waiting: what the person said before a model was connected
@@ -117,6 +121,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         return { ok: true };
       }
       case "history": return history();
+      case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);
     }
   };
@@ -218,7 +223,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   // Live parts, whoever writes them (a background script counts): data.json values,
   // styles and pieces. view.html is the draft and waits for present.
   let timer;
-  const watcher = watch([world.path("screen"), world.path("ui")], { ignoreInitial: true, awaitWriteFinish: false }).on("all", (_, path) => {
+  const watcher = watch(world.path("screen"), { ignoreInitial: true, awaitWriteFinish: false }).on("all", (_, path) => {
     if (/\.css$/.test(path)) return screen.broadcast({ type: "css" });
     if (/\.js$/.test(path)) return screen.broadcast({ type: "reload" });
     if (/data\.json$/.test(path)) { clearTimeout(timer); timer = setTimeout(() => screen.syncData(), 30); }
@@ -228,11 +233,12 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".monad", "host.json"), JSON.stringify({ url, pid: process.pid }));
 
-  return {
+  const self = {
     url, world, screen, agent,
     get model() { return agent.model; },
     async close() { await agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
   };
+  return self;
 }
 
 function safe(text) { try { return JSON.parse(text || "{}"); } catch { return {}; } }

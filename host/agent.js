@@ -35,14 +35,15 @@ const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 
 export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
-  // the prompt is a file in the world (AGENTS.md): readable, forkable, and the agent's to refine
-  const prompt = () => read(world.path("AGENTS.md")) || read(join(here, "..", "world", "AGENTS.md"));
+  // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
+  // change reaches it through a handover
+  const prompt = () => read(join(here, "..", "AGENTS.md"));
 
-  // pieces are pi skills, rescanned every run: Monad's own (served from the app), one per MCP
-  // server, any the world copied to change, and the agent's own in screen/local/; by name, the nearer one wins
+  // pieces are pi skills, rescanned every run: Monad's own and the agent's own in screen/local/;
+  // by name, the agent's wins
   const skills = () => {
     const byName = new Map();
-    for (const dir of [join(here, "..", "world", "ui"), world.path("ui"), world.path("screen", "local")])
+    for (const dir of [join(here, "..", "ui"), world.path("screen", "local")])
       if (existsSync(dir)) for (const skill of loadSkillsFromDir({ dir, source: "world" }).skills) byName.set(skill.name, skill);
     return formatSkillsForPrompt([...byName.values()], "read").trim();
   };
@@ -67,8 +68,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
-  const bin = world.path("bin");
-  if (!(process.env.PATH || "").split(delimiter).includes(bin)) process.env.PATH = [bin, process.env.PATH].filter(Boolean).join(delimiter);
+  for (const bin of [join(here, "..", "bin"), world.path("bin")])     // the world's own copy first
+    if (!(process.env.PATH || "").split(delimiter).includes(bin)) process.env.PATH = [bin, process.env.PATH].filter(Boolean).join(delimiter);
   const modules = join(here, "..", "node_modules");
   if (!(process.env.NODE_PATH || "").split(delimiter).includes(modules)) process.env.NODE_PATH = [modules, process.env.NODE_PATH].filter(Boolean).join(delimiter);
 

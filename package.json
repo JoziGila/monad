@@ -8,8 +8,8 @@
     "monad": "host/monad.js"
   },
   "scripts": {
-    "start": "node host/monad.js",
-    "test": "node --test --test-timeout=300000 test/*.test.js"
+    "start": "node boot.js",
+    "test": "node --test --test-timeout=300000 test/*.test.js checks/*.test.js"
   },
   "engines": {
     "node": ">=22"

@@ -15,9 +15,10 @@ Monad is three small parts around a stock pi agent. The agent has one verb of it
    - `connect.js` is the in-page sign-in. It drives pi's own `ModelRuntime.login`, so OAuth device codes, paste-back URLs and API keys all render as screens.
    - `claude-code.js` signs in to a Claude plan through Claude Code's own `auth login`, for pi-claude-bridge.
    - `screen.js` holds what the person sees (the last presented version plus live data) and fans it out to pages.
-   - `world.js` copies the template, keeps the log and runs git. Monad's own pieces (`ui/` except the theme: base styles, components, skills) are never copied; the server serves them from the app, so a fix reaches every world on restart. A world overrides one by keeping its own copy at the same path, or a component in `screen/local/`. The few files a world does own a copy of (prompt, theme, `bin/`) are brought up to date on start, but only while nobody has changed them.
+   - `world.js` keeps the log and the world's life (screen/, mind.md) versioned in `.monad/history`, a git of its own, so a screen commit never sweeps up a half-made code change. The clone's own git versions Monad's code.
+   - `handover.js` checks a commit with the running version's `checks/` and, if it passes, hands over at the end of the turn (see `boot.js`).
    - The person's page is the one they touched last; its render reports count, and it draws the picture `present` returns ([modern-screenshot](https://github.com/qq15725/modern-screenshot), MIT), so a random or timed script can't show the agent anything else.
-   - `server.js` serves the page, the world's `ui/` and `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
+   - `server.js` serves the page, `ui/` and the world's `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
 2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).
    - `monad.js` morphs each presented view with Idiomorph, so focus, values and scroll survive.
    - Each present lands as one view transition scoped to the stage: elements with an id move and
@@ -27,7 +28,7 @@ Monad is three small parts around a stock pi agent. The agent has one verb of it
    - It reports overflow and errors back to the host.
    - It follows the system's light or dark mode.
    - `Alt T` shows the agent's inner voice faintly at the edge. It is off by default.
-3. **World** (`world/`). The agent's folder and its git repo. See the README for its layout.
+3. **World**: the clone itself. Monad's code plus the agent's life, which stays on the machine. See the README for its layout.
 
 ## The loop
 
@@ -90,6 +91,6 @@ screen deserves a different layout.
 | Look | shadcn/ui as plain HTML ([Basecoat](https://basecoatui.com), MIT), `@tailwindcss/browser`, Geist, [Lucide](https://lucide.dev) icons (ISC) as `<m-icon>` |
 | Morph | Idiomorph inside a stage-scoped view transition |
 | Components | optional vanilla custom elements as pi skills, autoloaded from `ui/components/` or `screen/local/` |
-| Versions | git in the world folder, one commit per present |
+| Versions | screens: `.monad/history`, one commit per present; code: the clone's git, `live` tag |
 | Seeing | the person's own page pictures itself (modern-screenshot) |
 | Tests | pi's scripted faux model plus Playwright, `npm test` |

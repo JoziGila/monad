@@ -1,7 +1,7 @@
 #!/bin/sh
 # Code elegance for the self-improvement loop: lines, mechanisms, dependencies. Smaller wins.
 cd "$(dirname "$0")/.."
-code() { cat host/*.js page/*.js page/*.css page/*.html world/ui/*.css world/ui/components/*/*.js world/bin/* | grep -cv '^\s*\(//.*\)\?$'; }
+code() { cat host/*.js page/*.js page/*.css page/*.html boot.js ui/*.css ui/components/*/*.js bin/* | grep -cv '^\s*\(//.*\)\?$'; }
 echo "lines of code (no blanks or comments): $(code)"
 echo "host modules: $(ls host/*.js | wc -l)"
 echo "page message types: $(grep -o 'case "[a-z]*"' page/monad.js | sort -u | wc -l)"

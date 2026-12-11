@@ -3,13 +3,14 @@
 
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, cpSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { patchById, createScreen } from "../host/screen.js";
 import { openWorld } from "../host/world.js";
+import { promote } from "../host/handover.js";
 import { iconSvg, iconProblems } from "../host/icons.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
@@ -58,7 +59,7 @@ test("MCP servers in the keys folder's mcp.json connect through pi, and scripts 
 
 test("a world keeps an append-only log and versions its screen", () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-world-"));
-  const world = openWorld(dir, join(here, "world"));
+  const world = openWorld(dir, join(here, "seed"));
   world.log({ type: "say", text: "hi" });
   world.log({ type: "say", text: "again" });
   assert.deepEqual(world.lastLines().map((e) => e.text), ["hi", "again"]);
@@ -69,50 +70,41 @@ test("a world keeps an append-only log and versions its screen", () => {
   assert.equal(world.screenAt(commit).html, "<h1>v2</h1>");
 });
 
-test("an update refreshes Monad's files in a world but never what was changed there", () => {
-  const old = mkdtempSync(join(tmpdir(), "monad-tpl-"));
-  cpSync(join(here, "world"), old, { recursive: true });
-  writeFileSync(join(old, "ui", "gone.md"), "old piece");
-  writeFileSync(join(old, "AGENTS.md"), "old prompt");
-  writeFileSync(join(old, "ui", "theme.css"), "old theme");
-  const dir = mkdtempSync(join(tmpdir(), "monad-up-"));
-  openWorld(dir, old);
-  writeFileSync(join(dir, "ui", "theme.css"), "my theme");      // changed in the world
-  rmSync(join(dir, ".monad", "template.json"));                 // an older world: falls back to the first commit
-  openWorld(dir, join(here, "world"));
-  assert.equal(readFileSync(join(dir, "AGENTS.md"), "utf8"), readFileSync(join(here, "world", "AGENTS.md"), "utf8"));
-  assert.equal(readFileSync(join(dir, "ui", "theme.css"), "utf8"), "my theme");
-  assert.equal(existsSync(join(dir, "ui", "gone.md")), false);
-  assert.match(execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" }), /^Monad update$/m);
+test("a screen commit never takes code with it: the world's life has its own history", () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-clone-"));
+  const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, ".gitignore"), "/screen/\n/mind.md\n/log/\n/.monad/\n");
+  writeFileSync(join(dir, "code.js"), "1");
+  git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "code");
+  const world = openWorld(dir, join(here, "seed"));
+  writeFileSync(join(dir, "code.js"), "half-made");
+  writeFileSync(world.path("screen", "view.html"), "<h1>v2</h1>");
+  assert.ok(world.commit("v2"));
+  assert.equal(git("status", "--porcelain"), "M code.js");          // the code change is still only a change
+  assert.equal(git("log", "--format=%s"), "code");
 });
 
-test("Monad's own pieces leave older worlds unless the world changed them, and new worlds only get the theme", () => {
-  const dir = mkdtempSync(join(tmpdir(), "monad-legacy-"));
-  cpSync(join(here, "world"), dir, { recursive: true });       // a world born when ui/ was copied whole
-  const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" });
-  git("init", "-q", "-b", "main"); git("config", "user.name", "Monad"); git("config", "user.email", "monad@localhost");
-  git("add", "-A"); git("commit", "-q", "-m", "A new world");
-  writeFileSync(join(dir, "ui", "components", "m-stat", "m-stat.js"), "// mine");
-  openWorld(dir, join(here, "world"));
-  assert.equal(existsSync(join(dir, "ui", "base.css")), false);
-  assert.equal(existsSync(join(dir, "ui", "components", "m-clock")), false);
-  assert.equal(readFileSync(join(dir, "ui", "components", "m-stat", "m-stat.js"), "utf8"), "// mine");
-  assert.ok(existsSync(join(dir, "ui", "theme.css")));
-
-  const born = mkdtempSync(join(tmpdir(), "monad-born-"));
-  openWorld(born, join(here, "world"));
-  assert.deepEqual(execFileSync("git", ["ls-files", "ui"], { cwd: born, encoding: "utf8" }).trim().split("\n"), ["ui/theme.css"]);
-
-  const seeded = mkdtempSync(join(tmpdir(), "monad-seeded-"));     // a new world seeded with its own prompt keeps it
-  writeFileSync(join(seeded, "AGENTS.md"), "my prompt");
-  openWorld(seeded, join(here, "world"));
-  openWorld(seeded, join(here, "world"));
-  assert.equal(readFileSync(join(seeded, "AGENTS.md"), "utf8"), "my prompt");
+test("a new version takes over only if the running version's checks pass", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-promote-"));
+  cpSync(here, dir, { recursive: true, filter: (p) => !/\/(node_modules|\.git|\.monad|screen|log)(\/|$)/.test(p.slice(here.length - 1)) });
+  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-q", "-m", "this tree");
+  const world = openWorld(dir, join(here, "seed"));
+  writeFileSync(join(dir, "host", "server.js"), "export function createHost() { throw new Error('broken on purpose'); }\n");
+  git("commit", "-qam", "broken");
+  const bad = await promote({ world, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => assert.fail("a failing version never takes over") });
+  assert.equal(bad.ok, false);
+  assert.match(bad.why, /broken on purpose/);
+  git("revert", "--no-edit", "HEAD");
+  const good = await promote({ world, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => {} });
+  assert.equal(good.ok, true, good.why);
+  assert.deepEqual(world.lastLines().map((e) => [e.type, e.ok]), [["promote", false], ["promote", true]]);
 });
 
 test("after a restart the screen carries on from the version last presented", () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
-  const world = openWorld(dir, join(here, "world"));
+  const world = openWorld(dir, join(here, "seed"));
   writeFileSync(world.path("screen", "view.html"), "<h1>seven</h1>");
   world.log({ type: "screen", v: 7, commit: world.commit("v7") });
   writeFileSync(world.path("screen", "view.html"), "<h1>an unpresented draft</h1>");
@@ -166,7 +158,7 @@ e2e("the person speaks, the agent writes, the screen morphs, the run is committe
   await settle();
   const entries = log();
   assert.deepEqual(entries.map((e) => e.type), ["say", "screen"]);
-  const commits = execFileSync("git", ["log", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
+  const commits = execFileSync("git", ["--git-dir=.monad/history", "log", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
   assert.match(commits, /^hello$/m);
 });
 

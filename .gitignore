@@ -3,5 +3,8 @@ dist/
 .DS_Store
 *.log
 .env
-# Live worlds are per-user state, not source
-worlds/
+# the agent's own state: its screen, memory, story and history stay on this machine
+/screen/
+/mind.md
+/log/
+/.monad/

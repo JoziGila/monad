@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // mcp: MCP servers from the shell. Servers are listed in .monad/mcp.json (the usual "mcpServers"
 // shape; ${VAR} is filled from the environment, so secrets stay in .monad/env). Each server also
-// becomes a skill, so you know what it offers without asking. A starting point: change it freely.
+// becomes a skill, so you know what it offers without asking. A server that signs people in with
+// OAuth gets "oauth": {"clientId", "redirectUrl"} (a loopback address); \`mcp <server> login\` opens
+// the sign-in page once, and the tokens stay in .monad/oauth/. A starting point: change it freely.
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);   // finds Monad's packages through NODE_PATH
 
@@ -11,6 +15,7 @@ const HELP = `mcp: call MCP servers from your shell
   mcp                          the servers in .monad/mcp.json
   mcp <server>                 what it offers: its notes, and each tool with its parameters
   mcp <server> <tool> [args]   call a tool; args as one JSON object, or key=value pairs
+  mcp <server> login           sign in, for a server that uses OAuth (opens the browser)
   mcp skills                   (Monad runs this on start) write one skill per server`;
 
 const world = join(import.meta.dirname, "..");
@@ -23,7 +28,41 @@ const config = () => {
   return walk(parsed.mcpServers ?? parsed.servers ?? {});
 };
 
-async function connect(name) {
+// OAuth for a server that has "oauth" in its entry: a public client with PKCE, tokens kept per server
+function signIn(name, { clientId, redirectUrl, scope }) {
+  const file = join(world, ".monad", "oauth", `${name}.json`);
+  const saved = () => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } };
+  const save = (patch) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ ...saved(), ...patch }), { mode: 0o600 }); };
+  let authorizationUrl;
+  return {
+    get redirectUrl() { return redirectUrl; },
+    get clientMetadata() { return { client_name: "Monad", redirect_uris: [redirectUrl], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", ...(scope && { scope }) }; },
+    clientInformation: () => ({ client_id: clientId }),
+    tokens: () => saved().tokens,
+    saveTokens: (tokens) => save({ tokens }),
+    saveCodeVerifier: (codeVerifier) => save({ codeVerifier }),
+    codeVerifier: () => saved().codeVerifier,
+    redirectToAuthorization: (url) => { authorizationUrl = url; },
+    get authorizationUrl() { return authorizationUrl; },
+  };
+}
+
+// the browser comes back to the loopback address with ?code=; take it and say so on the page
+function awaitCode(redirectUrl) {
+  const url = new URL(redirectUrl);
+  return new Promise((resolve, reject) => {
+    const server = createServer((req, res) => {
+      const q = new URL(req.url, url).searchParams;
+      if (new URL(req.url, url).pathname !== url.pathname) return res.writeHead(404).end();
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(q.get("code") ? "Signed in. You can close this tab." : `Sign-in failed: ${q.get("error_description") ?? q.get("error")}`);
+      server.close(); clearTimeout(timer);
+      q.get("code") ? resolve(q.get("code")) : reject(new Error(q.get("error_description") ?? q.get("error") ?? "no code"));
+    }).listen(Number(url.port), url.hostname);
+    const timer = setTimeout(() => { server.close(); reject(new Error("no sign-in within 5 minutes")); }, 300000);
+  });
+}
+
+async function connect(name, { login = false } = {}) {
   const spec = config()[name];
   if (!spec) throw new Error(`no server "${name}" in .monad/mcp.json (have: ${Object.keys(config()).join(", ") || "none"})`);
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
@@ -33,10 +72,22 @@ async function connect(name) {
     await client.connect(new StdioClientTransport({ command: spec.command, args: spec.args ?? [], env: { ...process.env, ...spec.env }, cwd: spec.cwd, stderr: "ignore" }));
   } else {
     const url = new URL(spec.url), requestInit = { headers: spec.headers ?? {} };
+    const authProvider = spec.oauth && signIn(name, spec.oauth);
+    const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
     try {
-      const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
-      await client.connect(new StreamableHTTPClientTransport(url, { requestInit }));
-    } catch {
+      await client.connect(new StreamableHTTPClientTransport(url, { requestInit, authProvider }));
+    } catch (e) {
+      if (authProvider?.authorizationUrl) {
+        if (!login) throw new Error(`${name} needs you to sign in: run \`mcp ${name} login\``);
+        const code = awaitCode(spec.oauth.redirectUrl);
+        execFile(process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open", [authProvider.authorizationUrl.href]);
+        console.error(`Opened the sign-in page for ${name}. If it didn't open: ${authProvider.authorizationUrl.href}`);
+        const transport = new StreamableHTTPClientTransport(url, { requestInit, authProvider });
+        await transport.finishAuth(await code);
+        await client.connect(new StreamableHTTPClientTransport(url, { requestInit, authProvider }));
+        return client;
+      }
+      if (authProvider) throw e;
       const { SSEClientTransport } = require("@modelcontextprotocol/sdk/client/sse.js");
       await client.connect(new SSEClientTransport(url, { requestInit }));
     }
@@ -91,6 +142,9 @@ try {
       mkdirSync(join(dir, name), { recursive: true });
       writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n# ${name} (MCP)\n\n${body}`);
     }
+  } else if (tool === "login") {
+    await (await connect(cmd, { login: true })).close();
+    console.log(`Signed in to ${cmd}.`);
   } else if (!tool) {
     const { notes, tools } = await describe(cmd);
     console.log(`${notes ? `${notes.trim()}\n\n` : ""}${toolList(tools)}`);

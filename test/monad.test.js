@@ -75,12 +75,15 @@ test("folded context: earlier exchanges become one line each, the same every tim
   ];
   const three = [...exchange(1, "find  ramen\nnear me"), ...exchange(2, "the second one"), ...exchange(3, "book it")];
   const four = [...three, ...exchange(4, "thanks")];
-  const a = folded(three), b = folded(four);
+  const a = folded(three, 1), b = folded(four, 1);
   assert.equal(a[0].customType, "monad_record");
   assert.match(a[0].content, /^Earlier, \d\d:\d\d: they said "find ramen near me" → you showed v1, 1 tool call, mind\.md changed\.$/);
   assert.deepEqual(a.slice(1), three.slice(5));                       // the last two exchanges, whole
   assert.deepEqual(b.slice(0, 1), a.slice(0, 1));                     // a record never changes: the story only grows
   assert.equal(b.filter((m) => m.customType === "monad_record").length, 2);
+  const none = folded(four, 0);                                        // the radical one: only this exchange stays whole
+  assert.equal(none.filter((m) => m.customType === "monad_record").length, 3);
+  assert.deepEqual(none.slice(3), four.slice(15));
   assert.match(outline(`<main id="m"><h1>Ramen near you</h1><section id="list"><button data-action="book">Book</button></section></main>`), /^main#m, h1 "Ramen near you", section#list, button\[book\]$/);
 });
 

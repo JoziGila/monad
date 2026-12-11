@@ -37,9 +37,11 @@ const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 const starts = (messages) => messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
 const moves = (n) => n > WINDOW && (n - WINDOW) % STEP === 0;          // the window's front moves on this exchange
-// MONAD_CONTEXT=fold (on trial): instead of a window, every exchange but the last two folds into
-// one line of what they said and what it led to; the screen and mind.md carry the state
-const FOLD = process.env.MONAD_CONTEXT === "fold";
+// MONAD_CONTEXT=fold (on trial): instead of a window, every finished exchange but the last
+// MONAD_FOLD_KEEP (0, 1 or 2; default 1) folds into one line of what they said and what it led
+// to; the screen and mind.md carry the state, and log/ holds the rest. A trial Jozi asked for:
+// it stays until the lab has judged it.
+const FOLD = process.env.MONAD_CONTEXT === "fold", KEEP = Number(process.env.MONAD_FOLD_KEEP ?? 1);
 
 export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
@@ -411,10 +413,11 @@ function nowFirst(messages) {
   return story;
 }
 
-/** The last two exchanges whole; each earlier one folds to a line, the same line every time, so the story only grows. */
-export function folded(messages) {
-  const at = starts(messages), keep = at.at(-2) ?? 0;
-  const records = at.slice(0, -2).map((s, j) => {
+/** This exchange and the last `whole` finished ones stay whole; each earlier one folds to a line, the same every time, so the story only grows. */
+export function folded(messages, whole = KEEP) {
+  const at = starts(messages), n = Math.max(0, at.length - 1 - whole);
+  if (!at.length) return messages;
+  const records = at.slice(0, n).map((s, j) => {
     const seg = messages.slice(s, at[j + 1]), first = seg[0];
     const shown = seg.filter((m) => m.role === "toolResult" && m.toolName === "present" && m.details?.v).map((m) => `v${m.details.v}`);
     const tools = seg.filter((m) => m.role === "toolResult" && m.toolName !== "present").length;
@@ -424,7 +427,7 @@ export function folded(messages) {
       `${tools ? `, ${tools} tool call${tools === 1 ? "" : "s"}` : ""}${mind ? ", mind.md changed" : ""}.`;
     return { role: "custom", customType: "monad_record", content: text, display: false, timestamp: first.timestamp };
   });
-  return [...messages.slice(0, at[0] ?? 0), ...records, ...messages.slice(keep)];
+  return [...messages.slice(0, at[0] ?? 0), ...records, ...messages.slice(at[n] ?? messages.length)];
 }
 
 /** A screen in a few hundred characters: its parts by id, its headings and its controls. */

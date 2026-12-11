@@ -53,7 +53,8 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     await page.evaluate(() => window.__live({ type: "session.started", session: { id: "live_t" } }));
     assert.equal(await page.getAttribute("#mic", "data-state"), "live");
     assert.ok(await page.isVisible("#voicebar"), "the live island shows");
-    assert.equal(await page.textContent("#voicebar .label"), "Listening");
+    // the island holds a mode for at least 1.2 s, so "Connecting" gives way to "Listening" shortly after
+    await page.waitForFunction(() => document.querySelector("#voicebar .label").textContent === "Listening", null, { timeout: 3000 });
     assert.equal(await page.getAttribute("#composer", "data-voice"), "live");
     assert.equal(await page.getAttribute("body", "data-voice"), "live", "the aura lights the window");
     assert.equal(await page.evaluate(() => window.__sent.length), 1, "one update at the start, nothing to interrupt the voice");

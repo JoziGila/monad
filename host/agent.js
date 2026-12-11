@@ -31,8 +31,6 @@ const NUDGE = "Nothing reached them this turn: your words are private, and no pr
 // prompt isn't the name it can call. Saying the real name once keeps the first call from missing.
 const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
 const CUT = "v$v is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.";
-const LOOKUP = /\b(web|mcp)\b/;   // a shell command that reaches the world: bin/web, bin/mcp
-const UNLOOKED = "No web or mcp lookup ran this turn, so the figures on screen come from an earlier lookup, from what they gave you, or from memory.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 
@@ -66,7 +64,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   const meter = () => meterLine(cycle, session?.model?.contextWindow);
   const bridged = () => session?.model?.provider === BRIDGED;
   const toolName = (name) => (bridged() ? PREFIX + name : name);
-  function freshCycle() { return { presented: false, nudged: false, cut: null, looked: false, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
+  function freshCycle() { return { presented: false, nudged: false, cut: null, trigger: "", started: 0, steps: [], presents: 0, presentS: 0, tools: 0, cost: 0, context: 0, wrote: 0, waiting: 0 }; }
 
   // the world's bin/ is the agent's own toolbox, on PATH; its scripts can require Monad's packages (Playwright)
   const bin = world.path("bin");
@@ -98,7 +96,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         `They see screen v${screen.version}.` +
         (bridged() ? `\nYour tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).` : "");
       sections.mind = mind();
-      sections.recent = world.lastLines(8).map(line).join("\n") || "(nothing yet)";
+      sections.recent = world.lastLines(14).map(line).join("\n") || "(nothing yet)";
       sections.skills = skills();
     });
 
@@ -134,8 +132,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
           writeFileSync(file, next);
         }
         // it has to fit before they see it: laid out unseen at their size first
-        const html = readFileSync(world.path("screen", "view.html"), "utf8");
-        const unfit = (await screen.proof(html)).filter((p) => p.startsWith("cut off"));
+        const unfit = (await screen.proof(readFileSync(world.path("screen", "view.html"), "utf8"))).filter((p) => p.startsWith("cut off"));
         if (unfit.length) {
           screen.settleStream(id);           // anything already streamed is taken back
           const { width, height } = screen.viewport;
@@ -169,8 +166,6 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         lines.push(...report.problems);
         if (cut.length) lines.push("Make it fit before you stop: condense, rearrange, or put depth behind a tap (data-zoom, details, a popover). Then present again.");
         else if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
-        // figures on screen with nothing looked up this turn: a fact for the agent to weigh
-        if (!cycle.looked && /\d/.test(html.replace(/<(script|style)\b[\s\S]*?<\/\1>|<[^>]*>|&#?\w+;/gi, " "))) lines.push(UNLOOKED);
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
         // a filled-in part comes back as words alone, unless something broke: the rhythm stays quick
         const look = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image");
@@ -193,7 +188,6 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
 
     pi.on("tool_result", (e) => {
       const add = [];
-      if (e.toolName === "bash" && LOOKUP.test(e.input?.command || "")) cycle.looked = true;
       // data.json is live; a broken edit is worth knowing about at once
       if (["write", "edit"].includes(e.toolName) && DATA.test(e.input?.path || "")) {
         screen.syncData();

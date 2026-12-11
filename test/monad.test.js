@@ -283,19 +283,6 @@ e2e("the draft stays private until present, which shows it whole and returns wha
   assert.equal(log().at(-1).type, "screen");
 });
 
-e2e("figures shown with nothing looked up that turn are noted on the present result", async () => {
-  const shown = (text) => fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">${text}</h1></main>` });
-  const note = () => app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1).content[0].text;
-  script.push(() => fauxAssistantMessage([shown("ORR 42%"), present()]));
-  await said("how good is it");
-  await settle();
-  assert.match(note(), /No web or mcp lookup ran this turn/);
-  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "web" }), shown("ORR 41%"), present()]));
-  await said("check it");
-  await settle();
-  assert.doesNotMatch(note(), /lookup/);
-});
-
 e2e("pieces are offered as skills, and present can set a wake-up", async () => {
   let prompt = "";
   script.push((ctx) => {

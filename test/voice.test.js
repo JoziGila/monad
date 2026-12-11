@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote } from "../host/voice.js";
-import { taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
+import { isBargeIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage } from "./faux.js";
@@ -21,7 +21,8 @@ test("the voice session is GPT-Live with client delegation, set by the host alon
   assert.equal(DEFAULT_MODEL, "gpt-live-1.1");
   assert.deepEqual(s.delegation, { type: "client" });
   assert.match(s.instructions, /Delegation policy/);
-  assert.match(s.instructions, /goes to the backend even if\nyou could answer it from memory/, "facts go to the screen, even ones the talker knows");
+  assert.match(s.instructions, /settled answer you know for sure[\s\S]*Want it on screen\?/, "settled facts are said at once, the page offered");
+  assert.match(s.instructions, /The answer changes or needs checking/, "anything current goes to Monad");
   assert.match(s.instructions, /what is on the screen right now \(explain it[\s\S]*Never hand these to the backend/, "the screen, the time and 'continue' are answered at once, even mid-turn");
   assert.match(s.instructions, /"continue"/);
   assert.equal(s.audio, undefined, "OpenAI's default voice unless MONAD_VOICE says otherwise");
@@ -159,4 +160,12 @@ test("the host refuses other origins, explains a missing key, and tags spoken wo
     if (key) process.env.OPENAI_API_KEY = key;
     delete process.env.PI_CODING_AGENT_DIR;
   }
+});
+
+test("barge-in needs two real words the voice didn't just say: noise tags and its own echo never mute it", () => {
+  assert.equal(isBargeIn("[mouth noise]"), false);
+  assert.equal(isBargeIn("um"), false);
+  assert.equal(isBargeIn("November was the", "November was the wettest month"), false, "its own echo");
+  assert.equal(isBargeIn("wait stop"), true);
+  assert.equal(isBargeIn("no actually", "November was the wettest"), true);
 });

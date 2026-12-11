@@ -36,6 +36,13 @@ export function takeUntil(fragments, offset, slack = 300) {
 }
 
 /** A request to stop Monad, rather than a request for Monad. */
+/** Words heard while the voice talks are a barge-in when there are two real ones that it didn't just say itself. */
+export function isBargeIn(heard, spoken = "") {
+  const words = (t) => t.replace(/\[[^\]]*\]/g, " ").toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
+  const said = new Set(words(spoken));
+  return words(heard).filter((w) => !said.has(w)).length >= 2;
+}
+
 export function isStop(text) {
   return /^(?:(?:ok(?:ay)?|no|hey|wait|monad)[,.!\s]+)*(?:stop|cancel|never ?mind|forget (?:it|that)|abort|hold on|that'?s enough)(?:\s+(?:it|that|this|now|please|monad))*[.!\s]*$/i.test(text.trim());
 }
@@ -236,14 +243,19 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
         break;
       case "session.input_transcript.delta":
         fragments.push({ delta: ev.delta || "", start_ms: ev.start_ms ?? 0, end_ms: ev.end_ms ?? 0 });
-        lastWords = Date.now();
-        // their words while the voice is mid-sentence: silence it now, not 1.5 s later
-        if (audio && (ev.delta || "").trim() && Date.now() - lastSpoke < 800 && !ducked) { ducked = true; audio.muted = true; }
+        // their words while the voice is mid-sentence: silence it now, not 1.5 s later. Noise tags and
+        // the voice's own echo are not words: muting on them chopped its speech every half second.
+        if (Date.now() - lastSpoke < 800) {
+          overlap += ev.delta || "";
+          if (isBargeIn(overlap, spoken)) { lastWords = Date.now(); if (audio && !ducked) { ducked = true; audio.muted = true; } }
+        } else overlap = "";
         lastHeard = Date.now();
         caption(taskFrom(fragments.map((f) => f.delta).join("")), "you");
         break;
       case "session.output_transcript.delta":
+        if (Date.now() - lastSpoke > 2000) spoken = "";
         lastSpoke = Date.now();
+        spoken = (spoken + (ev.delta || "")).slice(-600);
         // a new answer after they talked: let its sound through again
         if (ducked && Date.now() - lastWords > DUCK_HOLD_MS) { ducked = false; if (audio) audio.muted = false; }
         break;
@@ -295,7 +307,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
   // and lets sound through again shortly after they stop, when GPT-Live is answering them anew.
   // Triggered by their transcribed words, not by sound level: what leaks back past echo
   // cancellation makes sound but not words, so the voice can't cut itself off.
-  let ducked = false, lastWords = 0, lastSpoke = 0;
+  let ducked = false, lastWords = 0, lastSpoke = 0, overlap = "", spoken = "";
 
   // Say how it's going while Monad works: a few times, never over the person, never a guess.
   function tell(n) {

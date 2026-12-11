@@ -25,7 +25,10 @@ const SCENARIOS = {
   date: { say: "What's the date today?", expect: "self" },
   explain: { say: "Explain what's on the screen in one sentence.", expect: "self", screen: CHART },
   chart: { say: "Build me a chart of the rainfall in Tirana this year.", expect: "monad" },
-  fact: { say: "Who was Theodore Roosevelt?", expect: "monad" },
+  fact: { say: "Who was the first president of the United States?", expect: "self", hear: /Washington/ },
+  // "yes" to "Want it on screen?" hands it to Monad
+  offer: { say: ["Who was the first president of the United States?", "Yes please."], gap: 6, expect: "monad", wait: 26_000 },
+  current: { say: "What's the weather in Tirana right now?", expect: "monad" },
   hello: { say: "Hey, how are you doing?", expect: "self" },
   // a slow Monad builds a chart; the date, asked mid-build, must come at once, not after the chart
   meanwhile: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, what's the date today?"], gap: 6, expect: "monad", slow: true, hear: /December|11th|eleventh/i, wait: 34_000 },

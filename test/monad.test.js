@@ -13,6 +13,7 @@ import { openWorld } from "../host/world.js";
 import { promote } from "../host/handover.js";
 import { iconSvg, iconProblems } from "../host/icons.js";
 import { startMonad } from "../host/monad.js";
+import { folded, outline } from "../host/agent.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -61,6 +62,26 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
     assert.match(text, /"meterInside":false/);
     assert.match(text, /\[meter\]/);
   } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
+});
+
+test("folded context: earlier exchanges become one line each, the same every time, and the last two stay whole", () => {
+  let t = Date.UTC(2026, 11, 11, 9, 0);
+  const exchange = (n, said) => [
+    { role: "user", content: [{ type: "text", text: said }], timestamp: t += 60_000 },
+    { role: "custom", customType: "monad_now", content: `Now: ${n}`, display: false, timestamp: t },
+    { role: "assistant", content: [{ type: "toolCall", id: `w${n}`, name: "write", arguments: { path: "mind.md", content: "x" } }, { type: "toolCall", id: `p${n}`, name: "present", arguments: { html: `<h1>${n}</h1>` } }], timestamp: t },
+    { role: "toolResult", toolCallId: `w${n}`, toolName: "write", content: [{ type: "text", text: "ok" }], timestamp: t },
+    { role: "toolResult", toolCallId: `p${n}`, toolName: "present", details: { v: n }, content: [{ type: "text", text: "shown" }], timestamp: t },
+  ];
+  const three = [...exchange(1, "find  ramen\nnear me"), ...exchange(2, "the second one"), ...exchange(3, "book it")];
+  const four = [...three, ...exchange(4, "thanks")];
+  const a = folded(three), b = folded(four);
+  assert.equal(a[0].customType, "monad_record");
+  assert.match(a[0].content, /^Earlier, \d\d:\d\d: they said "find ramen near me" → you showed v1, 1 tool call, mind\.md changed\.$/);
+  assert.deepEqual(a.slice(1), three.slice(5));                       // the last two exchanges, whole
+  assert.deepEqual(b.slice(0, 1), a.slice(0, 1));                     // a record never changes: the story only grows
+  assert.equal(b.filter((m) => m.customType === "monad_record").length, 2);
+  assert.match(outline(`<main id="m"><h1>Ramen near you</h1><section id="list"><button data-action="book">Book</button></section></main>`), /^main#m, h1 "Ramen near you", section#list, button\[book\]$/);
 });
 
 test("a world keeps an append-only log and versions its screen", () => {
@@ -232,7 +253,7 @@ e2e("text is private thought: it is logged, and a turn that never presents is nu
   assert.equal(log().filter((e) => e.type === "thought").at(-1).text, "Here is the answer in prose.");
 });
 
-e2e("the model's context only grows between steps, so the prompt cache holds; at a step, old copies of the screen shrink to stubs", async () => {
+e2e("the model's context only grows between steps, so the prompt cache holds; at a step, old copies of the screen shrink to stubs", { skip: process.env.MONAD_CONTEXT === "fold" && "the folded context has no window" }, async () => {
   const seen = [];
   for (let i = 0; i < 5; i++) {
     script.push((ctx) => { seen.push(structuredClone(ctx)); return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Draft ${i}</h1></main>` }), present()]); });

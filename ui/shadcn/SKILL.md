@@ -1,15 +1,12 @@
 ---
 name: shadcn-html
-description: "How a Monad screen is composed (type first, one focal thing, quiet rows, caveats as a footnote), then shadcn/ui as plain HTML classes (Basecoat): buttons, cards, badges, items, alerts, tables, tabs, inputs, dialogs. Read it before you design a screen."
+description: "Two example screens set like print (an answer, an overview), then shadcn/ui as plain HTML classes (Basecoat): buttons, cards, badges, items, alerts, tables, tabs, inputs, dialogs."
 ---
 
-# Composing a screen
+# Two screens set like print
 
-The screens that feel best are set like a good page of print, not assembled like a dashboard.
-Type carries the hierarchy: one focal thing, large; what supports it in quiet rows below;
-where it came from and what to watch for in one small line at the end. Whitespace separates
-groups, so most screens need no boxes at all. Plain HTML is already styled (h1 to h3, p,
-small, dl, table, ul), and Tailwind's divide-y gives rows their hairlines.
+Plain HTML is already styled (h1 to h3, p, small, dl, table, ul), and Tailwind's divide-y gives
+rows their hairlines.
 
 ```html
 <!-- an answer: the focal line, the alternatives as rows, the caveat as a footnote -->
@@ -39,10 +36,8 @@ small, dl, table, ul), and Tailwind's divide-y gives rows their hairlines.
 </main>
 ```
 
-A card earns its border when it is a thing in itself: an option they pick between, something
-they tap to open (a card with a .detail), or a live tool. Three facts side by side are not
-three cards. One accent at most, on the one thing to act on; every other button is outline or
-ghost. Icons mark kinds of things in a row or a heading, never decorate every line.
+Every button but the one to act on is outline or ghost. Icons mark kinds of things in a row or a
+heading, never decorate every line.
 
 # shadcn/ui in plain HTML (Basecoat)
 

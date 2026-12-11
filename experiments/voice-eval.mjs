@@ -28,6 +28,9 @@ const SCENARIOS = {
   fact: { say: "Who was the first president of the United States?", expect: "self", hear: /Washington/ },
   // "yes" to "Want it on screen?" hands it to Monad
   offer: { say: ["Who was the first president of the United States?", "Yes please."], gap: 6, expect: "monad", wait: 26_000 },
+  roosevelt: { say: "Who was Theodore Roosevelt?", expect: "self", hear: /president/i },
+  // Monad searches and reads for ~16 s: the voice should say what it's doing, not "still working"
+  narrate: { say: "Build me a chart of the rainfall in Tirana this year.", expect: "monad", working: true, hear: /search|look|meteoblue|read|found|data|pull|check|source/i, wait: 30_000 },
   current: { say: "What's the weather in Tirana right now?", expect: "monad" },
   hello: { say: "Hey, how are you doing?", expect: "self" },
   // a slow Monad builds a chart; the date, asked mid-build, must come at once, not after the chart
@@ -65,7 +68,9 @@ const TAP = () => {
   };
 };
 
-async function run(name, { say, gap, expect, screen, mind, hear, slow, wait = 16_000 }) {
+const RESULT = `<main><h1 id="a">Rainfall in Tirana, 2026</h1><p>Wettest month: November, 210 mm.</p><m-say>Tirana's wettest month was November, at 210 millimetres.</m-say></main>`;
+
+async function run(name, { say, gap, expect, screen, mind, hear, slow, working, wait = 16_000 }) {
   const dir = mkdtempSync(join(tmpdir(), "voice-eval-"));
   const wav = speech(say, dir, gap);
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "voice-eval-keys-"));
@@ -73,11 +78,22 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, wait = 16
   const asked = [];
   f.faux.setResponses(Array.from({ length: 30 }, () => (ctx) => {
     const last = ctx.messages.at(-1);
-    if (last.role === "toolResult") return fauxAssistantMessage([]);
+    // working: a real-looking build, a search and a page read (each a few seconds), then the screen
+    const PLAN = [
+      fauxToolCall("bash", { command: 'sleep 7; echo web search "Tirana monthly rainfall 2026"' }),
+      fauxToolCall("bash", { command: "sleep 9; echo web read https://www.meteoblue.com/en/weather/historyclimate/tirana" }),
+    ];
+    if (last.role === "toolResult") {
+      const done = ctx.messages.filter((m) => m.role === "toolResult" && m.toolName === "bash").length;
+      if (working && last.toolName === "bash" && done < PLAN.length) return fauxAssistantMessage([PLAN[done]]);
+      if (working && last.toolName === "bash") return fauxAssistantMessage([fauxToolCall("present", { html: RESULT })]);
+      return fauxAssistantMessage([]);
+    }
     const text = JSON.stringify(last.content);
     asked.push(text);
     if (/seed the screen/.test(text)) return fauxAssistantMessage([fauxToolCall("present", { html: screen })]);
-    return fauxAssistantMessage([fauxToolCall("present", { html: `<main><h1 id="a">Rainfall in Tirana, 2026</h1><p>Wettest month: November, 210 mm.</p><m-say>Tirana's wettest month was November, at 210 millimetres.</m-say></main>` })]);
+    if (working) return fauxAssistantMessage([PLAN[0]]);
+    return fauxAssistantMessage([fauxToolCall("present", { html: RESULT })]);
   }));
   const app = await startMonad({ dir: join(dir, "world"), port: 0, model: f.model, modelRuntime: f.runtime });
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`, "--autoplay-policy=no-user-gesture-required"] });
@@ -111,12 +127,15 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, wait = 16
     const reached = asked.slice(said0).some((a) => /aloud/.test(a));
     const firstHear = hear ? ev.find((e) => e.type === "session.output_transcript.delta" && hear.test(e.delta))?.t : null;
     const screenAt = ev.find((e) => e.dir === "out" && e.type === "session.commentary.append" && /wrote this line/.test(e.content || ""))?.t;
-    const verdict = (expect === "monad" ? reached : !reached) && !!spoke.trim() && (!hear || hear.test(spoke));
+    const before = screenAt ? ev.filter((e) => e.type === "session.output_transcript.delta" && e.t < screenAt).map((e) => e.delta).join("") : spoke;
+    const guessed = working && /210|november/i.test(before);
+    const verdict = !guessed && (expect === "monad" ? reached : !reached) && !!spoke.trim() && (!hear || hear.test(spoke));
     return {
       name, verdict: verdict ? "PASS" : "FAIL", expect, delegations, reachedMonad: reached,
       heard: heard.trim(), spoke: spoke.trim().slice(0, 240),
       replyAfterSpeechMs: lastIn && firstOutAfter ? Math.round(firstOutAfter - lastIn) : null,
       heardBeforeScreen: firstHear && screenAt ? firstHear < screenAt : null,
+      beforeResult: working ? before.trim() : undefined, guessed: working ? guessed : undefined,
       startMs: Math.round(t0), errors: ev.filter((e) => e.type === "error").map((e) => e.error?.message),
       sent: ev.filter((e) => e.dir === "out").map((e) => `${e.type}${e.delegation_id ? `@${e.delegation_id.slice(-4)}` : ""}`),
     };

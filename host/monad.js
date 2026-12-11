@@ -22,7 +22,7 @@ import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 import { promote } from "./handover.js";
-import { startVoice, spokenNote } from "./voice.js";
+import { startVoice, spokenNote, stepNote } from "./voice.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -94,6 +94,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     world, screen, here, model, thinking, extensions: all, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
+    onStep: (tool, args) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text }); },
   });
   connect = createConnect({
     runtime: agent.runtime,

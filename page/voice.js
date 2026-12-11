@@ -17,7 +17,8 @@ const SETTLE_MS = 700;          // transcript fragments can trail the delegation
 const QUIET_MS = 3 * 60_000;    // a session nobody speaks in for this long closes: it bills by the minute
 const STALE_MS = 10 * 60_000;   // a hand-off older than this no longer keeps the session open
 const MAX_TOKENS = 450;         // GPT-Live takes at most 500 tokens per append
-const PROGRESS = [12_000, 25_000];          // spoken progress while Monad works: at 12 s, then once at 37 s
+const PROGRESS = [12_000, 25_000];          // "still working" when no step was said: at 12 s, then once at 37 s
+const NARRATE = { first: 4_000, gap: 9_000, max: 4 };   // Monad's steps said aloud: not before 4 s, 9 s apart, 4 at most
 const DUCK_HOLD_MS = 450;                    // after their last word, the voice's interrupted sentence stays muted this long
 
 /** The words to hand Monad, tidied. */
@@ -83,6 +84,18 @@ export function speakerGate({ on = 0.06, off = 0.03, rise = 120, fall = 650 } = 
     }
     return { who: lit.monad ? "monad" : lit.you ? "you" : "", you: lit.you, monad: lit.monad };
   };
+}
+
+/** Monad's steps since the last one said, as a speakable update: what it is doing, never the answer. */
+export function narration(steps) {
+  const seen = [...new Set(steps.filter(Boolean))].slice(-3);
+  return seen.length ? `Monad's progress just now: ${seen.join("; ")}. If it fits, tell them in a few words what it's doing, in your own way, naming the site or what it's looking up. Never guess or preview the result.` : "";
+}
+
+/** How long until the next step may be said (0: now), or -1 when this request has had its share. */
+export function narrateIn({ at, last, n, now }) {
+  if (n >= NARRATE.max) return -1;
+  return Math.max(0, at + NARRATE.first - now, last ? last + NARRATE.gap - now : 0);
 }
 
 /** A spoken progress note while Monad works, never a guess at the answer. */
@@ -296,7 +309,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     if (!ask(text)) { note("unheard", { id }); return void append("session.commentary.append", "Monad can't hear right now (it's reconnecting or needs a model). Ask them to try again in a moment.", id); }
     // a hand-off while Monad works steers that turn; the earlier task is folded into this one
     if (task) append("session.thinking.append", "That request was folded into the newer one.", task.id);
-    task = { id, v: live, at: Date.now(), viewed: false, said: "" };
+    task = { id, v: live, at: Date.now(), viewed: false, said: "", steps: [], narrated: 0, told: 0 };
     note("delegated", { id, chars: text.length });
     clearTimeout(progress);
     tell(0);
@@ -315,9 +328,31 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     progress = setTimeout(() => {
       if (!task || task.said || monad !== "working" || phase !== "live") return;   // answered already: no "still working"
       if (speaking === "you") return void tell(n);          // they're talking: try again a little later
+      if (task.told && Date.now() - task.told < 10_000) return void tell(n);   // a real step was just said
       append("session.commentary.append", progressNote(Math.round((Date.now() - task.at) / 1000), n), task.id);
       tell(n + 1);
     }, PROGRESS[n]);
+  }
+
+  // Duet-style: Monad's real steps (a search, a site read, a part of the screen filled) reach the voice
+  // as they happen, a few at a time, so the wait sounds like work being done and never like filler.
+  let narrating = null;
+  on("step", (text) => {
+    if (!task || task.said || phase !== "live" || !text) return;
+    if (task.steps.at(-1) !== text) task.steps.push(text);
+    if (!narrating) narrate();
+  });
+  function narrate() {
+    if (!task) return;
+    const wait = narrateIn({ at: task.at, last: task.told, n: task.narrated, now: Date.now() });
+    if (wait < 0) return;
+    narrating = setTimeout(() => {
+      narrating = null;
+      if (!task || task.said || phase !== "live" || !task.steps.length) return;
+      if (speaking === "you") return void narrate();
+      append("session.commentary.append", narration(task.steps), task.id);
+      task.steps = []; task.narrated++; task.told = Date.now();
+    }, Math.max(wait, 600));        // a short gather, so a burst of steps is said as one
   }
 
   // The talker knows what the screen shows, so "what's on screen?" needs no hand-off.
@@ -377,7 +412,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     run++;
     show("off");
     task = null; fragments = []; speaking = ""; results.clear();
-    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(pending); ducked = false;
+    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(pending); clearTimeout(narrating); narrating = null; ducked = false;
     try { dc?.close(); } catch {}
     try { pc?.close(); } catch {}
     mic?.getTracks().forEach((t) => t.stop());

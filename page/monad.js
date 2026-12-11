@@ -35,6 +35,7 @@ function receive(msg) {
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
+    case "step": return fire("step", String(msg.text || ""));
     case "look": return look(msg.id);
     case "proof": return inOrder(() => proof(msg));
   }
@@ -769,7 +770,7 @@ addEventListener("keydown", (e) => {
 //   monad.send("seen", { id: 3 }, "later")     quiet context for the next thing they say
 //   monad.data, monad.state, monad.version     read-only views of the live screen
 //   monad.on("data" | "view" | "state", fn)    subscribe; returns an unsubscribe function
-const listeners = { data: new Set(), view: new Set(), state: new Set() };
+const listeners = { data: new Set(), view: new Set(), state: new Set(), step: new Set() };
 const fire = (kind, value) => { for (const fn of listeners[kind]) try { fn(value); } catch (e) { problems.push(`error in monad.on("${kind}"): ${e.message}`); } };
 window.monad = Object.freeze({
   send(action, values = {}, deliver = "now") {

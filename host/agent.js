@@ -51,7 +51,7 @@ const FOLD = process.env.MONAD_CONTEXT === "fold", KEEP = Number(process.env.MON
 const MIND = 2000;         // mind.md's budget in tokens: it rides along with every run, so it stays about a page
 const SLEEP = process.env.MONAD_SLEEP === "1", SLEEP_AFTER = Number(process.env.MONAD_SLEEP_AFTER ?? 20), SLEEP_MIN = Number(process.env.MONAD_SLEEP_MIN ?? 3);
 
-export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
+export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onStep = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
   // change reaches it through a handover
   const prompt = () => read(join(here, "..", "AGENTS.md"));
@@ -257,6 +257,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       const call = ev.partial?.content?.[ev.contentIndex];
       if (call?.type === "toolCall" && call.name === "present" && !cycle.sleep) screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
     });
+    // each step as it starts, for the voice to say while it waits (never while asleep)
+    pi.on("tool_execution_start", (e) => { if (!e.parentToolCallId && !cycle.sleep) onStep(e.toolName, e.args); });
     // and a present that never lands is taken back
     pi.on("tool_execution_end", (e) => { if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId); });
 

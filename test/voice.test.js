@@ -6,11 +6,11 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote } from "../host/voice.js";
-import { isBargeIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
+import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote } from "../host/voice.js";
+import { isBargeIn, narration, narrateIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
-import { fauxRuntime, fauxAssistantMessage } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall } from "./faux.js";
 
 const OFFER = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n";
 const ANSWER = "v=0\r\no=- 3 4 IN IP4 0.0.0.0\r\n";
@@ -130,7 +130,8 @@ test("the host refuses other origins, explains a missing key, and tags spoken wo
   delete process.env.OPENAI_API_KEY;
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   let seen = "";
-  f.faux.setResponses(Array.from({ length: 4 }, () => (ctx) => { seen += JSON.stringify(ctx.messages.at(-1)); return fauxAssistantMessage([]); }));
+  // the turn searches once, so its step reaches the page for the voice to say
+  f.faux.setResponses(Array.from({ length: 4 }, (_, i) => (ctx) => { seen += JSON.stringify(ctx.messages.at(-1)); return fauxAssistantMessage(i ? [] : [fauxToolCall("bash", { command: 'echo web search "events in Tirana today"' })]); }));
   const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-voice-")), port: 0, model: f.model, modelRuntime: f.runtime });
   try {
     const post = (headers) => fetch(`${app.url}/api/voice`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ sdp: OFFER }) });
@@ -147,10 +148,14 @@ test("the host refuses other origins, explains a missing key, and tags spoken wo
 
     const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
     await new Promise((r) => ws.on("open", r));
+    const steps = [];
+    ws.on("message", (m) => { const msg = JSON.parse(m); if (msg.type === "step") steps.push(msg.text); });
+    ws.send(JSON.stringify({ type: "hello", viewport: { width: 1280, height: 800 } }));
     ws.send(JSON.stringify({ type: "say", text: "what's on today", source: "voice" }));
     await new Promise((r) => setTimeout(r, 400));
     await app.agent.session.waitForIdle();
     ws.close();
+    assert.deepEqual(steps, ['Searching the web for "events in Tirana today"'], "Monad's step reaches the page as it starts");
     const said = readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "say");
     assert.equal(said.source, "voice");
     assert.ok(seen.includes("what's on today") && seen.includes("<m-say>"), "the agent hears the words and how they'll be heard");
@@ -168,4 +173,24 @@ test("barge-in needs two real words the voice didn't just say: noise tags and it
   assert.equal(isBargeIn("November was the", "November was the wettest month"), false, "its own echo");
   assert.equal(isBargeIn("wait stop"), true);
   assert.equal(isBargeIn("no actually", "November was the wettest"), true);
+});
+
+test("Monad's steps become a few true words for the voice; housekeeping and secrets stay out", () => {
+  assert.equal(stepNote("bash", { command: 'web search "rainfall Tirana 2026" -n 5' }), 'Searching the web for "rainfall Tirana 2026"');
+  assert.equal(stepNote("bash", { command: "bin/web read https://www.meteoblue.com/x https://en.wikipedia.org/wiki/Tirana --max 4000" }), "Reading meteoblue.com, en.wikipedia.org");
+  assert.equal(stepNote("bash", { command: 'curl -s -H "Authorization: Bearer sk-secret" https://api.open-meteo.com/v1/forecast?x=1' }), "Fetching data from api.open-meteo.com", "only the host leaves the command");
+  assert.equal(stepNote("bash", { command: "ls -la screen/" }), "", "small commands say nothing");
+  assert.equal(stepNote("read", { path: "ui/shadcn/SKILL.md" }), "");
+  assert.equal(stepNote("present", { at: "#rain-chart", html: "<div/>" }), "Filling in the rain chart on the screen");
+  assert.equal(stepNote("present", { html: "<main/>" }), "Putting it on the screen");
+  assert.equal(stepNote("write", { path: "screen/view.html" }), "Drafting the screen");
+});
+
+test("steps are said in a few true lines: not at once, 9 s apart, four at most", () => {
+  assert.equal(narration([]), "");
+  assert.match(narration(["Searching the web for \"x\"", "Searching the web for \"x\"", "Reading a.com"]), /^Monad's progress just now: Searching the web for "x"; Reading a\.com\. .*Never guess/);
+  assert.equal(narrateIn({ at: 0, last: 0, n: 0, now: 1000 }), 3000, "the ack covers the first seconds");
+  assert.equal(narrateIn({ at: 0, last: 0, n: 0, now: 6000 }), 0);
+  assert.equal(narrateIn({ at: 0, last: 10_000, n: 1, now: 12_000 }), 7000, "9 s after the last one");
+  assert.equal(narrateIn({ at: 0, last: 10_000, n: 4, now: 60_000 }), -1, "four at most");
 });

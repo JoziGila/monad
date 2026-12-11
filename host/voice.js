@@ -56,6 +56,36 @@ Delegate before saying anything that depends on the backend. While waiting, say 
 on it; never guess, preview or invent the answer.`;
 
 /**
+ * One of Monad's steps, as a few words the voice can say while it waits: a web search names its
+ * query, a page read its site, a present what it fills. Housekeeping (reading its own skills, small
+ * commands) says nothing. Only the query and host names leave a command, never the rest of it.
+ */
+export function stepNote(tool, args = {}) {
+  const name = String(tool || "").replace(/^[a-z]+__/, "");
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+  const clip = (t) => String(t).replace(/\s+/g, " ").trim().slice(0, 80);
+  if (name === "bash") {
+    const cmd = String(args.command || "");
+    const search = cmd.match(/(?:^|[\s;&|(])(?:bin\/)?web\s+search\s+(?:"([^"]+)"|'([^']+)'|([^|;&\n-][^|;&\n]*?))(?:\s+-n\s+\d+)?\s*(?:$|[|;&\n)])/);
+    if (search) return `Searching the web for "${clip(search[1] || search[2] || search[3])}"`;
+    const urls = [...cmd.matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => host(m[0])).filter(Boolean);
+    const sites = [...new Set(urls)].slice(0, 3);
+    if (/(?:^|[\s;&|(])(?:bin\/)?web\s+(?:read|open)\b/.test(cmd) && sites.length) return `Reading ${sites.join(", ")}`;
+    if (/\bcurl\b/.test(cmd) && sites.length) return `Fetching data from ${sites.join(", ")}`;
+    return "";
+  }
+  if (name === "present") return args.at ? `Filling in the ${clip(String(args.at).replace(/^#/, "").replace(/[-_]/g, " "))} on the screen` : "Putting it on the screen";
+  if (name === "write" || name === "edit") {
+    const path = String(args.path || "");
+    if (/(^|\/)screen\/view\.html$/.test(path)) return "Drafting the screen";
+    if (/(^|\/)screen\/data\.json$/.test(path)) return "Updating the numbers on the screen";
+    return "";
+  }
+  if (name === "read" || name === "ls" || name === "grep" || name === "find") return "";
+  return name ? `Using ${clip(name.replace(/[-_]/g, " "))}` : "";
+}
+
+/**
  * The session as GPT-Live receives it. Only env and the host can change it, never the page.
  * `context` (the time, Monad's notes on the person) joins the instructions, so it is there from the
  * first word with no mid-conversation update to interrupt the voice.

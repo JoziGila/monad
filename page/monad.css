@@ -141,17 +141,20 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #aura { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 700ms var(--ease-out); }
 body[data-voice="live"] #aura, body[data-voice="connecting"] #aura { opacity: 1; }
 body[data-voice="connecting"] #aura { opacity: 0.45; }
-#aura::before, #aura::after {
-  content: ""; position: absolute; inset: 0; border-radius: 12px; padding: var(--w);
+/* a ring is masked to the window's edge; the glow is that ring, blurred after masking
+   (a filter on the masked element itself runs before its mask and leaves a hard band) */
+#aura .rim {
+  position: absolute; inset: 0; border-radius: 12px; padding: var(--w);
   background: conic-gradient(from var(--spin), #6ec3ff, #9b8cff, #e88cff, #ff8fa3, #ffc46b, #7fe0c5, #6ec3ff);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
           mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   animation: rim 9s linear infinite;
 }
-#aura::before { --w: 2px; opacity: calc(0.5 + var(--level, 0) * 0.5); }
-#aura::after { --w: calc(14px + var(--level, 0) * 22px); filter: blur(26px); opacity: calc(0.38 + var(--level, 0) * 0.55);
-  transition: padding 160ms linear; }
-html:not(.dark) #aura::after { opacity: calc(0.28 + var(--level, 0) * 0.45); }
+#aura > .rim { --w: 2px; opacity: calc(0.55 + var(--level, 0) * 0.45); }
+#aura .glow { position: absolute; inset: 0; filter: blur(calc(18px + var(--level, 0) * 14px));
+  opacity: calc(0.45 + var(--level, 0) * 0.5); }
+#aura .glow .rim { --w: calc(8px + var(--level, 0) * 16px); transition: padding 160ms linear; }
+html:not(.dark) #aura .glow { opacity: calc(0.35 + var(--level, 0) * 0.4); }
 
 #voicebar {
   position: fixed; z-index: 4; top: 14px; left: 50%; transform: translate(-50%, 0);
@@ -177,7 +180,7 @@ html:not(.dark) #aura::after { opacity: calc(0.28 + var(--level, 0) * 0.45); }
 @keyframes live-dot { 50% { opacity: 0.35; } }
 @keyframes island-in { from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); filter: blur(4px); } }
 @media (prefers-reduced-motion: reduce) {
-  #voicebar, #voicebar .dot, #aura::before, #aura::after { animation: none; }
+  #voicebar, #voicebar .dot, #aura .rim { animation: none; }
   #mic .bars i, #voicebar .bars i { transition: none; }
 }
   #composer[data-voice="live"] { box-shadow: var(--composer-shadow); }

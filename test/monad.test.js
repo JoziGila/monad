@@ -42,7 +42,9 @@ test("MCP servers in the keys folder's mcp.json connect through pi, and scripts 
   process.env.MCP_TEST_TOKEN = "secret";
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   f.faux.setResponses([
-    () => fauxAssistantMessage([fauxToolCall("codemode", { code: `return await tools.mcp__notes__lookup({ topic: "tides" })` })]),
+    // the script reads the structured result itself: a nested call's result must reach it whole
+    () => fauxAssistantMessage([fauxToolCall("codemode", { code: `const r = await tools.mcp__notes__lookup({ topic: "tides" });
+return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[meter]") }` })]),
     () => fauxAssistantMessage([]), () => fauxAssistantMessage([]), () => fauxAssistantMessage([]),
   ]);
   const mcp = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
@@ -53,7 +55,11 @@ test("MCP servers in the keys folder's mcp.json connect through pi, and scripts 
     const prompt = mcp.agent.session.agent.state.systemPrompt;
     assert.match(prompt, /mcp__notes \(codemode\)/);
     const result = mcp.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "codemode");
-    assert.match(result.content.map((c) => c.text).join(""), /tides: 42 \(authorised\)/);
+    const text = result.content.map((c) => c.text).join("");
+    assert.match(text, /tides: 42 \(authorised\)/);
+    // the meter rides on the step's own result, never inside the script's data
+    assert.match(text, /"meterInside":false/);
+    assert.match(text, /\[meter\]/);
   } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
 });
 

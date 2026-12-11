@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote } from "../host/voice.js";
-import { taskFrom, takeUntil, isStop, screenText, fit, resultFor } from "../page/voice.js";
+import { taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage } from "./faux.js";
@@ -21,6 +21,7 @@ test("the voice session is GPT-Live with client delegation, set by the host alon
   assert.equal(DEFAULT_MODEL, "gpt-live-1.1");
   assert.deepEqual(s.delegation, { type: "client" });
   assert.match(s.instructions, /Delegation policy/);
+  assert.match(s.instructions, /Monad answers; you never do/, "facts go to the screen, even ones the talker knows");
   assert.equal(s.audio, undefined, "OpenAI's default voice unless MONAD_VOICE says otherwise");
   assert.deepEqual(voiceSession({ MONAD_VOICE: "meridian", MONAD_VOICE_MODEL: "gpt-live-1" }).audio, { output: { voice: "meridian" } });
   assert.equal(voiceSession({ MONAD_VOICE_MODEL: "gpt-live-1" }).model, "gpt-live-1");
@@ -78,6 +79,16 @@ test("the page hands Monad the words, knows a stop, and tells the talker what la
   assert.equal(fit("short"), "short");
   assert.ok(fit("a".repeat(5000)).length <= 1800);
   assert.ok(fit("漢".repeat(5000)).length <= 450);
+  // progress is a note to say, never a guess; the island says what's happening now
+  assert.match(progressNote(12, 0), /12 seconds/);
+  assert.match(progressNote(27, 1), /worded differently/);
+  assert.match(progressNote(8, 0), /Don't guess/);
+  assert.equal(islandLabel({ phase: "connecting" }), "Connecting");
+  assert.equal(islandLabel({ phase: "live", speaking: "monad", working: true, seconds: 20 }), "Speaking");
+  assert.equal(islandLabel({ phase: "live", speaking: "you" }), "Listening");
+  assert.equal(islandLabel({ phase: "live", working: true, seconds: 1 }), "On it");
+  assert.equal(islandLabel({ phase: "live", working: true, seconds: 14 }), "Working · 14s");
+  assert.equal(islandLabel({ phase: "live" }), "Listening");
 });
 
 test("only this machine, by name, may call the API or open the socket", () => {

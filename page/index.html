@@ -46,6 +46,13 @@
   <main id="stage" aria-live="polite"></main>
   <div id="zoom" hidden></div>
   <aside id="thought" hidden aria-hidden="true"></aside>
+  <!-- live voice: a glass island at the top while the conversation is open (page/voice.js) -->
+  <div id="voicebar" role="status" aria-live="polite" hidden>
+    <span class="dot" aria-hidden="true"></span>
+    <span class="label">Connecting</span>
+    <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <button class="end" type="button" aria-label="End voice conversation">End</button>
+  </div>
   <footer id="dock">
     <p id="caption" role="status"></p>
     <form id="composer" autocomplete="off">
@@ -57,7 +64,6 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
         <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       </button>
-      <span id="live" aria-hidden="true">Live</span>
     </form>
   </footer>
 </body>

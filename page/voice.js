@@ -17,6 +17,7 @@ const SETTLE_MS = 700;          // transcript fragments can trail the delegation
 const QUIET_MS = 3 * 60_000;    // a session nobody speaks in for this long closes: it bills by the minute
 const STALE_MS = 10 * 60_000;   // a hand-off older than this no longer keeps the session open
 const MAX_TOKENS = 450;         // GPT-Live takes at most 500 tokens per append
+const PROGRESS = [8_000, 15_000, 15_000];   // spoken progress while Monad works: when, and at most how often
 
 /** The words to hand Monad, tidied. */
 export function taskFrom(heard) {
@@ -54,6 +55,21 @@ export function fit(text, tokens = MAX_TOKENS) {
   return i < text.length ? `${text.slice(0, i - 1)}…` : text;
 }
 
+/** A spoken progress note while Monad works, never a guess at the answer. */
+export function progressNote(seconds, n) {
+  return `Monad is still working on their request (${seconds} seconds so far). Tell them in a few words that it's coming${n ? ", worded differently from before" : ""}. Don't guess or preview the answer.`;
+}
+
+/** What the island says: what the conversation is doing right now. */
+export function islandLabel({ phase, speaking, working, seconds }) {
+  if (phase === "connecting") return "Connecting";
+  if (phase === "closing") return "Ending";
+  if (speaking === "monad") return "Speaking";
+  if (speaking === "you") return "Listening";
+  if (working) return seconds >= 3 ? `Working · ${seconds}s` : "On it";
+  return "Listening";
+}
+
 /** What the talker hears when Monad's turn ends. */
 export function resultFor({ line, screen }) {
   if (line) return `Monad answered on the screen and wrote this line for them to hear: "${line}". Say it to them in your own words, in one sentence.`;
@@ -79,9 +95,11 @@ const CLOSED = {
  *   on(kind, fn) page events: "state" (idle/working/offline), "view" (a screen and its version:
  *                above 0 for live screens, -1 when looking back, -2 for overlays like sign-in)
  */
-export function createVoice({ button, ask, stop, stage, line, caption, on }) {
+export function createVoice({ button, island, ask, stop, stage, line, caption, on }) {
   let pc = null, dc = null, mic = null, audio = null, levels = null;
   const composer = button.closest("form") || button.parentElement;
+  const label = island?.querySelector(".label");
+  let speaking = "", workingSince = 0, ticker = null, progress = null;
   let phase = "off";            // off → connecting → live → closing → off
   let run = 0;                  // bumps on every start and end, so a cancelled start stops itself
   let fragments = [];           // the person's transcript since the last hand-off
@@ -97,7 +115,16 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
     button.setAttribute("aria-pressed", String(p === "live" || p === "connecting"));
     button.setAttribute("aria-label", p === "live" ? "End voice conversation" : "Talk to Monad");
     if (p === "off") delete composer.dataset.voice; else composer.dataset.voice = p;
+    if (island) island.hidden = p === "off";
+    status();
   };
+  // the island's words and look follow what is happening, a second at a time while Monad works
+  function status() {
+    if (!island) return;
+    const working = monad === "working" && !!workingSince;
+    island.dataset.state = phase === "connecting" ? "connecting" : working && !speaking ? "working" : speaking || "live";
+    label.textContent = islandLabel({ phase, speaking, working, seconds: working ? Math.round((Date.now() - workingSince) / 1000) : 0 });
+  }
   function emit(event) {
     if (dc?.readyState !== "open") return null;
     const event_id = `monad_${++seq}`;
@@ -143,7 +170,7 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
       if (abandoned()) return;
       if (!res.ok) throw new Error(out.error || `voice session failed (${res.status})`);
       pc = peer; dc = channel; mic = stream; audio = sound;   // session.started may come right after
-      try { levels = meter(composer, stream, sound.srcObject); } catch {}   // the look is optional
+      try { levels = meter([composer, island].filter(Boolean), stream, sound.srcObject, (who) => { if (who !== speaking) { speaking = who; status(); } }); } catch {}   // the look is optional
       await peer.setRemoteDescription({ type: "answer", sdp: out.sdp });
     } catch (e) {
       if (my !== run) return void abandoned();
@@ -209,6 +236,19 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
     // a hand-off while Monad works steers that turn; the earlier task is folded into this one
     if (task) append("session.thinking.append", "That request was folded into the newer one.", task.id);
     task = { id, v: live, at: Date.now(), viewed: false };
+    clearTimeout(progress);
+    tell(0);
+  }
+
+  // Say how it's going while Monad works: a few times, never over the person, never a guess.
+  function tell(n) {
+    if (n >= PROGRESS.length) return;
+    progress = setTimeout(() => {
+      if (!task || monad !== "working" || phase !== "live") return;
+      if (speaking === "you") return void tell(n);          // they're talking: try again a little later
+      append("session.commentary.append", progressNote(Math.round((Date.now() - task.at) / 1000), n), task.id);
+      tell(n + 1);
+    }, PROGRESS[n]);
   }
 
   // The talker knows what the screen shows, so "what's on screen?" needs no hand-off.
@@ -233,6 +273,11 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
   on("state", (s) => {
     const was = monad;
     monad = s;
+    if (s === "working" && was !== "working") workingSince = Date.now();
+    if (s !== "working") { workingSince = 0; clearTimeout(progress); }
+    clearInterval(ticker);
+    if (s === "working" && phase !== "off") ticker = setInterval(status, 1000);
+    status();
     if (phase === "live" && s === "idle" && was !== "idle") { share(); landed(); }   // working→idle, or back from offline
   });
   on("view", (v) => {
@@ -246,8 +291,8 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
     const was = phase;
     run++;
     show("off");
-    task = null; fragments = []; spoken = ""; results.clear();
-    clearInterval(quiet);
+    task = null; fragments = []; spoken = ""; speaking = ""; results.clear();
+    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress);
     try { dc?.close(); } catch {}
     try { pc?.close(); } catch {}
     mic?.getTracks().forEach((t) => t.stop());
@@ -269,15 +314,16 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
 
   // a real click only: a script on the screen must not be able to open the microphone
   button.addEventListener("click", (e) => { if (e.isTrusted) phase === "off" ? start() : close(); });
+  island?.querySelector(".end")?.addEventListener("click", (e) => { if (e.isTrusted) close(); });
   addEventListener("pagehide", () => { emit({ type: "session.close" }); end(null); });
   return { get phase() { return phase; } };
 }
 
 /**
- * The dock's live look: who is speaking and how loud, from the mic and the voice's own audio.
- * Sets data-voice on the composer and --level (0..1) for the bars; costs one rAF loop while live.
+ * The live look: who is speaking and how loud, from the mic and the voice's own audio. Sets
+ * --level (0..1) and data-speaking on each surface; costs one rAF loop while live.
  */
-function meter(composer, mic, remote) {
+function meter(surfaces, mic, remote, onSpeaking) {
   const ctx = new AudioContext();
   const probe = (stream) => {
     if (!stream?.getAudioTracks().length) return null;
@@ -298,14 +344,19 @@ function meter(composer, mic, remote) {
   const loop = () => {
     const y = level(you), t = level(them);
     smooth = smooth * 0.7 + Math.max(y, t) * 0.3;
-    composer.style.setProperty("--level", smooth.toFixed(3));
-    composer.dataset.speaking = t > 0.06 ? "monad" : y > 0.06 ? "you" : "";
+    const who = t > 0.06 ? "monad" : y > 0.06 ? "you" : "";
+    for (const el of surfaces) { el.style.setProperty("--level", smooth.toFixed(3)); el.dataset.speaking = who; }
+    onSpeaking(who);
     frame = requestAnimationFrame(loop);
   };
   loop();
   return {
     hear(stream) { them = probe(stream); },
-    stop() { cancelAnimationFrame(frame); ctx.close().catch(() => {}); composer.style.removeProperty("--level"); delete composer.dataset.speaking; },
+    stop() {
+      cancelAnimationFrame(frame);
+      ctx.close().catch(() => {});
+      for (const el of surfaces) { el.style.removeProperty("--level"); delete el.dataset.speaking; }
+    },
   };
 }
 

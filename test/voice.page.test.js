@@ -52,6 +52,9 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     await page.waitForFunction(() => window.__answer === "v=0\r\nanswer");
     await page.evaluate(() => window.__live({ type: "session.started", session: { id: "live_t" } }));
     assert.equal(await page.getAttribute("#mic", "data-state"), "live");
+    assert.ok(await page.isVisible("#voicebar"), "the live island shows");
+    assert.equal(await page.textContent("#voicebar .label"), "Listening");
+    assert.equal(await page.getAttribute("#composer", "data-voice"), "live");
     // the talker learns what the screen shows at the start
     assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && e.delegation_id === null)));
 
@@ -100,11 +103,12 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     await page.click("#mic");
     await page.waitForFunction(() => window.__answer === "v=0\r\nanswer2");
     await page.evaluate(() => window.__live({ type: "session.started", session: { id: "live_2" } }));
-    // ending the conversation closes the session gracefully
-    await page.click("#mic");
+    // ending the conversation (from the island's End) closes the session gracefully
+    await page.click("#voicebar .end");
     assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.close")));
     await page.evaluate(() => window.__live({ type: "session.closed", reason: "close_requested" }));
     assert.equal(await page.getAttribute("#mic", "data-state"), "off");
+    assert.ok(!(await page.isVisible("#voicebar")), "the island leaves with the conversation");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

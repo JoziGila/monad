@@ -785,6 +785,7 @@ window.monad = Object.freeze({
 // Voice: GPT-Live talks while Monad works (page/voice.js). Spoken words reach Monad like typed ones.
 createVoice({
   button: $("#mic"),
+  island: $("#voicebar"),
   ask(text) {
     if (ws?.readyState !== 1) return false;
     send({ type: "say", text, source: "voice" });

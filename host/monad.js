@@ -22,6 +22,7 @@ import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 import { promote } from "./handover.js";
+import { startVoice, spokenNote } from "./voice.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -121,6 +122,11 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         return { ok: true };
       }
       case "history": return history();
+      case "voice": {        // the page's WebRTC offer, answered by GPT-Live with the host's key
+        const v = await startVoice(body);
+        world.log({ type: "voice", session: v.session });
+        return v;
+      }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);
     }
@@ -169,10 +175,19 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         if (page.scrub !== undefined) backToLive(page);
         if (text === "/connect" || text === "/model") { connect.open(); break; }
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
-        world.log({ type: "say", text, about });
+        const spoken = msg.source === "voice";
+        world.log({ type: "say", text, about, source: spoken ? "voice" : undefined });
         screen.broadcast({ type: "said", text });
-        if (screen.overlaid || !(await connect.ready())) { waiting = text; setState("idle", agent?.wake); if (!screen.overlaid) connect.open(); break; }
-        agent.say(about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text);
+        const notes = [about && `(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)`, spoken && spokenNote].filter(Boolean);
+        const message = notes.length ? `${text}\n\n${notes.join("\n")}` : text;
+        if (screen.overlaid || !(await connect.ready())) {
+          waiting = message;
+          setState("idle", agent?.wake);
+          page.send(JSON.stringify({ type: "state", state, since, wake }));   // the page set itself working
+          if (!screen.overlaid) connect.open();
+          break;
+        }
+        agent.say(message);
         break;
       }
       case "event": {

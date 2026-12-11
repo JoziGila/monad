@@ -1,0 +1,89 @@
+// Voice: a fast talker in front of the slow agent. GPT-Live holds the spoken conversation in the
+// person's page; whenever it needs real work it delegates to the client (us), and the page hands
+// the person's words to Monad like typed ones. Monad still answers on the screen; the talker
+// only says the one line Monad wrote for the ear, or a sentence about the new screen.
+//
+// Trust boundary: the OpenAI key stays in the host (~/.monad/keys/env). The page posts only its
+// WebRTC offer; the host adds the key and a fixed session configuration, so nothing the page or
+// the agent writes can change the model, the instructions or who pays. The answer it returns is
+// the SDP for the page's own peer connection and the session id, nothing more.
+
+const API = () => (process.env.MONAD_VOICE_API || "https://api.openai.com").replace(/\/$/, "");
+export const DEFAULT_MODEL = "gpt-live-1.1";
+
+// The talker's whole job, in its own words. Delegation conditions follow OpenAI's Live prompting
+// template: concrete triggers, no guessing while the backend works.
+export const INSTRUCTIONS = `You are the voice of Monad, a personal assistant that answers on a full-window screen.
+You and Monad are one assistant to the person: you listen and talk; Monad, your backend, does the
+work and puts every answer on the screen. You hear what the screen shows in your context.
+
+Speaking:
+- Talk like a calm, quick colleague. One or two short sentences at a time. Use the person's language.
+- The screen carries details: never read a screen aloud, never list more than three things.
+- When Monad's result arrives, say it in your own words in one sentence, then stop and listen.
+
+Delegation policy:
+Backend: Monad. It can look things up on the web, read and write files, run code, and build any
+screen: answers, tables, charts, plans, tools, timers.
+Delegate to the backend when:
+- The person asks a question that needs facts, figures, research or anything current.
+- They ask for something to be shown, made, changed, planned, compared, saved or done.
+- They correct, narrow or add to a request already in progress.
+- They ask to stop, cancel or forget what Monad is doing.
+Do not delegate when:
+- They greet you, thank you, or make small talk.
+- They ask what is on the screen right now, or to repeat what you just said: answer from context.
+- You cannot tell what they want: ask one short question instead.
+Delegate before giving any answer that depends on the backend. Never guess or invent a result
+while waiting; say briefly that you're on it, and if they ask how it's going, say Monad is still
+working.`;
+
+/** The session as GPT-Live receives it. Only env can change it, never the page. */
+export function voiceSession(env = process.env) {
+  const session = {
+    model: env.MONAD_VOICE_MODEL || DEFAULT_MODEL,
+    instructions: INSTRUCTIONS,
+    // no standby (wake_policy/idle_timeout_s): Monad's turns run 6–45 s in silence, and a paused
+    // session might not speak the result when it lands. The page closes the session instead.
+    delegation: { type: "client" },
+  };
+  if (env.MONAD_VOICE) session.audio = { output: { voice: env.MONAD_VOICE } };
+  return session;
+}
+
+/** An Error whose status the HTTP layer passes on. */
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/**
+ * Exchange the page's WebRTC offer for GPT-Live's answer.
+ * Resolves to { session, sdp }; rejects with an Error carrying an HTTP status.
+ */
+export async function startVoice({ sdp }, { env = process.env, fetch = globalThis.fetch } = {}) {
+  if (typeof sdp !== "string" || !sdp.startsWith("v=") || sdp.length > 64_000) throw fail(400, "a WebRTC offer (SDP) is required");
+  const key = env.OPENAI_API_KEY;
+  if (!key) throw fail(503, "Voice needs an OpenAI API key: add OPENAI_API_KEY=sk-... to ~/.monad/keys/env and restart Monad.");
+  let res;
+  try {
+    res = await fetch(`${API()}/v1/live/sessions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ session: voiceSession(env), transport: { type: "webrtc", sdp } }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e) {
+    throw fail(502, `Couldn't reach OpenAI: ${e.cause?.code || e.message}`);
+  }
+  const text = await res.text();
+  let body = null;
+  try { body = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    const why = body?.error?.message || text.slice(0, 300) || res.statusText;
+    throw fail(res.status === 401 || res.status === 403 ? 502 : res.status, `OpenAI refused the voice session (${res.status}): ${why}`);
+  }
+  const answer = body?.transport?.sdp, id = body?.session?.id;
+  if (typeof answer !== "string" || !answer.startsWith("v=")) throw fail(502, "OpenAI answered without a WebRTC answer");
+  return { session: typeof id === "string" ? id : null, sdp: answer };
+}
+
+/** How a spoken message reaches the agent: the words, and what being heard asks of it. */
+export const spokenNote = "(They said this aloud and hear you through their voice. Put the one thing they should hear in a single short <m-say> line on the screen; it is read to them.)";

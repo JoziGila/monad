@@ -202,8 +202,10 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         screen.syncData();
         if (screen.dataError) add.push(screen.dataError);
       }
-      // the meter rides on the step's last result, so it is written once and stays cache-stable
-      if (--cycle.waiting === 0) add.push(meter());
+      // the meter rides on the step's last result, so it is written once and stays cache-stable.
+      // A codemode script's own calls (parentToolCallId) answer the script, not the model: they don't
+      // count, and their results stay whole (replacing content drops an MCP structuredContent).
+      if (!e.parentToolCallId && --cycle.waiting === 0) add.push(meter());
       if (!add.length) return;
       const words = e.content.filter((c) => c.type !== "image"), pictures = e.content.filter((c) => c.type === "image");
       return { content: [...words, { type: "text", text: `\n${add.join("\n")}` }, ...pictures] };   // a picture stays last

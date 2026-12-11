@@ -80,7 +80,8 @@ const CLOSED = {
  *                above 0 for live screens, -1 when looking back, -2 for overlays like sign-in)
  */
 export function createVoice({ button, ask, stop, stage, line, caption, on }) {
-  let pc = null, dc = null, mic = null, audio = null;
+  let pc = null, dc = null, mic = null, audio = null, levels = null;
+  const composer = button.closest("form") || button.parentElement;
   let phase = "off";            // off → connecting → live → closing → off
   let run = 0;                  // bumps on every start and end, so a cancelled start stops itself
   let fragments = [];           // the person's transcript since the last hand-off
@@ -90,7 +91,13 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
   let monad = "idle", lastShared = "", seq = 0, lastHeard = 0, quiet = null, farewell = null;
   const results = new Map();    // event_id of a result append → its delegation, to report failures
 
-  const show = (p) => { phase = p; button.dataset.state = p; button.setAttribute("aria-pressed", String(p === "live" || p === "connecting")); };
+  const show = (p) => {
+    phase = p;
+    button.dataset.state = p;
+    button.setAttribute("aria-pressed", String(p === "live" || p === "connecting"));
+    button.setAttribute("aria-label", p === "live" ? "End voice conversation" : "Talk to Monad");
+    if (p === "off") delete composer.dataset.voice; else composer.dataset.voice = p;
+  };
   function emit(event) {
     if (dc?.readyState !== "open") return null;
     const event_id = `monad_${++seq}`;
@@ -117,7 +124,11 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
       if (abandoned()) return;
       peer = new RTCPeerConnection();
       const sound = new Audio(); sound.autoplay = true;
-      peer.addEventListener("track", (e) => { sound.srcObject = new MediaStream([e.track]); sound.play().catch(() => {}); });
+      peer.addEventListener("track", (e) => {
+        sound.srcObject = new MediaStream([e.track]);
+        sound.play().catch(() => {});
+        if (my === run) levels?.hear(sound.srcObject);
+      });
       for (const t of stream.getAudioTracks()) peer.addTrack(t, stream);
       const channel = peer.createDataChannel("oai-events");    // before the offer, as GPT-Live expects
       channel.addEventListener("message", (e) => { if (my === run) { try { receive(JSON.parse(e.data)); } catch {} } });
@@ -132,6 +143,7 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
       if (abandoned()) return;
       if (!res.ok) throw new Error(out.error || `voice session failed (${res.status})`);
       pc = peer; dc = channel; mic = stream; audio = sound;   // session.started may come right after
+      try { levels = meter(composer, stream, sound.srcObject); } catch {}   // the look is optional
       await peer.setRemoteDescription({ type: "answer", sdp: out.sdp });
     } catch (e) {
       if (my !== run) return void abandoned();
@@ -150,7 +162,7 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
           const busy = monad === "working" || (task && Date.now() - task.at < STALE_MS);
           if (!busy && Date.now() - lastHeard > QUIET_MS) close("Voice closed after three quiet minutes.");
         }, 15_000);
-        caption("Listening. Talk to Monad; press the mic again to end.", "info");
+        caption("Live. Talk to Monad; press the mic again to end.", "info");
         share(true);
         if (monad === "working") append("session.thinking.append", "Monad is already working on the person's last request; its result will come on the screen.");
         break;
@@ -240,7 +252,8 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
     try { pc?.close(); } catch {}
     mic?.getTracks().forEach((t) => t.stop());
     if (audio) audio.srcObject = null;
-    pc = dc = mic = audio = null;
+    levels?.stop();
+    pc = dc = mic = audio = levels = null;
     if (message && was !== "off") caption(message, kind);
   }
 
@@ -258,6 +271,42 @@ export function createVoice({ button, ask, stop, stage, line, caption, on }) {
   button.addEventListener("click", (e) => { if (e.isTrusted) phase === "off" ? start() : close(); });
   addEventListener("pagehide", () => { emit({ type: "session.close" }); end(null); });
   return { get phase() { return phase; } };
+}
+
+/**
+ * The dock's live look: who is speaking and how loud, from the mic and the voice's own audio.
+ * Sets data-voice on the composer and --level (0..1) for the bars; costs one rAF loop while live.
+ */
+function meter(composer, mic, remote) {
+  const ctx = new AudioContext();
+  const probe = (stream) => {
+    if (!stream?.getAudioTracks().length) return null;
+    const a = ctx.createAnalyser();
+    a.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(a);
+    return { a, buf: new Uint8Array(a.fftSize) };
+  };
+  const level = (p) => {
+    if (!p) return 0;
+    p.a.getByteTimeDomainData(p.buf);
+    let sum = 0;
+    for (const v of p.buf) sum += ((v - 128) / 128) ** 2;
+    return Math.min(1, Math.sqrt(sum / p.buf.length) * 4);
+  };
+  const you = probe(mic);
+  let them = probe(remote), frame = 0, smooth = 0;
+  const loop = () => {
+    const y = level(you), t = level(them);
+    smooth = smooth * 0.7 + Math.max(y, t) * 0.3;
+    composer.style.setProperty("--level", smooth.toFixed(3));
+    composer.dataset.speaking = t > 0.06 ? "monad" : y > 0.06 ? "you" : "";
+    frame = requestAnimationFrame(loop);
+  };
+  loop();
+  return {
+    hear(stream) { them = probe(stream); },
+    stop() { cancelAnimationFrame(frame); ctx.close().catch(() => {}); composer.style.removeProperty("--level"); delete composer.dataset.speaking; },
+  };
 }
 
 function gathered(pc) {

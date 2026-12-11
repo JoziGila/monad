@@ -111,6 +111,35 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #mic[data-state="live"] { color: var(--background); background: var(--foreground); }
 #mic[data-state="live"] svg rect { fill: currentColor; }
 #mic[data-state="closing"] { opacity: 0.5; }
+
+/* Live voice: the composer becomes the conversation. A red dot and "Live" say it's open, the mic
+   turns into four bars that move with whoever is speaking (--level, set by page/voice.js), and
+   the composer's edge glows faintly with the sound. */
+#mic .bars { display: none; align-items: center; gap: 2px; height: 14px; }
+#mic .bars i { display: block; width: 2.5px; height: 100%; border-radius: 2px; background: currentColor;
+  transform: scaleY(calc(0.22 + var(--level, 0) * var(--k))); transition: transform 90ms linear; }
+#mic .bars i:nth-child(1) { --k: 0.55; } #mic .bars i:nth-child(2) { --k: 1; }
+#mic .bars i:nth-child(3) { --k: 0.8; } #mic .bars i:nth-child(4) { --k: 0.45; }
+#mic[data-state="live"] svg { display: none; }
+#mic[data-state="live"] .bars { display: flex; }
+#mic { order: 2; }
+#live { order: 1; display: none; align-items: center; gap: 6px; font: 500 11px/1 var(--font-mono);
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--foreground); opacity: 0.85; white-space: nowrap; }
+#live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--destructive);
+  animation: live-dot 1.6s var(--ease-in-out) infinite; }
+@keyframes live-dot { 50% { opacity: 0.35; } }
+#composer[data-voice="live"] #live { display: inline-flex; }
+#composer[data-voice="live"] #enter { display: none; }
+#composer[data-voice="live"] {
+  border-color: color-mix(in oklab, var(--foreground) 30%, transparent);
+  box-shadow: 0 0 0 calc(2px + var(--level, 0) * 10px) color-mix(in oklab, var(--foreground) calc(4% + var(--level, 0) * 10%), transparent), var(--composer-shadow);
+}
+#composer[data-voice="live"][data-speaking="monad"] #live { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  #live::before { animation: none; }
+  #mic .bars i { transition: none; }
+  #composer[data-voice="live"] { box-shadow: var(--composer-shadow); }
+}
 @media (prefers-reduced-motion: reduce) { #mic { animation: none !important; } }
 
 #composer {

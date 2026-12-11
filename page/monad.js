@@ -2,6 +2,7 @@
 // It never decides what to show. That is the agent's job.
 
 import { Idiomorph } from "/vendor/idiomorph.js";
+import { createVoice } from "/page/voice.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
@@ -672,6 +673,7 @@ function say(text, kind = "you") {
   caption.setAttribute("data-on", "");
   caption.title = text;
   if (kind === "info") fadeCaption(5000);
+  if (kind === "voice") fadeCaption(4000);   // what the voice said, while it says it
 }
 // the agent's own line (<m-say>) takes the caption slot, so the echo of their words steps aside
 document.addEventListener("monad:say", () => fadeCaption(0));
@@ -778,6 +780,23 @@ window.monad = Object.freeze({
   get data() { return structuredClone(data); },
   get state() { return state; },
   get version() { return version; },
+});
+
+// Voice: GPT-Live talks while Monad works (page/voice.js). Spoken words reach Monad like typed ones.
+createVoice({
+  button: $("#mic"),
+  ask(text) {
+    if (ws?.readyState !== 1) return false;
+    send({ type: "say", text, source: "voice" });
+    say(text, "you");
+    presence("working", state === "working" ? since : Date.now());
+    return true;
+  },
+  stop: () => send({ type: "stop" }),
+  stage: () => stage.innerText,
+  line: () => stage.querySelector("m-say")?.textContent,
+  caption: say,
+  on: (kind, fn) => listeners[kind]?.add(fn),
 });
 
 connect();

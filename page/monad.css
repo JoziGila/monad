@@ -96,6 +96,22 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #caption[data-on] { opacity: 1; transform: none; }
 #caption[data-kind="you"]::before { content: "you"; font-family: var(--font-mono); font-size: 11px; opacity: 0.6; margin-right: 0.75em; }
 #caption[data-kind="error"] { color: var(--destructive); white-space: normal; }
+#caption[data-kind="voice"]::before { content: "monad"; font-family: var(--font-mono); font-size: 11px; opacity: 0.6; margin-right: 0.75em; }
+
+/* voice: one quiet control; it fills while the conversation is open, and pulses while connecting */
+#mic {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px -4px 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer;
+  transition: color var(--dur-1), background var(--dur-1);
+}
+#mic svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#mic:hover, #mic:focus-visible { color: var(--foreground); background: var(--muted); outline: 0; }
+#mic[data-state="connecting"] { color: var(--foreground); animation: mic-wait 1.4s var(--ease-in-out) infinite; }
+@keyframes mic-wait { 50% { opacity: 0.35; } }
+#mic[data-state="live"] { color: var(--background); background: var(--foreground); }
+#mic[data-state="live"] svg rect { fill: currentColor; }
+#mic[data-state="closing"] { opacity: 0.5; }
+@media (prefers-reduced-motion: reduce) { #mic { animation: none !important; } }
 
 #composer {
   pointer-events: auto; position: relative;

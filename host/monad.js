@@ -22,7 +22,7 @@ import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 import { promote } from "./handover.js";
-import { startVoice, spokenNote, stepNote } from "./voice.js";
+import { startVoice, spokenNote, stepNote, quickTurn } from "./voice.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -132,6 +132,11 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         const v = await startVoice(body, { context: { now, mind } });
         world.log({ type: "voice", session: v.session });
         return v;
+      }
+      case "quick": {        // a spoken side question: answered at once, or routed to the screen
+        const r = await quickTurn(body);
+        world.log({ type: "quick", route: r.route, chars: String(body.text || "").length, source: r.source || undefined });
+        return r;
       }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);

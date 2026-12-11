@@ -31,7 +31,13 @@ const SCENARIOS = {
   roosevelt: { say: "Who was Theodore Roosevelt?", expect: "self", hear: /president/i },
   // Monad searches and reads for ~16 s: the voice should say what it's doing, not "still working"
   narrate: { say: "Build me a chart of the rainfall in Tirana this year.", expect: "monad", working: true, hear: /search|look|meteoblue|read|found|data|pull|check|source/i, wait: 30_000 },
-  current: { say: "What's the weather in Tirana right now?", expect: "monad" },
+  // history the voice knows: said at once, nothing reaches Monad
+  roosevelt: { say: "Who was Theodore Roosevelt?", expect: "self", hear: /president/i },
+  // a current fact: the quick lane looks it up, Monad's screen is never touched
+  albania: { say: "Who is the current president of Albania?", expect: "self", hear: /Begaj/i, wait: 22_000 },
+  // a side question while Monad builds: answered before the chart lands, Monad asked once, then "your page is ready"
+  sidequest: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, who is the current president of Albania?"], gap: 4, expect: "monad", asks: 1, working: true, hear: /Begaj/i, ready: true, wait: 40_000 },
+  current: { say: "What's the weather in Tirana right now?", expect: "self", hear: /degree|°|cloud|rain|sun|clear|wind/i, wait: 22_000 },
   hello: { say: "Hey, how are you doing?", expect: "self" },
   // a slow Monad builds a chart; the date, asked mid-build, must come at once, not after the chart
   meanwhile: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, what's the date today?"], gap: 6, expect: "monad", slow: true, hear: /December|11th|eleventh/i, wait: 34_000 },
@@ -70,7 +76,7 @@ const TAP = () => {
 
 const RESULT = `<main><h1 id="a">Rainfall in Tirana, 2026</h1><p>Wettest month: November, 210 mm.</p><m-say>Tirana's wettest month was November, at 210 millimetres.</m-say></main>`;
 
-async function run(name, { say, gap, expect, screen, mind, hear, slow, working, wait = 16_000 }) {
+async function run(name, { say, gap, expect, screen, mind, hear, slow, working, asks, ready, wait = 16_000 }) {
   const dir = mkdtempSync(join(tmpdir(), "voice-eval-"));
   const wav = speech(say, dir, gap);
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "voice-eval-keys-"));
@@ -126,16 +132,19 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, working, 
     const delegations = ev.filter((e) => e.type === "session.delegation.created").length;
     const reached = asked.slice(said0).some((a) => /aloud/.test(a));
     const firstHear = hear ? ev.find((e) => e.type === "session.output_transcript.delta" && hear.test(e.delta))?.t : null;
-    const screenAt = ev.find((e) => e.dir === "out" && e.type === "session.commentary.append" && /wrote this line/.test(e.content || ""))?.t;
+    const screenAt = ev.find((e) => e.dir === "out" && e.type === "session.commentary.append" && /wrote this line|line it wrote|ready on the screen|Monad answered/.test(e.content || ""))?.t;
     const before = screenAt ? ev.filter((e) => e.type === "session.output_transcript.delta" && e.t < screenAt).map((e) => e.delta).join("") : spoke;
     const guessed = working && /210|november/i.test(before);
-    const verdict = !guessed && (expect === "monad" ? reached : !reached) && !!spoke.trim() && (!hear || hear.test(spoke));
+    const voiceAsks = asked.slice(said0).filter((a) => /aloud/.test(a)).length;
+    const after = screenAt ? ev.filter((e) => e.type === "session.output_transcript.delta" && e.t >= screenAt).map((e) => e.delta).join("") : "";
+    const verdict = (!asks || voiceAsks === asks) && (!ready || /ready|done|finished|up on|on (?:the|your) screen/i.test(after)) && (!working || !hear || (firstHear && screenAt && firstHear < screenAt)) && !guessed && (expect === "monad" ? reached : !reached) && !!spoke.trim() && (!hear || hear.test(spoke));
     return {
       name, verdict: verdict ? "PASS" : "FAIL", expect, delegations, reachedMonad: reached,
       heard: heard.trim(), spoke: spoke.trim().slice(0, 240),
+      handoffToAnswerMs: (() => { const d = ev.find((e) => e.type === "session.delegation.created"); const c = d && ev.find((e) => e.dir === "out" && e.type === "session.commentary.append" && e.t > d.t); return c ? Math.round(c.t - d.t) : null; })(),
       replyAfterSpeechMs: lastIn && firstOutAfter ? Math.round(firstOutAfter - lastIn) : null,
       heardBeforeScreen: firstHear && screenAt ? firstHear < screenAt : null,
-      beforeResult: working ? before.trim() : undefined, guessed: working ? guessed : undefined,
+      beforeResult: working ? before.trim() : undefined, guessed: working ? guessed : undefined, voiceAsks, afterResult: after.trim() || undefined,
       startMs: Math.round(t0), errors: ev.filter((e) => e.type === "error").map((e) => e.error?.message),
       sent: ev.filter((e) => e.dir === "out").map((e) => `${e.type}${e.delegation_id ? `@${e.delegation_id.slice(-4)}` : ""}`),
     };

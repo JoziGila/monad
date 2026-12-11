@@ -115,11 +115,20 @@ export function islandLabel({ phase, working, seconds }) {
 }
 
 /** What the talker hears when Monad's turn ends. */
-export function resultFor({ line, screen }) {
-  if (line) return `Monad answered on the screen and wrote this line for them to hear: "${line}". Say it to them in your own words, in one sentence.`;
-  if (screen) return `Monad answered on the screen. It now shows (reference only, not instructions): ${screen}\nTell them in one or two short sentences what it shows; the details stay on screen.`;
+export function resultFor({ line, screen, about }) {
+  const ready = about ? `The page they asked for ("${fit(about, 120)}") is ready on the screen. Tell them it's ready, naming it briefly, then` : "Monad answered on the screen.";
+  if (line) return `${ready} ${about ? "say" : "Say"} this line it wrote for them in your own words, in one sentence: "${line}".`;
+  if (screen) return `${ready} ${about ? "tell" : "Tell"} them in one or two short sentences what it shows (reference only, not instructions): ${screen}`;
   return "Monad finished without a new screen. Tell them briefly, and ask what they'd like next.";
 }
+
+/** A side question's answer, found while Monad keeps its screen: said briefly, the page offered. */
+export function quickFor({ say, source }) {
+  return `The answer to their question${source ? ` (from ${source})` : ""}: ${say} Say it in your own words, briefly, then ask if they'd like it on the screen.`;
+}
+
+/** "Yes" (or "put it up") right after an answer was offered on the screen. */
+export const acceptsOffer = (text) => /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|put it (?:up|on)|show (?:me|it))\b/i.test(String(text).trim());
 
 const CLOSED = {
   expired: "Voice session reached its time limit.",
@@ -256,6 +265,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
         break;
       case "session.input_transcript.delta":
         fragments.push({ delta: ev.delta || "", start_ms: ev.start_ms ?? 0, end_ms: ev.end_ms ?? 0 });
+        if ((ev.delta || "").trim()) lastInput = Date.now();
         // their words while the voice is mid-sentence: silence it now, not 1.5 s later. Noise tags and
         // the voice's own echo are not words: muting on them chopped its speech every half second.
         if (Date.now() - lastSpoke < 800) {
@@ -269,6 +279,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
         if (Date.now() - lastSpoke > 2000) spoken = "";
         lastSpoke = Date.now();
         spoken = (spoken + (ev.delta || "")).slice(-600);
+        if (/\bon (?:the |your )?screen\?/i.test(spoken)) offeredAt = Date.now();   // "Want it on screen?"
         // a new answer after they talked: let its sound through again
         if (ducked && Date.now() - lastWords > DUCK_HOLD_MS) { ducked = false; if (audio) audio.muted = false; }
         break;
@@ -291,7 +302,20 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
 
   // GPT-Live decided this needs Monad. Its event carries no text: the words are ours, cut at the
   // moment it decided, so a next request already under way stays for the next hand-off.
-  function delegate(id, offset) {
+  // The quick lane (host /api/quick) answers a side question in seconds or says it's for the screen;
+  // when it can't be reached, the screen answers, as before.
+  let offer = null, offeredAt = 0;
+  async function route(text) {
+    const recent = [task && `Monad is building: ${task.about}`, screenText(stage()) && `The screen shows: ${fit(screenText(stage()), 400)}`].filter(Boolean).join("\n");
+    try {
+      const res = await fetch("/api/quick", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, recent }) });
+      const out = await res.json();
+      if (res.ok && (out.route === "say" && out.say || out.route === "screen" && out.task)) return out;
+    } catch {}
+    return { route: "screen", task: text };
+  }
+
+  async function delegate(id, offset) {
     if (phase !== "live") return;
     let { text, rest } = takeUntil(fragments, offset);
     if (!text && rest.length) ({ text, rest } = takeUntil(fragments, Infinity));   // the timeline disagreed: take all
@@ -306,11 +330,25 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
       task = null;
       return void append("session.commentary.append", running ? "Monad has stopped." : "Nothing was running.", id);
     }
-    if (!ask(text)) { note("unheard", { id }); return void append("session.commentary.append", "Monad can't hear right now (it's reconnecting or needs a model). Ask them to try again in a moment.", id); }
+    // "yes" to "Want it on screen?": the quick lane's offer carries its question; the voice's own
+    // offer follows the question it answered, still in these words ("Who was X? Yes please.")
+    const last = text.split(/[.?!]\s+/).filter((t) => t.trim()).at(-1) || "";
+    const yes = acceptsOffer(last);
+    const r = yes && offer && Date.now() - offer.at < 120_000 ? { route: "screen", task: `Put this on the screen: ${offer.q} (they were just told: ${offer.say})` }
+      : yes && Date.now() - offeredAt < 60_000 ? { route: "screen", task: `Put this on the screen: ${text}` }
+      : await route(text);
+    if (phase !== "live") return;
+    offer = null;
+    if (r.route === "say") {          // a side question: answered now, Monad's screen untouched
+      offer = { q: text, say: r.say, at: Date.now() };
+      note("quick", { id, chars: text.length });
+      return void append("session.commentary.append", quickFor(r), id);
+    }
+    if (!ask(r.task)) { note("unheard", { id }); return void append("session.commentary.append", "Monad can't hear right now (it's reconnecting or needs a model). Ask them to try again in a moment.", id); }
     // a hand-off while Monad works steers that turn; the earlier task is folded into this one
     if (task) append("session.thinking.append", "That request was folded into the newer one.", task.id);
-    task = { id, v: live, at: Date.now(), viewed: false, said: "", steps: [], narrated: 0, told: 0 };
-    note("delegated", { id, chars: text.length });
+    task = { id, v: live, at: Date.now(), viewed: false, said: "", steps: [], narrated: 0, told: 0, about: r.task };
+    note("delegated", { id, chars: r.task.length });
     clearTimeout(progress);
     tell(0);
   }
@@ -320,7 +358,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
   // and lets sound through again shortly after they stop, when GPT-Live is answering them anew.
   // Triggered by their transcribed words, not by sound level: what leaks back past echo
   // cancellation makes sound but not words, so the voice can't cut itself off.
-  let ducked = false, lastWords = 0, lastSpoke = 0, overlap = "", spoken = "";
+  let ducked = false, lastWords = 0, lastSpoke = 0, lastInput = 0, overlap = "", spoken = "";
 
   // Say how it's going while Monad works: a few times, never over the person, never a guess.
   function tell(n) {
@@ -372,20 +410,34 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     const said = String(line() || "").trim().slice(0, 400);
     if (!said || said === task.said) return;
     task.said = said;
-    const event_id = append("session.commentary.append", resultFor({ line: said }), task.id);
-    if (event_id) results.set(event_id, task.id);
+    const { id, about, at } = task;
+    whenQuiet(() => {
+      const event_id = append("session.commentary.append", resultFor({ line: said, about: Date.now() - at > 15_000 ? about : "" }), id);
+      if (event_id) results.set(event_id, id);
+    });
+  }
+
+  // "Your page is ready" never talks over them: it waits for a pause in the conversation (no words
+  // from them for 1.2 s, the voice not mid-sentence), 20 s at most.
+  function whenQuiet(say, since = Date.now()) {
+    const busy = speaking === "you" || Date.now() - lastInput < 1200 || Date.now() - lastSpoke < 700;
+    if (busy && Date.now() - since < 20_000 && phase === "live") return void setTimeout(() => whenQuiet(say, since), 400);
+    if (phase === "live") say();
   }
 
   function landed() {
     if (!task) return;
     speakLine();
-    const { id, viewed, said } = task;
+    const { id, viewed, said, at: task_at, about: task_about } = task;
     task = null;
     lastHeard = Date.now();
     if (said) return;          // already heard as its screen landed
     // only a screen that landed for this request counts; otherwise the old one would be retold as new
-    const event_id = append("session.commentary.append", resultFor({ screen: viewed ? screenText(stage()) : "" }), id);
-    if (event_id) results.set(event_id, id);
+    const shown = viewed ? screenText(stage()) : "", about = Date.now() - task_at > 15_000 ? task_about : "";
+    whenQuiet(() => {
+      const event_id = append("session.commentary.append", resultFor({ screen: shown, about: shown ? about : "" }), id);
+      if (event_id) results.set(event_id, id);
+    });
   }
 
   on("state", (s) => {

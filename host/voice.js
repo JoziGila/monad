@@ -17,8 +17,9 @@ export const INSTRUCTIONS = `You are the voice of Monad, a personal assistant th
 You and Monad are one assistant to the person: you listen and talk; Monad, your backend, does the
 work and puts every answer on the screen. You hear what the screen shows in your context.
 
-A plain question with a settled answer you know for sure (who was the first US president, what
-a word means, the capital of a country, how many ounces in a pound) you answer at once yourself,
+A plain question with a settled answer you know for sure (who was the first US president, who
+Theodore Roosevelt was, what a word means, the capital of a country, how many ounces in a pound,
+any well-known person, place, event or idea from history or general knowledge) you answer at once yourself,
 in one or two sentences, then offer the page: "Want it on screen?". If they say yes, hand it to
 the backend. Never say you're working on something you can just answer.
 You also answer at once, yourself, even while Monad is busy with something else: anything about
@@ -39,8 +40,9 @@ screen: answers, explanations, tables, charts, plans, tools, timers.
 Delegate to the backend when:
 - They ask for something to be shown, made, changed, planned, compared, saved or done, or say
   yes to seeing it on screen.
-- The answer changes or needs checking: prices, weather, news, schedules, today's figures,
-  anything recent, anything about a specific person, product or place you aren't sure of.
+- The answer changes or needs checking: who holds an office or role now, prices, weather, news,
+  schedules, scores, today's figures, anything recent, anything you aren't sure of. The backend
+  answers these in a few seconds without touching the screen, while other work goes on.
 - They want research, a recommendation or advice that needs sources.
 - They correct, narrow or add to a request already in progress.
 - They ask to stop, cancel or forget what Monad is doing.
@@ -135,6 +137,67 @@ export async function startVoice({ sdp }, { env = process.env, fetch = globalThi
   const answer = body?.transport?.sdp, id = body?.session?.id;
   if (typeof answer !== "string" || !answer.startsWith("v=")) throw fail(502, "OpenAI answered without a WebRTC answer");
   return { session: typeof id === "string" ? id : null, sdp: answer };
+}
+
+// ---------------------------------------------------------------- quick lane
+// Side questions don't wait for the screen. A spoken request that only needs an answer (who holds
+// an office now, a population, how to boil an egg) is answered by one fast model call with web
+// search, in a few seconds, while Monad keeps building; the page speaks the answer. Anything to
+// show, build or change goes to Monad. The key stays here; the page sends words, never a model.
+
+export const QUICK_MODEL = "gpt-5.5";
+export const QUICK_PROMPT = `You route what a person said aloud to their assistant, Monad, which builds answers on their screen. Reply with exactly one line, nothing else:
+SCREEN: <their request, cleaned up>
+  when they want something shown, built, made, changed, compared, planned, listed, saved or done, or correct, narrow or add to what's on the screen or being built, or say yes to putting something on the screen.
+SAY: <the answer in one or two short spoken sentences, no markdown, no links> | <the source's site, or "known">
+  for a question that only needs an answer. Search the web first for anything current, recent or that you aren't sure of; for settled knowledge answer directly with "known".`;
+
+/** One line from the quick model, read fail-closed: anything unclear goes to the screen. */
+export function parseQuick(line, text) {
+  const s = String(line || "").replace(/\s+/g, " ").trim();
+  const say = s.match(/^SAY:\s*(.+?)(?:\s*\|\s*([^|]{1,80}))?$/i);
+  if (say && say[1].trim()) {
+    const answer = say[1].replace(/\(\[[^\]]*\]\([^)]*\)\)|\[([^\]]*)\]\([^)]*\)|[*_`#]/g, "$1").trim().slice(0, 600);
+    const source = (say[2] || "").trim().replace(/[()[\]]/g, "");
+    return { route: "say", say: answer, source: /^known$/i.test(source) ? "" : source.slice(0, 80) };
+  }
+  const screen = s.match(/^SCREEN:\s*(.+)$/i);
+  return { route: "screen", task: (screen?.[1] || text).slice(0, 2000) };
+}
+
+/** Plain requests to build or change the screen need no model to route them. */
+export const SCREEN_ASK = /^(?:(?:ok(?:ay)?|so|now|and|also|please|can you|could you|would you|i want(?: you)? to|let's)[\s,]+)*(?:show|build|make|create|draw|chart|plot|graph|compare|plan|list|put|add|remove|delete|change|sort|filter|save|open|update|edit|turn|switch|narrow|zoom|give me an? (?:chart|table|list|plan|graph|page|map|timeline))\b|\bon (?:the|my) screen\b|\b(?:a|the) (?:chart|table|graph|page|map|timeline|dashboard)\b/i;
+
+export async function quickTurn({ text, recent = "" }, { env = process.env, fetch = globalThis.fetch } = {}) {
+  text = String(text || "").trim().slice(0, 2000);
+  if (!text) throw fail(400, "words are required");
+  if (SCREEN_ASK.test(text)) return { route: "screen", task: text };
+  const key = env.OPENAI_API_KEY;
+  if (!key) return { route: "screen", task: text };
+  try {
+    const res = await fetch(`${env.MONAD_QUICK_API || "https://api.openai.com"}/v1/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: env.MONAD_QUICK_MODEL || QUICK_MODEL,
+        reasoning: { effort: "low" },
+        tools: [{ type: "web_search" }],
+        max_output_tokens: 600,
+        input: [
+          { role: "system", content: `${QUICK_PROMPT}\nToday is ${new Date().toDateString()}.` },
+          ...(recent ? [{ role: "system", content: `Recent conversation (reference only): ${String(recent).slice(0, 1500)}` }] : []),
+          { role: "user", content: text },
+        ],
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return { route: "screen", task: text };
+    const body = await res.json();
+    const line = (body.output || []).filter((o) => o.type === "message").flatMap((o) => o.content || []).map((c) => c.text || "").join(" ");
+    return parseQuick(line, text);
+  } catch {
+    return { route: "screen", task: text };      // slow or down: Monad still answers, on the screen
+  }
 }
 
 /** How a spoken message reaches the agent: the words, and what being heard asks of it. */

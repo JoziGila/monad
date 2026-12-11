@@ -83,12 +83,13 @@ export function progressNote(seconds, n) {
   return `Monad is still working on their request (${seconds} seconds so far). Tell them in a few words that it's coming${n ? ", worded differently from before" : ""}. Don't guess or preview the answer.`;
 }
 
-/** What the island says: what the conversation is doing right now. */
-export function islandLabel({ phase, speaking, working, seconds }) {
+/**
+ * What the island says: the conversation's mode, not who is making sound this instant. Who speaks
+ * shows in motion (the bars and the light), so the words stay put while people talk.
+ */
+export function islandLabel({ phase, working, seconds }) {
   if (phase === "connecting") return "Connecting";
   if (phase === "closing") return "Ending";
-  if (speaking === "monad") return "Speaking";
-  if (speaking === "you") return "Listening";
   if (working) return seconds >= 3 ? `Working · ${seconds}s` : "On it";
   return "Listening";
 }
@@ -142,11 +143,22 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     status();
   };
   // the island's words and look follow what is happening, a second at a time while Monad works
+  let shownAt = 0, pending = null;
   function status() {
     if (!island) return;
     const working = monad === "working" && !!workingSince;
-    island.dataset.state = phase === "connecting" ? "connecting" : working && !speaking ? "working" : speaking || "live";
-    label.textContent = islandLabel({ phase, speaking, working, seconds: working ? Math.round((Date.now() - workingSince) / 1000) : 0 });
+    island.dataset.state = phase === "connecting" ? "connecting" : working ? "working" : "live";
+    island.dataset.speaking = speaking;
+    const text = islandLabel({ phase, working, seconds: working ? Math.round((Date.now() - workingSince) / 1000) : 0 });
+    if (text === label.textContent) return;
+    // a new mode shows at once; a mode can't flip back within 1.2 s (the seconds tick in place)
+    const sameMode = text.split(" ")[0] === label.textContent.split(" ")[0];
+    const wait = sameMode ? 0 : Math.max(0, 1200 - (Date.now() - shownAt));
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      if (!sameMode) { label.classList.remove("swap"); void label.offsetWidth; label.classList.add("swap"); shownAt = Date.now(); }
+      label.textContent = text;
+    }, wait);
   }
   function emit(event) {
     if (dc?.readyState !== "open") return null;
@@ -287,7 +299,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
   function tell(n) {
     if (n >= PROGRESS.length) return;
     progress = setTimeout(() => {
-      if (!task || monad !== "working" || phase !== "live") return;
+      if (!task || task.said || monad !== "working" || phase !== "live") return;   // answered already: no "still working"
       if (speaking === "you") return void tell(n);          // they're talking: try again a little later
       append("session.commentary.append", progressNote(Math.round((Date.now() - task.at) / 1000), n), task.id);
       tell(n + 1);
@@ -349,7 +361,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     run++;
     show("off");
     task = null; fragments = []; spoken = ""; speaking = ""; results.clear();
-    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(unduck); ducked = false;
+    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(unduck); clearTimeout(pending); ducked = false;
     try { dc?.close(); } catch {}
     try { pc?.close(); } catch {}
     mic?.getTracks().forEach((t) => t.stop());
@@ -403,7 +415,8 @@ function meter(surfaces, mic, remote, onSpeaking) {
     // while the voice plays, what leaks back past echo cancellation is quiet; only a clear voice
     // over it counts as them talking, so the voice can't interrupt itself on laptop speakers
     const heard = level(you), y = t > 0.06 && heard < 0.15 ? 0 : heard;
-    smooth = smooth * 0.8 + Math.max(y, t) * 0.2;
+    const peak = Math.max(y, t);
+    smooth = peak > smooth ? smooth * 0.55 + peak * 0.45 : smooth * 0.93 + peak * 0.07;   // rise fast, settle slowly
     const { who, you: talking } = gate({ you: y, monad: t }, performance.now());
     for (const el of surfaces) { el.style.setProperty("--level", smooth.toFixed(3)); el.dataset.speaking = who; }
     onSpeaking(who, talking);

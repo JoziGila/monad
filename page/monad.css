@@ -119,7 +119,12 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 
 #mic .bars { display: none; align-items: center; gap: 2px; height: 14px; }
 #mic .bars i, #voicebar .bars i { display: block; width: 2.5px; height: 100%; border-radius: 2px; background: currentColor;
-  transform: scaleY(calc(0.22 + var(--level, 0) * var(--k))); transition: transform 90ms linear; }
+  --amp: calc(0.28 + var(--level, 0) * 0.72);
+  transform-origin: center; animation: wave 1.15s var(--ease-in-out) infinite; animation-delay: calc(var(--k) * -0.9s); }
+@keyframes wave {
+  0%, 100% { transform: scaleY(calc(0.18 + var(--amp) * 0.25)); }
+  50% { transform: scaleY(calc(0.25 + var(--amp) * var(--k))); }
+}
 :is(#mic, #voicebar) .bars i:nth-child(1) { --k: 0.5; } :is(#mic, #voicebar) .bars i:nth-child(2) { --k: 0.95; }
 :is(#mic, #voicebar) .bars i:nth-child(3) { --k: 0.75; } :is(#mic, #voicebar) .bars i:nth-child(4) { --k: 1; }
 #voicebar .bars i:nth-child(5) { --k: 0.4; }
@@ -169,7 +174,14 @@ html:not(.dark) #aura .glow { opacity: calc(0.35 + var(--level, 0) * 0.4); }
 #voicebar[hidden] { display: none; }
 #voicebar .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--destructive);
   box-shadow: 0 0 10px 1px color-mix(in oklab, var(--destructive) 60%, transparent); animation: live-dot 1.6s var(--ease-in-out) infinite; }
-#voicebar .label { min-width: 9ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#voicebar .label { min-width: 11ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#voicebar .label.swap { animation: swap 380ms var(--ease-out); }
+@keyframes swap { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } }
+/* who speaks shows in light, not words: their voice brightens the bars, the voice's own warms them */
+#voicebar .bars { transition: color 500ms var(--ease-out), opacity 500ms var(--ease-out); }
+#voicebar[data-speaking="you"] .bars { opacity: 1; }
+#voicebar[data-speaking="monad"] .bars { color: #ffc46b; opacity: 1; }
+#voicebar[data-speaking=""] .bars { opacity: 0.6; }
 #voicebar .bars { display: flex; align-items: center; gap: 2px; height: 14px; color: var(--foreground); opacity: 0.85; }
 #voicebar .end { height: 26px; padding: 0 12px; border: 0; border-radius: 999px; cursor: pointer;
   font: 500 12px/1 var(--font-sans); color: var(--background); background: var(--foreground); }
@@ -177,11 +189,12 @@ html:not(.dark) #aura .glow { opacity: calc(0.35 + var(--level, 0) * 0.4); }
 #voicebar .end:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #voicebar[data-state="connecting"] .dot { background: var(--muted-foreground); box-shadow: none; }
 #voicebar[data-state="working"] .label { color: var(--muted-foreground); }
+#voicebar .label { transition: color 500ms var(--ease-out); }
 @keyframes live-dot { 50% { opacity: 0.35; } }
 @keyframes island-in { from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); filter: blur(4px); } }
 @media (prefers-reduced-motion: reduce) {
   #voicebar, #voicebar .dot, #aura .rim { animation: none; }
-  #mic .bars i, #voicebar .bars i { transition: none; }
+  #mic .bars i, #voicebar .bars i { animation: none; transform: scaleY(calc(0.3 + var(--level, 0) * var(--k) * 0.7)); }
 }
   #composer[data-voice="live"] { box-shadow: var(--composer-shadow); }
 }

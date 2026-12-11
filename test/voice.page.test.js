@@ -70,7 +70,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     const result = await page.waitForFunction(() => window.__sent.find((e) => e.type === "session.commentary.append" && e.delegation_id === "d1"), null, { timeout: 10_000 });
     const { content } = await result.jsonValue();
     assert.match(content, /Cheapest is €38 by air\./, "the talker gets Monad's line for the ear");
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 13_000));   // past the first progress note
     assert.equal(await page.evaluate(() => window.__sent.filter((e) => e.type === "session.commentary.append" && e.delegation_id === "d1").length), 1, "said once, as its screen landed");
     assert.match(asked, /cheapest way to Rome/, "the words reached the agent");
     assert.match(asked, /<m-say>/, "and the agent knew they'd be heard");

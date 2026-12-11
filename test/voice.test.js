@@ -85,8 +85,7 @@ test("the page hands Monad the words, knows a stop, and tells the talker what la
   assert.match(progressNote(27, 1), /worded differently/);
   assert.match(progressNote(8, 0), /Don't guess/);
   assert.equal(islandLabel({ phase: "connecting" }), "Connecting");
-  assert.equal(islandLabel({ phase: "live", speaking: "monad", working: true, seconds: 20 }), "Speaking");
-  assert.equal(islandLabel({ phase: "live", speaking: "you" }), "Listening");
+  assert.equal(islandLabel({ phase: "live", working: true, seconds: 20 }), "Working · 20s", "who speaks doesn't change the words");
   assert.equal(islandLabel({ phase: "live", working: true, seconds: 1 }), "On it");
   assert.equal(islandLabel({ phase: "live", working: true, seconds: 14 }), "Working · 14s");
   assert.equal(islandLabel({ phase: "live" }), "Listening");

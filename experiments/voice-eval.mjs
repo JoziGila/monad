@@ -33,7 +33,7 @@ const SCENARIOS = {
   narrate: { say: "Build me a chart of the rainfall in Tirana this year.", expect: "monad", working: true, hear: /search|look|meteoblue|read|found|data|pull|check|source/i, wait: 30_000 },
   // history the voice knows: said at once, nothing reaches Monad
   roosevelt: { say: "Who was Theodore Roosevelt?", expect: "self", hear: /president/i },
-  // a current fact: the researcher looks it up beside the builder, the screen is never touched
+  // a current fact: a copy of Monad looks it up beside the builder, the screen is never touched
   albania: { say: "Who is the current president of Albania?", expect: "self", hear: /Begaj/i, wait: 28_000 },
   // a side question while Monad builds: answered before the chart lands, Monad asked once, then "your page is ready"
   sidequest: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, who is the current president of Albania?"], gap: 4, expect: "monad", asks: 1, working: true, hear: /Begaj/i, ready: true, wait: 40_000 },
@@ -86,13 +86,12 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, working, 
   const asked = [];
   f.faux.setResponses(Array.from({ length: 60 }, () => (ctx) => {
     const last = ctx.messages.at(-1);
-    // the researcher (same mind, no screen): reads a page for a few seconds, then answers or hands back
-    if (/Monad's researcher/.test(JSON.stringify(ctx.messages[0]))) {
+    // a copy without the screen: reads a page for a few seconds and answers, or asks for the screen
+    if (/a copy of Monad without the screen/.test(JSON.stringify(ctx.messages[0]))) {
       const q = JSON.stringify(ctx.messages.find((m) => m.role === "user")?.content);
-      if (last.role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 5; echo web read https://en.wikipedia.org/wiki/President_of_Albania" })]);
-      if (/chart|build|screen|page|show|yes/i.test(q)) return fauxAssistantMessage([fauxText(`SCREEN: ${q}`)]);
-      if (/weather/i.test(q)) return fauxAssistantMessage([fauxText("SAY: It's 8 degrees in Tirana with light rain. | wttr.in\nNOTES: 8°C, light rain, https://wttr.in/Tirana")]);
-      return fauxAssistantMessage([fauxText("SAY: Albania's president is Bajram Begaj, in office since July 2022. | en.wikipedia.org\nNOTES: Begaj since 24 July 2022, https://en.wikipedia.org/wiki/President_of_Albania")]);
+      if (/chart|build|screen|page|show|yes/i.test(q)) return fauxAssistantMessage([fauxToolCall("screen", { request: q })]);
+      if (last.role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 5; echo web read https://en.wikipedia.org/wiki/Albania" })]);
+      return fauxAssistantMessage([fauxText(/weather/i.test(q) ? "It's 8 degrees in Tirana with light rain, says wttr.in." : "Albania's president is Bajram Begaj, in office since July 2022, says Wikipedia.")]);
     }
     // working: a real-looking build, a search and a page read (each a few seconds), then the screen
     const PLAN = [

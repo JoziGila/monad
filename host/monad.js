@@ -22,7 +22,7 @@ import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 import { promote } from "./handover.js";
-import { startVoice, spokenNote, stepNote, researchTurn } from "./voice.js";
+import { startVoice, spokenNote, stepNote, spawnNote } from "./voice.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -71,7 +71,8 @@ async function main() {
 export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "seed"));
   const screen = createScreen(world);
-  const researching = new Set();      // spoken questions being researched beside the builder
+  const copies = new Set();           // Monads without the screen, alive now
+  const mind = () => { try { return readFileSync(world.path("mind.md"), "utf8").trim().slice(0, 6000); } catch { return ""; } };
   screen.restore();
 
   let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, idle = [];
@@ -127,23 +128,25 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
       case "history": return history();
       case "voice": {        // the page's WebRTC offer, answered by GPT-Live with the host's key
         // what Monad knows about them (mind.md) and the time, so the voice knows them from its first word
-        let mind = "";
-        try { mind = readFileSync(world.path("mind.md"), "utf8").trim().slice(0, 6000); } catch {}
         const now = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" }) + ` (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
-        const v = await startVoice(body, { context: { now, mind } });
+        const v = await startVoice(body, { context: { now, mind: mind() } });
         world.log({ type: "voice", session: v.session });
         return v;
       }
-      case "research": {     // a spoken question researched beside the builder, up to 3 at once
-        if (researching.size >= 3) return { route: "busy" };
-        const lane = String(body.lane || "").slice(0, 80), job = new AbortController();
-        researching.add(job);
-        const t = Date.now();
+      case "spawn": {        // spoken words for a copy of Monad beside the one with the screen, 3 at most
+        const text = String(body.text || "").trim().slice(0, 2000), lane = String(body.lane || "").slice(0, 80);
+        if (!text) throw Object.assign(new Error("words are required"), { status: 400 });
+        if (copies.size >= 3) return { busy: true };
+        const life = new AbortController(), t = Date.now();
+        copies.add(life);
         try {
-          const r = await researchTurn(body, { signal: job.signal, research: (q, o) => agent.research(q, { ...o, onStep: (tool, args) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text, lane }); } }) });
-          world.log({ type: "research", route: r.route, s: Math.round((Date.now() - t) / 100) / 10, chars: String(body.text || "").length, source: r.source || undefined });
+          const r = await agent.spawn(text, {
+            note: spawnNote({ recent: body.recent, mind: mind() }), signal: life.signal,
+            onStep: (tool, args) => { const step = stepNote(tool, args); if (step) screen.broadcast({ type: "step", text: step, lane }); },
+          }).catch((e) => ({ screen: text, error: e.message }));        // it failed: the Monad with the screen answers
+          world.log({ type: "spawn", text, ...r, s: Math.round((Date.now() - t) / 100) / 10 });
           return r;
-        } finally { researching.delete(job); }
+        } finally { copies.delete(life); }
       }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);
@@ -272,7 +275,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   const self = {
     url, world, screen, agent,
     get model() { return agent.model; },
-    async close() { await agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
+    async close() { for (const life of copies) life.abort(); await agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
   };
   return self;
 }

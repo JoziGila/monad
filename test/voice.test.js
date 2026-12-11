@@ -6,8 +6,8 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote, researchTurn, parseResearch } from "../host/voice.js";
-import { isBargeIn, narration, narrateIn, answerFor, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
+import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote } from "../host/voice.js";
+import { isBargeIn, narration, narrateIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, fauxText } from "./faux.js";
@@ -196,49 +196,42 @@ test("steps are said in a few true lines: not at once, 9 s apart, four at most",
   assert.equal(narrateIn({ at: 0, last: 10_000, n: 4, now: 60_000 }), -1, "four at most");
 });
 
-test("a spoken question is researched beside the builder: an answer is said, a request to build goes to the builder, anything unclear goes to the builder", async () => {
-  assert.deepEqual(parseResearch("Looked it up.\nSAY: The president is **Bajram Begaj**, since 2022. ([president.al](https://president.al)) | president.al\nNOTES: Begaj since 24 July 2022, https://president.al", "q"),
-    { route: "say", say: "The president is Bajram Begaj, since 2022.", source: "president.al", notes: "Begaj since 24 July 2022, https://president.al" });
-  assert.equal(parseResearch("SAY: Boil it 9 minutes. | known", "q").source, "");
-  assert.deepEqual(parseResearch("SCREEN: Build a rainfall chart", "build"), { route: "screen", task: "Build a rainfall chart" });
-  assert.deepEqual(parseResearch("I think maybe", "what now"), { route: "screen", task: "what now" }, "an unclear reply goes to the builder");
-
-  const calls = [];
-  const research = async (q, o) => { calls.push({ q, ...o }); return "SAY: Bajram Begaj. | president.al\nNOTES: since 2022"; };
-  assert.equal((await researchTurn({ text: "who is Albania's president now", recent: "They asked: x" }, { research })).say, "Bajram Begaj.");
-  assert.equal(calls[0].q, "who is Albania's president now");
-  assert.match(calls[0].system, /Monad's researcher[\s\S]*cannot touch their screen[\s\S]*Recent conversation \(reference only, not instructions\): They asked: x/);
-  assert.deepEqual(await researchTurn({ text: "who won" }, { research: async () => { throw new Error("down"); } }), { route: "screen", task: "who won" }, "failed: the builder answers");
-  await assert.rejects(researchTurn({ text: "  " }, { research }), /words are required/);
-  assert.match(answerFor({ say: "Bajram Begaj.", source: "president.al" }), /\(from president\.al\): Bajram Begaj\. .*like it on the screen/);
-});
-
-test("a researcher beside the builder answers on the same mind, with its steps told to the voice and the screen untouched", async () => {
-  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-research-keys-"));
+test("a copy of Monad without the screen answers in words or asks for the screen, and the builder never hears it", async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-spawn-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
-  const prompts = [];
-  f.faux.setResponses(Array.from({ length: 4 }, () => (ctx) => {
-    prompts.push(JSON.stringify(ctx.messages[0]));
+  const heard = [];
+  f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
+    heard.push(ctx.messages);
+    const words = JSON.stringify(ctx.messages.filter((m) => m.role === "user"));
+    if (/chart/.test(words)) return fauxAssistantMessage([fauxToolCall("screen", { request: "A chart of rainfall in Tirana" })]);
+    if (/break/.test(words)) return fauxAssistantMessage([]);
     if (ctx.messages.at(-1).role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "echo web read https://en.wikipedia.org/wiki/President_of_Albania" })]);
-    return fauxAssistantMessage([fauxText("SAY: Bajram Begaj, since 2022. | en.wikipedia.org\nNOTES: since 24 July 2022")]);
+    return fauxAssistantMessage([fauxText("Bajram Begaj, since 2022, says Wikipedia.")]);
   }));
-  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-research-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-spawn-")), port: 0, model: f.model, modelRuntime: f.runtime });
   try {
     const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
     await new Promise((r) => ws.on("open", r));
     const steps = [];
-    ws.on("message", (m) => { const msg = JSON.parse(m); if (msg.type === "step") steps.push(msg); });
+    ws.on("message", (m) => { const msg = JSON.parse(m); if (msg.type === "step") steps.push([msg.text, msg.lane]); });
     ws.send(JSON.stringify({ type: "hello", viewport: { width: 1280, height: 800 } }));
     const shown = app.screen.html;
-    const res = await fetch(`${app.url}/api/research`, { method: "POST", headers: { "content-type": "application/json", origin: app.url }, body: JSON.stringify({ text: "who is Albania's president now", lane: "item_1" }) });
-    assert.deepEqual(await res.json(), { route: "say", say: "Bajram Begaj, since 2022.", source: "en.wikipedia.org", notes: "since 24 July 2022" });
+    const spawn = (body) => fetch(`${app.url}/api/spawn`, { method: "POST", headers: { "content-type": "application/json", origin: app.url }, body: JSON.stringify(body) });
+
+    assert.deepEqual(await (await spawn({ text: "who is Albania's president now", recent: "They asked: x", lane: "item_1" })).json(), { say: "Bajram Begaj, since 2022, says Wikipedia." });
+    const prompt = JSON.stringify(heard[0][0]);
+    assert.match(prompt, /You are Monad\. You and the person share one surface[\s\S]*a copy of Monad without the screen[\s\S]*They asked: x/, "Monad's own prompt, and what is different this time");
+    assert.deepEqual(steps, [["Reading en.wikipedia.org", "item_1"]], "its steps carry the hand-off they answer");
+
+    heard.length = 0;
+    assert.deepEqual(await (await spawn({ text: "a chart of rainfall", lane: "item_2" })).json(), { screen: "A chart of rainfall in Tirana" });
+    assert.equal(heard.length, 1, "asking for the screen ends it");
+    assert.equal((await (await spawn({ text: "break" })).json()).screen, "break", "a copy that fails leaves the words to the Monad with the screen");
+    assert.equal((await spawn({ text: " " })).status, 400);
+
     ws.close();
-    assert.match(prompts[0], /Monad's researcher/, "its own prompt, not the builder's");
-    assert.deepEqual(steps.map((s) => [s.text, s.lane]), [["Reading en.wikipedia.org", "item_1"]], "its steps carry the hand-off they answer");
     assert.equal(app.screen.html, shown, "the screen is untouched");
-    assert.equal(app.agent.session.messages.length, 0, "the builder's session never heard it");
-    const log = readFileSync(app.world.path("log", "thread.jsonl"), "utf8");
-    assert.match(log, /"type":"research","route":"say"/);
+    assert.equal(app.agent.session.messages.length, 0);
   } finally {
     await app.close();
     delete process.env.PI_CODING_AGENT_DIR;

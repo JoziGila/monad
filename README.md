@@ -183,10 +183,9 @@ at `/api/voice`. GPT-Live bills by the minute while the mic is on, and the page
 closes the conversation after three quiet minutes. `MONAD_VOICE` picks a voice
 (such as `meridian` or `halo`), `MONAD_VOICE_MODEL` another model.
 
-The voice answers what it knows. A question it can't answer is researched by a
-second Monad on your own mind, beside the one building the screen and never
-touching it (up to three at once); the voice says the answer and offers the
-page. Ask for a page while another is being built and it asks whether to
+The voice answers what it knows. For the rest Monad spawns a copy of itself: same
+prompt, same mind, no screen (up to three at once). It looks things up beside the
+one building, its answer is spoken with the page offered, and it's gone. Ask for a page while another is being built and it asks whether to
 replace that one or add yours next to it as a card.
 
 <details>

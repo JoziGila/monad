@@ -45,7 +45,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(FAKE);
     await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
-    await page.route("**/api/research", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ route: "screen", task: JSON.parse(r.request().postData()).text }) }));
+    await page.route("**/api/spawn", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ screen: JSON.parse(r.request().postData()).text }) }));
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
 
@@ -146,8 +146,8 @@ test("while a page is built, questions are answered beside it, and a second page
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.addInitScript(FAKE);
     await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
-    const answers = { "who is Albania's president": { route: "say", say: "Bajram Begaj, since 2022.", source: "president.al", notes: "" } };
-    await page.route("**/api/research", (r) => { const { text } = JSON.parse(r.request().postData()); r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answers[text] || { route: "screen", task: text }) }); });
+    const answers = { "who is Albania's president": { say: "Bajram Begaj, since 2022." } };
+    await page.route("**/api/spawn", (r) => { const { text } = JSON.parse(r.request().postData()); r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answers[text] || { screen: text }) }); });
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
     await page.click("#mic");
@@ -162,7 +162,7 @@ test("while a page is built, questions are answered beside it, and a second page
     await say("b1", "chart the rainfall", 0);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "working");
     await say("q1", "who is Albania's president", 2000);
-    assert.match(await told("q1"), /Bajram Begaj, since 2022\. .*like it on the screen/, "answered while the page is built");
+    assert.match(await told("q1"), /Bajram Begaj, since 2022\.\n.*like it on the screen/, "answered while the page is built");
     await say("q2", "yes put that on the screen", 4000);
     assert.match(await told("q2"), /still building "chart the rainfall"[\s\S]*replace that page with this one, or add this one next to it/);
     await say("q3", "add it next to the chart", 6000);

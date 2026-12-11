@@ -437,33 +437,42 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     /** Keep the mind they chose for the next start. */
     remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
     /**
-     * A spoken question researched beside the builder: a fresh session on the same mind and world,
-     * with only read and bash (bin/web), no screen and no memory of its own. It takes as many steps
-     * as it needs; each step goes to onStep, for the voice to say. Returns its final words.
+     * Another Monad, for one request: same prompt, mind and world, without the screen. It ends with
+     * its words ({ say }), or by asking for the screen ({ screen: request }), and is gone.
      */
-    async research(question, { system, onStep = () => {}, signal } = {}) {
+    async spawn(words, { note = "", onStep = () => {}, signal } = {}) {
       if (!session.model) throw new Error("no model yet");
+      let copy, wanted = "";
       const loader = new DefaultResourceLoader({
         cwd: world.dir, agentDir,
         noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-        systemPromptOverride: () => system, appendSystemPromptOverride: () => [],
+        systemPromptOverride: () => `${prompt()}\n\n${note}`, appendSystemPromptOverride: () => [],
+        extensionFactories: [(pi) => pi.registerTool({
+          name: "screen", label: "Screen",
+          description: "Ask for the screen: hand this request to the Monad that holds it, at once; it does the looking up and the design. Ends your part.",
+          parameters: Type.Object({ request: Type.String({ description: "First line: a short name for it. Then what they asked for, complete in itself, in a line or two." }) }),
+          execute: async (_id, { request }) => { wanted = request; return { content: [{ type: "text", text: "Handed over." }], terminate: true }; },
+        })],
       });
       await loader.reload();
-      const { session: lane } = await createAgentSession({ cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: loader, tools: ["read", "bash"], sessionManager: SessionManager.inMemory(world.dir) });
+      ({ session: copy } = await createAgentSession({ cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: loader, tools: ["read", "bash", "screen"], sessionManager: SessionManager.inMemory(world.dir) }));
+      const stop = () => copy.abort();
       try {
-        await lane.bindExtensions?.({});
-        await lane.setModel(session.model);
-        lane.subscribe((e) => { if (e.type === "tool_execution_start") onStep(e.toolName, e.args); });
-        const stop = () => lane.abort();
+        await copy.bindExtensions?.({});
+        await copy.setModel(session.model);
+        copy.subscribe((e) => { if (e.type === "tool_execution_start" && !e.toolName.endsWith("screen")) onStep(e.toolName, e.args); });
         signal?.addEventListener("abort", stop, { once: true });
-        await lane.prompt(question);
-        signal?.removeEventListener("abort", stop);
-        if (signal?.aborted) throw new Error("stopped");
-        const last = lane.messages.filter((m) => m.role === "assistant").at(-1);
-        if (!last || last.stopReason === "error") throw new Error(last?.errorMessage || "no answer");
-        return (last.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+        signal?.throwIfAborted();
+        await copy.prompt(words);
+        if (wanted.trim()) return { screen: wanted.trim() };
+        signal?.throwIfAborted();
+        const last = copy.messages.filter((m) => m.role === "assistant").at(-1);
+        const say = (last?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+        if (!say || last.stopReason === "error" || last.stopReason === "aborted") throw new Error(last?.errorMessage || "no answer");
+        return { say };
       } finally {
-        lane.dispose();
+        signal?.removeEventListener("abort", stop);
+        copy.dispose();
       }
     },
     get model() { return session.model?.provider && session.model.provider !== "unknown" ? `${session.model.provider}/${session.model.id}` : "not connected yet (sign in on the page)"; },

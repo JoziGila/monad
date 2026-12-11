@@ -122,9 +122,9 @@ export function resultFor({ line, screen, about }) {
   return "Monad finished without a new screen. Tell them briefly, and ask what they'd like next.";
 }
 
-/** A researched answer, found while Monad keeps its screen: said briefly, the page offered. */
-export function answerFor({ say, source }) {
-  return `The answer to their question${source ? ` (from ${source})` : ""}: ${say} Say it in your own words, briefly, then ask if they'd like it on the screen.`;
+/** What a copy of Monad answered while the other keeps the screen: said briefly, the page offered. */
+export function answerFor(say) {
+  return `The answer to their question: ${fit(say, 350)}\nSay it in your own words, briefly, then ask if they'd like it on the screen.`;
 }
 
 const CLOSED = {
@@ -298,22 +298,22 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
 
   // GPT-Live decided this needs Monad. Its event carries no text: the words are ours, cut at the
   // moment it decided, so a next request already under way stays for the next hand-off.
-  // Every hand-off is researched first, beside the builder (host /api/research): an answer is said
-  // and the page offered; a request to show or build goes to the builder. When the builder is busy,
-  // the voice asks whether to replace its page or add this one next to it, and the builder hears
-  // their answer in their own words.
+  // They go to a fresh copy of Monad without the screen (host /api/spawn): it answers in words, said
+  // aloud with the page offered, or asks for the screen. When the Monad holding the screen is busy,
+  // the voice asks whether to replace its page or add this one next to it, and it hears their
+  // answer in their own words.
   let choice = null;                 // { task, at }: a page waiting for "replace or add?"
-  const recall = [];                  // the last few things asked and answered, for the researcher
+  const recall = [];                  // the last few things asked and answered, for the next copy
 
-  async function research(text, id) {
-    const recent = [...recall, task && `Monad is building: ${task.about}`, screenText(stage()) && `The screen shows: ${fit(screenText(stage()), 400)}`].filter(Boolean).join("\n");
+  async function spawn(text, id) {
+    const recent = [...recall, task && `Being built on the screen now: ${task.about}`, screenText(stage()) && `The screen shows: ${fit(screenText(stage()), 400)}`].filter(Boolean).join("\n");
     jobs.set(id, job(id));
     try {
-      const res = await fetch("/api/research", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, recent, lane: id }) });
+      const res = await fetch("/api/spawn", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, recent, lane: id }) });
       const out = await res.json();
-      if (res.ok && (out.route === "say" && out.say || out.route === "screen" && out.task || out.route === "busy")) return out;
+      if (res.ok && (out.say || out.screen || out.busy)) return out;
     } catch {} finally { jobs.delete(id); }
-    return { route: "screen", task: text };
+    return { screen: text };
   }
 
   async function delegate(id, offset) {
@@ -336,21 +336,21 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
       return build(`${wanted}\n\n(Monad was building "${task?.about || "the current page"}" when they asked for this. Asked whether to replace that page or add this one next to it as its own card, they said: "${text}".)`, id);
     }
     choice = null;
-    const r = await research(text, id);
+    const r = await spawn(text, id);
     if (phase !== "live") return;
-    if (r.route === "busy") return void append("session.commentary.append", "Three questions are being looked up already. Ask them to give it a moment.", id);
-    if (r.route === "say") {          // answered beside the builder; the page is offered, not built
-      recall.push(`They asked: ${fit(text, 200)} — told: ${r.say}${r.notes ? ` (research notes: ${fit(r.notes, 600)})` : ""}`);
+    if (r.busy) return void append("session.commentary.append", "Three questions are being looked up already. Ask them to give it a moment.", id);
+    if (r.say) {          // answered beside the builder; the page is offered, not built
+      recall.push(`They asked: ${fit(text, 200)} — told: ${fit(r.say, 600)}`);
       recall.splice(0, recall.length - 4);
-      note("researched", { id, chars: text.length });
-      return void append("session.commentary.append", answerFor(r), id);
+      note("answered", { id, chars: text.length });
+      return void append("session.commentary.append", answerFor(r.say), id);
     }
     if (monad === "working" && task) {
-      choice = { task: r.task, at: Date.now() };
+      choice = { task: r.screen, at: Date.now() };
       note("asked", { id });
       return void append("session.commentary.append", `Monad is still building "${fit(task.about, 120)}". Ask them in one short question: replace that page with this one, or add this one next to it as its own card? Hand their answer to the backend.`, id);
     }
-    build(r.task, id);
+    build(r.screen, id);
   }
 
   function build(text, id) {
@@ -384,8 +384,8 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
 
   // Duet-style: real steps (a search, a site read, a part of the screen filled) reach the voice as
   // they happen, a few at a time, so a wait sounds like work being done and never like filler. The
-  // builder's steps belong to its task; a researcher's carry the hand-off they answer (lane).
-  const jobs = new Map();             // hand-off id → a researcher's job, while it looks something up
+  // builder's steps belong to its task; a copy's carry the hand-off they answer (lane).
+  const jobs = new Map();             // hand-off id → a copy's job, while it works
   const job = (id) => ({ id, at: Date.now(), steps: [], narrated: 0, told: 0, timer: null });
   on("step", ({ text, lane }) => {
     const j = lane ? jobs.get(lane) : task;

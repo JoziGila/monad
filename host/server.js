@@ -15,6 +15,15 @@ const TYPES = {
   ".gif": "image/gif", ".webp": "image/webp", ".woff2": "font/woff2", ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
 
+// Who may use the API and the socket: only this machine, by name. The Host header must be a
+// loopback name (a DNS-rebound evil.com resolving to 127.0.0.1 still sends "Host: evil.com"), and a
+// browser's Origin must be that same host; tools without an Origin (bin/screen, tests) pass.
+const LOOPBACK = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
+export function trusted({ host, origin }) {
+  if (!LOOPBACK.test(host || "")) return false;
+  return origin === undefined || origin === `http://${host}`;
+}
+
 export function createHost({ root, world, screen, api, onPage }) {
   const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
   const mounts = [
@@ -42,12 +51,14 @@ export function createHost({ root, world, screen, api, onPage }) {
     const p = decodeURIComponent(url.pathname);
 
     if (p.startsWith("/api/")) {
+      // a web page elsewhere in the browser could otherwise promote commits or spend the voice key
+      if (!trusted(req.headers)) { res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "cross-origin request refused" })); return; }
       const body = await new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b)); });
       try {
         const out = await api(p.slice(5), body ? JSON.parse(body) : {}, url.searchParams);
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
       } catch (e) {
-        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: e.message }));
+        res.writeHead(e.status || 400, { "content-type": "application/json" }).end(JSON.stringify({ error: e.message }));
       }
       return;
     }
@@ -72,7 +83,8 @@ export function createHost({ root, world, screen, api, onPage }) {
     res.writeHead(404).end("not found");
   });
 
-  const wss = new WebSocketServer({ server, path: "/ws" });
+  // the socket speaks to the agent (and so to its shell): the same rule as the API
+  const wss = new WebSocketServer({ server, path: "/ws", verifyClient: ({ req }) => trusted(req.headers) });
   wss.on("connection", (ws) => {
     const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
     let detach = () => {};

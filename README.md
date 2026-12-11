@@ -84,7 +84,7 @@ agent already knows how to read, edit, grep and commit.
   AGENTS.md      the prompt, yours to read and edit
   mind.md        working memory the agent keeps for itself
   screen/        view.html, the screen; data.json, its live values
-  bin/           the agent's own commands: web, mcp, screen, and what it adds
+  bin/           the agent's own commands: web, screen, and what it adds
   log/           the append-only story of your words, taps and screens
 ```
 
@@ -113,8 +113,8 @@ accordingly. Scripts it writes in `bin/` stay, so it gets faster over time.
 - **Rewind.** Each screen is a git commit. `Alt ←` and `Alt →` scrub through
   every one.
 - **Reach the world.** `bin/web` searches, reads many pages at once and browses
-  in Chromium. `bin/mcp` calls any MCP server, each one listed to the agent as a
-  skill.
+  in Chromium. MCP servers connect through pi's own MCP support; the agent
+  reaches their tools from short scripts (pi's codemode), so they cost almost no context.
 - **Look the part.** shadcn/ui in plain HTML through Basecoat, live Tailwind,
   Geist and Lucide, in light and dark. Charts, tables, stats and timelines ship
   as optional components the agent can use, fork or ignore.
@@ -128,18 +128,22 @@ installed by default, so they use your plan (skip it with
 `npm install --omit=optional`). Type `/connect` to switch, or
 `/model provider/id`.
 
-**Secrets** live in the world's `.monad/env`, which is never committed. Web
+**Secrets and logins** live in `~/.monad/keys`, outside the world, so nothing
+can commit them. Web
 search needs one of `TAVILY_API_KEY` (1,000 free searches a month),
 `BRAVE_API_KEY` or `EXA_API_KEY`:
 
 ```sh
-echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/world/.monad/env
+echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/keys/env
 ```
 
 For `bin/web browse`, install Chromium once: `npx playwright install chromium`.
 
-**MCP servers** go in `.monad/mcp.json`, in the usual shape. `${VAR}` is filled
-from the environment, so tokens stay in `.monad/env`.
+**MCP servers** go in `~/.monad/keys/pi/mcp.json`, in the usual shape, and pi
+connects them. `${VAR}` is filled from the environment, so tokens stay in
+`~/.monad/keys/env`. Servers that use OAuth sign in once with
+`npx pi mcp login <server>` (run with `PI_CODING_AGENT_DIR=~/.monad/keys/pi`). Add `"exposure": "direct"` to a server to give the agent its tools
+as plain tools instead of through scripts.
 
 ```json
 { "mcpServers": {

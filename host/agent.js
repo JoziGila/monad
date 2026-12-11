@@ -17,7 +17,7 @@ import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync 
 import { delimiter, join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
-  formatSkillsForPrompt, loadSkillsFromDir,
+  formatSkillsForPrompt, loadSkillsFromDir, createMcpExtension, createCodemodeExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, sizeClass } from "./screen.js";
@@ -44,7 +44,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   // server, any the world copied to change, and the agent's own in screen/local/; by name, the nearer one wins
   const skills = () => {
     const byName = new Map();
-    for (const dir of [join(here, "..", "world", "ui"), world.path(".monad", "mcp"), world.path("ui"), world.path("screen", "local")])
+    for (const dir of [join(here, "..", "world", "ui"), world.path("ui"), world.path("screen", "local")])
       if (existsSync(dir)) for (const skill of loadSkillsFromDir({ dir, source: "world" }).skills) byName.set(skill.name, skill);
     return formatSkillsForPrompt([...byName.values()], "read").trim();
   };
@@ -302,7 +302,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     systemPromptOverride: () => prompt(),
     appendSystemPromptOverride: () => [],
-    extensionFactories: [extension],
+    extensionFactories: [extension, createMcpExtension(), createCodemodeExtension()],
   });
   await loader.reload();
 
@@ -311,7 +311,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     cwd: world.dir, agentDir,
     modelRuntime: runtime,
     resourceLoader: loader,
-    tools: ["read", "bash", "edit", "write", "present"],
+    tools: ["+present"],
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".monad", "sessions")),
   }));
   await session.bindExtensions?.({});
@@ -384,7 +384,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     get wake() { return wake; },
     wakeNow() { fireWake(); },
     stop() { return session.abort(); },
-    dispose() { clearTimeout(wakeTimer); session.dispose(); },
+    // session_shutdown lets extensions let go (pi's MCP closes its servers)
+    async dispose() { clearTimeout(wakeTimer); await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" }); session.dispose(); },
   };
 }
 

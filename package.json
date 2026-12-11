@@ -17,7 +17,6 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.9.0",
     "@iconify-json/lucide": "^1.2.165",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tailwindcss/browser": "^4.3.5",
     "basecoat-css": "^1.4.5",
     "chokidar": "^6.0.1",
@@ -29,5 +28,8 @@
   "optionalDependencies": {
     "pi-claude-bridge": "^0.13.3",
     "playwright": "^1.63.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
   }
 }

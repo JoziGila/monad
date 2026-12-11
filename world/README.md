@@ -12,4 +12,4 @@ The template folder an agent lives in. The host copies it to start a new world.
   own copy at the same path, or a component in `screen/local/`.
 - `AGENTS.md` is the agent's system prompt.
 - `mind.md` is the agent's working memory, shown to it at the start of every run.
-- `bin/` is on the agent's PATH and is its own: `bin/screen` (screen helpers) and `bin/web` (search with a key, parallel read, Chromium) and `bin/mcp` (MCP servers listed in `.monad/mcp.json`) are starting points it can change or add to.
+- `bin/` is on the agent's PATH and is its own: `bin/screen` (screen helpers) and `bin/web` (search with a key, parallel read, Chromium) are starting points it can change or add to.

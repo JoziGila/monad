@@ -34,18 +34,26 @@ test("icons are Lucide by name, and a wrong name comes back with the nearest rea
   assert.match(problem, /calender.*nearest: calendar/);
 });
 
-test("bin/mcp lists, describes and calls MCP servers from .monad/mcp.json, and writes one skill per server", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "monad-mcp-"));
-  openWorld(dir, join(here, "world"));
-  writeFileSync(join(dir, ".monad", "mcp.json"), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [join(here, "test", "fixtures", "notes-mcp.mjs")], env: { NOTES_TOKEN: "${MCP_TEST_TOKEN}" } } } }));
-  const env = { ...process.env, NODE_PATH: join(here, "node_modules"), MCP_TEST_TOKEN: "secret" };
-  const mcp = (...a) => run(process.execPath, [join(dir, "bin", "mcp"), ...a], { cwd: dir, env }).then((r) => r.stdout);
-  assert.match(await mcp(), /servers: notes/);
-  assert.match(await mcp("notes"), /never recall them[\s\S]*- lookup: Find a trial's headline result\n {4}trial: string/);
-  assert.equal((await mcp("notes", "lookup", "trial=KEYNOTE-189")).trim(), "KEYNOTE-189: HR 0.62 (authorised)");
-  assert.equal((await mcp("notes", "lookup", '{"trial": "X"}')).trim(), "X: HR 0.62 (authorised)");
-  await mcp("skills");
-  assert.match(readFileSync(join(dir, ".monad", "mcp", "notes", "SKILL.md"), "utf8"), /^---\nname: notes\ndescription: "MCP server notes: lookup\. Call with: mcp notes <tool> \[args\]"/);
+test("MCP servers in the keys folder's mcp.json connect through pi, and scripts call their tools", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "monad-mcp-")), keys = mkdtempSync(join(tmpdir(), "monad-keys-"));
+  process.env.PI_CODING_AGENT_DIR = keys;
+  writeFileSync(join(keys, "mcp.json"), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [join(here, "test", "fixtures", "notes-mcp.mjs")], env: { NOTES_TOKEN: "${MCP_TEST_TOKEN}" } } } }));
+  process.env.MCP_TEST_TOKEN = "secret";
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  f.faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("codemode", { code: `return await tools.mcp__notes__lookup({ topic: "tides" })` })]),
+    () => fauxAssistantMessage([]), () => fauxAssistantMessage([]), () => fauxAssistantMessage([]),
+  ]);
+  const mcp = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
+  try {
+    mcp.agent.say("look it up");
+    await new Promise((r) => setTimeout(r, 300));
+    await mcp.agent.session.waitForIdle();
+    const prompt = mcp.agent.session.agent.state.systemPrompt;
+    assert.match(prompt, /mcp__notes \(codemode\)/);
+    const result = mcp.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "codemode");
+    assert.match(result.content.map((c) => c.text).join(""), /tides: 42 \(authorised\)/);
+  } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
 });
 
 test("a world keeps an append-only log and versions its screen", () => {

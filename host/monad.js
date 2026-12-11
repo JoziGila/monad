@@ -6,9 +6,9 @@
 //
 // The world defaults to ~/.monad/world and is created from the template on first run.
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,8 +51,11 @@ async function main() {
   const extensions = values.extension || [];
   const open = !values["no-open"] && process.stdout.isTTY;
   const dir = resolve(values.dir || process.env.MONAD_WORLD || join(homedir(), ".monad", "world"));
-  // the world's secrets (TAVILY_API_KEY and the like) live in .monad/env, outside its git history
-  try { process.loadEnvFile(join(dir, ".monad", "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  // logins and secrets live in ~/.monad/keys, never in the world: keys/env (TAVILY_API_KEY and the
+  // like), and pi's own folder keys/pi (model logins, mcp.json, MCP sign-ins)
+  const keys = resolve(process.env.MONAD_KEYS || join(homedir(), ".monad", "keys"));
+  process.env.PI_CODING_AGENT_DIR ||= join(keys, "pi");
+  try { process.loadEnvFile(join(keys, "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
   const app = await startMonad({ dir, port, model, thinking, extensions });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.model}\n`);
   if (open) openBrowser(app.url);
@@ -65,9 +68,6 @@ async function main() {
 export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "world"));
   const screen = createScreen(world);
-  // each MCP server in .monad/mcp.json becomes a skill: bin/mcp asks it what it offers, in the background
-  if (existsSync(world.path(".monad", "mcp.json")) && existsSync(world.path("bin", "mcp")))
-    execFile(process.execPath, [world.path("bin", "mcp"), "skills"], { cwd: world.dir, env: { ...process.env, NODE_PATH: join(root, "node_modules") }, timeout: 60_000 }, (e) => e && console.error(`  ! MCP skills: ${String(e.message).split("\n")[0]}`));
   screen.restore();
 
   let state = "idle", since = 0, wake = null, missed = false, recheck = () => {};
@@ -231,7 +231,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   return {
     url, world, screen, agent,
     get model() { return agent.model; },
-    async close() { agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
+    async close() { await agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
   };
 }
 

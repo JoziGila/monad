@@ -12,7 +12,7 @@ import { openWorld } from "../src/world.js";
 import { promote } from "../src/boot.js";
 import { iconSvg, iconProblems } from "../src/icons.js";
 import { startMonad } from "../src/monad.js";
-import { meterLine, projectContext, shouldRebase } from "../src/context.js";
+import { meterLine } from "../src/context.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -42,29 +42,7 @@ test("icons are Lucide by name, and a wrong name comes back with the nearest rea
   assert.match(problem, /calender.*nearest: calendar/);
 });
 
-test("Warm Episode + Screen Rebase: append-only while warm, folds + rebases on cold boundary", () => {
-  let t = Date.UTC(2026, 11, 11, 9, 0);
-  const exchange = (n, said) => [
-    { role: "user", content: [{ type: "text", text: said }], timestamp: t += 60_000 },
-    { role: "custom", customType: "monad_now", content: `Now: ${n}`, display: false, timestamp: t },
-    { role: "assistant", content: [{ type: "toolCall", id: `p${n}`, name: "present", arguments: { file: "plan.html", html: `<h1>${n}</h1>` } }], timestamp: t },
-    { role: "toolResult", toolCallId: `p${n}`, toolName: "present", details: { v: n, file: "plan.html" }, content: [{ type: "text", text: "shown" }], timestamp: t },
-  ];
-  const three = [...exchange(1, "plan dinner"), ...exchange(2, "make it vegan"), ...exchange(3, "add wine")];
-  // warm: strictly append-only (only nowFirst reordering per turn)
-  const warm = projectContext(three, { rebaseAt: 0 });
-  assert.equal(warm.filter((m) => m.customType === "monad_record").length, 0);
-  assert.equal(warm.length, three.length);
-  // cold boundary trigger checks
-  assert.equal(shouldRebase({ lastCallAt: 1000, contextTokens: 10_000, contextWindow: 200_000, now: 60_000, ttlMs: 300_000 }), false);
-  assert.equal(shouldRebase({ lastCallAt: 1000, contextTokens: 10_000, contextWindow: 200_000, now: 400_000, ttlMs: 300_000 }), true);
-  assert.equal(shouldRebase({ lastCallAt: 1000, contextTokens: 120_000, contextWindow: 200_000, now: 2000, ttlMs: 300_000 }), true);
-  // rebase before exchange 3: exchanges 1 & 2 fold into 1-line records + snapshot, exchange 3 stays whole
-  const rebased = projectContext(three, { rebaseAt: 8, snapshot: "Rebased snapshot" });
-  const records = rebased.filter((m) => m.customType === "monad_record");
-  assert.equal(records.length, 2);
-  assert.match(records[0].content, /they said "plan dinner" → you showed v1 \(plan\.html\)/);
-  assert.ok(rebased.some((m) => m.customType === "monad_rebase" && m.content === "Rebased snapshot"));
+test("the meter shows the cache hit rate only when the provider reports one", () => {
   assert.match(meterLine({ started: Date.now() - 5000, steps: [1], context: 20_000, wrote: 500, cost: 0.04, fresh: 2000, read: 18_000, cached: 0 }, 200_000), /\(90% cached\)/);
   assert.doesNotMatch(meterLine({ started: Date.now(), steps: [1], context: 20_000, wrote: 500, cost: 0, fresh: 20_000, read: 0, cached: 0 }, 200_000), /cached/);
 });
@@ -145,6 +123,7 @@ let app, faux, browser, page;
 const streamFrames = [];
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];
+const requests = [];   // every request the model received, in order
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await app.agent.session.waitForIdle(); await new Promise((r) => setTimeout(r, 400)); };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
@@ -155,6 +134,7 @@ before(async () => {
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   faux = f.faux;
   faux.setResponses(Array.from({ length: 100 }, () => (ctx) => {
+    requests.push(structuredClone(ctx));
     if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage([]);
     const next = script.shift();
     return next ? next(ctx) : fauxAssistantMessage([]);
@@ -275,30 +255,37 @@ e2e("text is private thought, and a turn that never presents is nudged once", as
   assert.equal(nudges, 1);
 });
 
-e2e("Warm Episode stays strictly append-only; cold boundary rebases to 1-line records + live screen", async () => {
-  const seen = [];
-  for (let i = 0; i < 3; i++) {
-    script.push((ctx) => { seen.push(structuredClone(ctx)); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Warm ${i}</h1></main>` })]); });
-    await said(`warm ${i}`);
-    await settle();
-  }
-  const story = (ctx) => ctx.messages.filter((m) => m.role !== "system");
-  for (let i = 1; i < seen.length; i++) {
-    const [before, after] = [story(seen[i - 1]), story(seen[i])];
-    assert.equal(seen[i].systemPrompt, seen[i - 1].systemPrompt, "system prompt stays static");
-    assert.equal(JSON.stringify(after.slice(0, before.length)), JSON.stringify(before), "warm turns strictly append to prefix");
-  }
-
-  // simulate cold boundary (TTL expired)
-  app.agent.forceRebase();
-  let afterRebase = null;
-  script.push((ctx) => { afterRebase = structuredClone(ctx); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Fresh</h1></main>` })]); });
-  await said("after a break");
-  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Fresh");
+e2e("each turn sends the prompt, one state note (mind.md, the page, every ask) and that turn alone; within a turn each request extends the last", async () => {
+  writeFileSync(app.world.path("mind.md"), "They ride in the hills, so weight matters.\n");
+  const from = requests.length;
+  script.push(() => fauxAssistantMessage([
+    fauxToolCall("bash", { command: "echo looked-up-bikes" }),
+    present({ file: "home.html", html: `<main id="m"><h1 id="t">Bikes under 3000</h1></main>` }),
+  ]));
+  await said("compare e-bikes under 3000 euros");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Bikes under 3000");
   await settle();
-  const serialized = JSON.stringify(afterRebase.messages);
-  assert.match(serialized, /Earlier, \d\d:\d\d: they said/, "earlier turns folded to 1-line records");
-  assert.match(serialized, /Rebased to current world state[\s\S]*Warm 2/, "rebase carries live screen snapshot");
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Bikes under 22 kg</h1></main>` })]));
+  await said("only under 22 kg");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Bikes under 22 kg");
+  await settle();
+
+  const sent = requests.slice(from);
+  assert.equal(sent.length, 4, "two turns of two requests each");
+  for (const r of sent) assert.equal(r.systemPrompt, sent[0].systemPrompt, "the prompt never changes");
+  for (const [a, b] of [[0, 1], [2, 3]]) {
+    assert.equal(JSON.stringify(sent[b].messages.slice(0, sent[a].messages.length)), JSON.stringify(sent[a].messages), "within a turn each request extends the last");
+  }
+  const second = sent[2].messages;
+  const text = (m) => (typeof m.content === "string" ? m.content : m.content.map((c) => c.text || "").join(""));
+  const [note] = second.filter((m) => m.role !== "system").map(text);
+  assert.match(note, /^Now: /, "the state note opens the turn");
+  assert.match(note, /weight matters/, "it carries mind.md");
+  assert.match(note, /Bikes under 3000/, "it carries the page they see");
+  assert.match(note, /they said "compare e-bikes under 3000 euros" → v\d+ home\.html/, "it carries every ask with the screen it led to");
+  assert.equal(lastInput(sent[2]), "only under 22 kg", "their words come last");
+  assert.ok(!second.some((m) => m.role === "assistant" || m.role === "toolResult"), "nothing from the earlier turn is sent");
+  assert.doesNotMatch(JSON.stringify(second), /looked-up-bikes/);
 });
 
 e2e("tapping a card with detail opens it in place without waking the agent", async () => {

@@ -1,6 +1,6 @@
 ---
 name: shadcn-html
-description: "Two example screens set like print (an answer, an overview), then shadcn/ui as plain HTML classes (Basecoat): buttons, cards, badges, items, alerts, tables, tabs, inputs, dialogs."
+description: "Reference for rarely used shadcn/Basecoat markup (item, alert, tabs, dialog, empty, tooltip, sidebar) and two print-style example screens. Skip it for plain cards, buttons, tables and text."
 ---
 
 # Two screens set like print

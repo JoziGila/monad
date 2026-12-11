@@ -68,7 +68,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
 
   // each run begins with a note of now, added to the story so the cached prefix holds:
   // the time and stage, and mind.md whenever it changed or the window is about to drop the last copy
-  let lastMind;
+  let lastMind, listed;
   const now = () => {
     const { width, height, scheme = "dark" } = screen.viewport;
     const lines = [`Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
@@ -126,14 +126,22 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     const mind = Math.round(read(world.path("mind.md")).length / 4);       // ~tokens, logged so its growth has a shape
     world.log({ type: "sleep", exchanges: n, from: last.line + 1, mind });
     writeFileSync(sleepFile, JSON.stringify({ at: Date.now(), line: story.length + 1 }));
-    cycle = { ...freshCycle(), sleep: true, trigger: "sleep" };
+    cycle = { ...freshCycle(), sleep: true, trigger: "sleep", draft: draft() };
     onState("sleeping");
     run(session.sendCustomMessage({ customType: "monad_sleep", content: sleepNote(n, last, mind), display: false }, { deliverAs: "steer", triggerTurn: true }));
     return true;
   };
+  // the screen is theirs: whatever a sleep did to the draft is put back before anyone can see it
+  const draft = () => { try { return readFileSync(world.path("screen", "view.html"), "utf8"); } catch { return null; } };
+  const keepDraft = () => {
+    if (cycle.draft == null || draft() === cycle.draft) return;
+    writeFileSync(world.path("screen", "view.html"), cycle.draft);
+    world.log({ type: "note", text: "a sleep's edit to the screen draft was put back" });
+  };
   // they speak, tap or a wake comes due while it sleeps: the turn becomes theirs
   const rouse = () => {
     if (!cycle.sleep) return;
+    keepDraft();
     cycle.sleep = false; cycle.trigger = "";
     onState("working");
   };
@@ -145,7 +153,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
       const sections = e.systemPromptOptions.sections;
       if (bridged()) sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
-      sections.skills = skills();
+      sections.skills = SLEEP ? (listed ??= skills()) : skills();   // with sleep on, the list changes only when it ends: the cached prompt holds all day
       return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
@@ -169,6 +177,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(id, params) {
+        if (cycle.sleep) throw new Error("You're asleep and they aren't watching: nothing was shown, and the screen stays as they left it.");
         const t0 = Date.now();
         if (typeof params.html === "string") {
           const file = world.path("screen", "view.html");
@@ -231,7 +240,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       const ev = e.assistantMessageEvent;
       if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;
       const call = ev.partial?.content?.[ev.contentIndex];
-      if (call?.type === "toolCall" && call.name === "present") screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
+      if (call?.type === "toolCall" && call.name === "present" && !cycle.sleep) screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
     });
     // and a present that never lands is taken back
     pi.on("tool_execution_end", (e) => { if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId); });
@@ -282,6 +291,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     });
 
     pi.on("agent_settled", () => {
+      if (cycle.sleep) { keepDraft(); listed = lastMind = undefined; }   // what it distilled is offered from the next run
       world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
       // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
       if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, wrote: cycle.wrote, input: { fresh: cycle.fresh, cacheRead: cycle.read, cacheWrite: cycle.cached }, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel, ...(cycle.sleep && { sleep: true }) });
@@ -303,6 +313,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     // the last draft and picture stay whole; earlier ones shrink to stubs. Both move every STEP
     // exchanges, together, so between steps the history is byte-stable and is read from cache.
     pi.on("context", (e) => {
+      e = { ...e, messages: awake(e.messages) };
       if (FOLD) return { messages: nowFirst(folded(e.messages)) };
       const at = starts(e.messages), k = at.length;
       const run = at[Math.max(0, Math.floor(k / STEP) * STEP - 1)] ?? 0;          // stale copies before here shrink
@@ -460,15 +471,25 @@ function sleepNote(n, last, mind) {
     "Look back over them as they lived them: where they were pleased, where they corrected you, repeated themselves, waited or let it drop. " +
       "Then distill what would make the next time better. Tools: work you did by hand and will do again becomes a script in bin/. " +
       "Skills: know-how you'd otherwise rediscover becomes skills/<name>/SKILL.md, a name and a description of when to read it in its front matter; skills are listed for you every run and read when they fit. " +
-      "Write methods, not lookups: the way that worked and why, the trap you fell into, the correction you made, their standing rules. " +
+      "Write methods, not lookups: the way that worked and why, the trap you fell into, the correction you made. " +
       "No ids, name lists, figures or dates that will go stale and a query can fetch; anything true only for now becomes where to check it first. " +
+      "Keep a lesson only if you saw it hold, or check it once now: a failure that may have passed (a key, a site, the network) gets tried again, not believed. " +
       "One skill per kind of task, not per subject; when one grows a section per case, rewrite it around what the cases share, including notes you jotted during the day. A piece of screen you'll want again goes in screen/local/<name>/, like ui/components/. " +
-      `Mind: mind.md rides along with every run, so it holds only who they are, what they're after and what's open now, about a page (it is ~${mind} tokens; keep it under ${MIND}). ` +
+      `Mind: mind.md rides along with every run, so it holds who they are, their standing rules (those apply everywhere, so they stay here), what they're after and what's open now, about a page (it is ~${mind} tokens; keep it under ${MIND}). ` +
       "Correct it where the record says otherwise, move lasting know-how out of it into skills, and drop what no longer matters. " +
       "Source: when Monad itself is what fell short (host/, page/, ui/, the prompt), change it and promote. " +
       "Better an improved page than a new one, and prune what no longer earns its place. If you can see what they'll want next, get it ready.",
     "Ground every change in what the log shows. Leave the screen they left as it is and don't present. If they speak, they come first.",
   ].join("\n\n");
+}
+
+/** A sleep leaves its work in the world, not in the story: its exchanges never reach a later run. */
+function awake(messages) {
+  const at = starts(messages);
+  const asleep = at.filter((s) => messages[s].customType === "monad_sleep").map((s) => [s, at.find((t) => t > s) ?? Infinity]);
+  const last = asleep.at(-1);
+  if (last && last[1] === Infinity) asleep.pop();        // the sleep running now sees itself
+  return asleep.length ? messages.filter((_, i) => !asleep.some(([a, b]) => i >= a && i < b)) : messages;
 }
 
 /** Each run's note of now goes just before what began it, so their words stay last. */

@@ -480,8 +480,11 @@ e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, no
   const v = app.screen.version;
   script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([
     fauxToolCall("write", { path: "skills/tides/SKILL.md", content: "---\nname: tides\ndescription: Read when they ask about tides or the sea\n---\nThe harbour table is right; the app is not.\n" }),
+    fauxToolCall("write", { path: "screen/view.html", content: "<main><h1>Rearranged in my sleep</h1></main>" }),
     fauxToolCall("bash", { command: "sleep 1.5" }),
+    present(),
   ]); });
+  const before = readFileSync(app.world.path("screen", "view.html"), "utf8");
   assert.equal(app.agent.sleepNow(), true);
   await page.waitForTimeout(700);
   orb = await page.getAttribute("#orb", "data-state");
@@ -491,6 +494,8 @@ e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, no
   assert.match(note, /it is ~\d+ tokens; keep it under 2000/);
   assert.equal(orb, "sleeping");
   assert.equal(app.screen.version, v);
+  assert.equal(readFileSync(app.world.path("screen", "view.html"), "utf8"), before);   // the draft is theirs too
+  assert.ok(!(await page.textContent("#stage")).includes("Rearranged"));
   assert.ok(!app.agent.session.messages.some((m) => m.customType === "monad_nudge" && m.timestamp > Date.now() - 5000));
   assert.equal(log().filter((e) => e.type === "sleep").length, 1);
   const commits = execFileSync("git", ["--git-dir=.monad/history", "log", "-1", "--name-only", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
@@ -506,6 +511,8 @@ e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, no
   await page.waitForSelector("text=Low tide at 4");
   await settle();
   assert.match(prompt, /skills\/tides\/SKILL\.md/);
+  assert.equal(prompt.match(/nobody is watching/g).length, 1);              // an earlier sleep leaves no trace in the story
+  assert.equal(prompt.match(/Rearranged in my sleep/g), null);
   assert.ok(app.screen.version > v);
   script.length = 0;
 });

@@ -210,6 +210,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
             ? `NOT FITTING. They now see ${seen}, but part of it is cut off, and the stage never scrolls, so they can't reach it.`
             : `They now see ${seen}.`];
         lines.push(...report.problems);
+        if (!params.at) lines.push(...deadControls(readFileSync(world.path("screen", "view.html"), "utf8")));
         if (cut.length) lines.push(MAKE_FIT);
         else if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
@@ -490,6 +491,16 @@ export function folded(messages, whole = KEEP) {
     return { role: "custom", customType: "monad_record", content: text, display: false, timestamp: first.timestamp };
   });
   return [...messages.slice(0, at[0] ?? 0), ...records, ...messages.slice(at[n] ?? messages.length)];
+}
+
+/** What a screen promises but can't do: no control to move forward with, or buttons wired to nothing. */
+export function deadControls(html = "") {
+  const wired = /\bdata-action="[^"]+"/.test(html), buttons = (html.match(/<button\b[^>]*>/gi) || []);
+  const idle = buttons.filter((b) => !/\bdata-action=|\btype="submit"|\bdata-zoom|\bpopovertarget/i.test(b)).length;
+  return [
+    ...wired || /<(input|form|summary)\b/i.test(html) ? [] : ["Nothing on this screen can be tapped. End it with a button (data-action) for the next step they'd take, or a slider or chips for the dimension they can explore."],
+    ...idle ? [`${idle} button${idle === 1 ? " has" : "s have"} no data-action, so tapping ${idle === 1 ? "it does" : "them does"} nothing. Wire ${idle === 1 ? "it" : "each"} or remove it.`] : [],
+  ];
 }
 
 /** A screen in a few hundred characters: its parts by id, its headings and its controls. */

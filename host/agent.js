@@ -187,11 +187,10 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
           return { content: [{ type: "text", text: [
             `Not shown: it doesn't fit their ${sizeClass(screen.viewport)} (${width}×${height} stage), and the stage never scrolls. They still see v${screen.version}.`,
             ...unfit,
-            "Make it fit (condense, rearrange, or put depth behind a tap: data-zoom, details, a popover) and present again.",
+            MAKE_FIT,
           ].join("\n") }], details: { shown: false, problems: unfit } };
         }
         cycle.presented = true; cycle.presents += 1;
-        const whole = !params.at || typeof params.html !== "string";
         const v = screen.present(id);
         const report = await screen.reportFor(v);
         const commit = world.commit(cycle.trigger || `v${v}`) ?? world.head();
@@ -211,17 +210,18 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
             ? `NOT FITTING. They now see ${seen}, but part of it is cut off, and the stage never scrolls, so they can't reach it.`
             : `They now see ${seen}.`];
         lines.push(...report.problems);
-        if (cut.length) lines.push("Make it fit before you stop: condense, rearrange, or put depth behind a tap (data-zoom, details, a popover). Then present again.");
+        if (cut.length) lines.push(MAKE_FIT);
         else if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
         if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
         // a filled-in part comes back as words alone, unless something broke: the rhythm stays quick
-        const look = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image");
-        const shot = look ? await screen.look() : null;
-        const picture = shot ? { type: "image", data: shot.slice(shot.indexOf(",") + 1), mimeType: "image/jpeg" } : null;
+        const whole = !params.at || typeof params.html !== "string";
+        const shot = !report.unseen && (whole || report.problems.length) && session?.model?.input?.includes("image") ? await screen.look() : null;
         cycle.presentS += (Date.now() - t0) / 1000;
-        return { content: [{ type: "text", text: lines.join("\n") }, ...(picture ? [picture] : [])], details: { v, commit, problems: report.problems } };
+        return { content: [{ type: "text", text: lines.join("\n") }, ...(shot ? [{ type: "image", data: shot.slice(shot.indexOf(",") + 1), mimeType: "image/jpeg" }] : [])], details: { v, commit, problems: report.problems } };
       },
     });
+
+    const MAKE_FIT = "Make it fit: condense, rearrange, or put depth behind a tap (data-zoom, details, a popover), then present again.";
 
     // speech streams: a present's html reaches the screen while the model is still writing it
     pi.on("message_update", (e) => {
@@ -273,9 +273,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       if (!cycle.trigger || cycle.nudged || cycle.sleep) return;
       const content = !cycle.presented
         ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
-        : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.`;
-      if (!content) return;
-      cycle.nudged = true;
+        : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
+      if (!(cycle.nudged = !!content)) return;
       return { entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }], continue: true };
     });
 

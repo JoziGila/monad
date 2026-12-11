@@ -137,32 +137,22 @@ export function createScreen(world) {
     /** They touched this page: it's the one they're looking at now. */
     touched(page) { page.active = Date.now(); if (page.viewport) viewport = page.viewport; },
 
-    /** A picture of the screen as the person's own page shows it, drawn by that page: a jpeg
-     *  data URL, or null if there's no page or it can't say in time. */
-    look() {
+    /** Ask the person's own page something and wait for its answer, or `none` if there is no
+     *  page or it can't say in time. look: a picture as that page draws it (jpeg data URL).
+     *  proof: lay a would-be screen out, unseen: what would be cut off. */
+    ask(type, extra, none, ms) {
       const page = theirs();
-      if (!page) return Promise.resolve(null);
+      if (!page) return Promise.resolve(none);
       const id = ++seq;
-      page.send(JSON.stringify({ type: "look", id }));
+      page.send(JSON.stringify({ type, id, ...extra }));
       return new Promise((resolve) => {
         looks.set(id, resolve);
-        setTimeout(() => { looks.delete(id); resolve(null); }, 6000);
+        setTimeout(() => { looks.delete(id); resolve(none); }, ms);
       });
     },
-    /** Lay a would-be screen out, unseen, in the person's page: what would be cut off. Empty when
-     *  nothing would, or when no page can say in time. */
-    proof(next) {
-      const page = theirs();
-      if (!page) return Promise.resolve([]);
-      const id = ++seq;
-      page.send(JSON.stringify({ type: "proof", id, html: next }));
-      return new Promise((resolve) => {
-        looks.set(id, resolve);
-        setTimeout(() => { looks.delete(id); resolve([]); }, 3000);
-      });
-    },
-    proved({ id, problems }) { looks.get(id)?.(Array.isArray(problems) ? problems.map(String) : []); looks.delete(id); },
-    seen({ id, data }) { looks.get(id)?.(typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null); looks.delete(id); },
+    look() { return this.ask("look", {}, null, 6000); },
+    proof(html) { return this.ask("proof", { html }, [], 3000); },
+    answered({ id, answer }) { looks.get(id)?.(answer); looks.delete(id); },
 
     /** Show a system screen over the world's, or pass null to hand the screen back. */
     setOverlay(next) {

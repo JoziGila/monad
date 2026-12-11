@@ -592,7 +592,7 @@ async function proof({ id, html }) {
     found = overflow(layer);
   } catch (e) { found = []; }
   layer.remove();
-  send({ type: "proved", id, problems: found });
+  send({ type: "answer", id, answer: found.map(String) });
 }
 
 // ---------------------------------------------------------------- look
@@ -614,7 +614,7 @@ async function look(id) {
       filter: (n) => n.id !== "dock" && n.id !== "thought",   // the screen, not the controls
     });
   } catch (e) { problems.push(`error: couldn't picture the screen (${e.message})`); }
-  send({ type: "seen", id, data });
+  send({ type: "answer", id, answer: typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null });
 }
 
 // the page they touched last is the one they're looking at

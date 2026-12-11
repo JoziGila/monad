@@ -30,11 +30,9 @@ const DATA = /(^|\/)screen\/data\.json$/;
 const WINDOW = 8;          // recent exchanges kept verbatim; mind.md and the log carry the rest
 const STEP = 4;            // the window and the stubs move every few exchanges, not every one
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
-const NUDGE = "Nothing reached them this turn: your words are private, and no present ran. $present is available; if the screen should change, call it now. If not, you can stop.";
 // Through the Claude bridge, Claude Code sees every tool under an MCP prefix, so "present" in the
 // prompt isn't the name it can call. Saying the real name once keeps the first call from missing.
 const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
-const CUT = "v$v is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.";
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 const starts = (messages) => messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
@@ -237,13 +235,12 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     // A turn that never presented gets one reminder, naming the tool exactly as the model sees it.
     pi.on("agent_before_settle", (e) => {
       if (!cycle.trigger || cycle.nudged) return;
-      const content = !cycle.presented ? NUDGE.replace("$present", toolName("present")) : cycle.cut ? CUT.replace("$v", cycle.cut) : null;
+      const content = !cycle.presented
+        ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
+        : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.`;
       if (!content) return;
       cycle.nudged = true;
-      return {
-        entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }],
-        continue: true,
-      };
+      return { entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }], continue: true };
     });
 
     pi.on("agent_settled", () => {

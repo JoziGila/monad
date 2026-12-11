@@ -193,11 +193,8 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         screen.touched(page);
         resized(page);
         break;
-      case "seen":
-        screen.seen(msg);
-        break;
-      case "proved":
-        screen.proved(msg);
+      case "answer":
+        screen.answered(msg);
         break;
       case "viewport":
         screen.setViewport(msg.viewport, page);

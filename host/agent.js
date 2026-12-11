@@ -39,6 +39,9 @@ const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
 const starts = (messages) => messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
 const moves = (n) => n > WINDOW && (n - WINDOW) % STEP === 0;          // the window's front moves on this exchange
+// MONAD_CONTEXT=fold (on trial): instead of a window, every exchange but the last two folds into
+// one line of what they said and what it led to; the screen and mind.md carry the state
+const FOLD = process.env.MONAD_CONTEXT === "fold";
 
 export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
@@ -61,9 +64,10 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     const { width, height, scheme = "dark" } = screen.viewport;
     const lines = [`Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
       `They see screen v${screen.version} on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.`];
+    if (FOLD) lines.push(`Screen v${screen.version} (screen/view.html): ${outline(screen.html)}`);
     const text = read(world.path("mind.md"));
     const n = starts(session?.messages ?? []).length + 1;
-    if (text !== lastMind || moves(n)) {
+    if (text !== lastMind || moves(n) || FOLD) {
       lastMind = text;
       lines.push(`Your mind.md:\n${text || "(empty: write mind.md)"}`);
       if (moves(n)) lines.push("Older exchanges have left your context; log/thread.jsonl keeps them.");
@@ -263,6 +267,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     // the last draft and picture stay whole; earlier ones shrink to stubs. Both move every STEP
     // exchanges, together, so between steps the history is byte-stable and is read from cache.
     pi.on("context", (e) => {
+      if (FOLD) return { messages: nowFirst(folded(e.messages)) };
       const at = starts(e.messages), k = at.length;
       const run = at[Math.max(0, Math.floor(k / STEP) * STEP - 1)] ?? 0;          // stale copies before here shrink
       const cut = k > WINDOW ? at[Math.floor((k - WINDOW) / STEP) * STEP] : 0;   // keep the last few exchanges, cut where one begins
@@ -293,13 +298,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         }
         return m;
       });
-      // each run's note of now goes just before what began it, so their words stay last
-      const story = [];
-      for (const m of messages.slice(cut)) {
-        if (m.customType === "monad_now") story.splice(story.findLastIndex((x) => x.role === "user" || STARTS.has(x.customType)), 0, m);
-        else story.push(m);
-      }
-      return { messages: story };
+      return { messages: nowFirst(messages.slice(cut)) };
     });
   };
 
@@ -405,6 +404,44 @@ function meterLine({ started, steps, context, wrote, cost }, window) {
   return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
+/** Each run's note of now goes just before what began it, so their words stay last. */
+function nowFirst(messages) {
+  const story = [];
+  for (const m of messages) {
+    if (m.customType === "monad_now") story.splice(story.findLastIndex((x) => x.role === "user" || STARTS.has(x.customType)), 0, m);
+    else story.push(m);
+  }
+  return story;
+}
+
+/** The last two exchanges whole; each earlier one folds to a line, the same line every time, so the story only grows. */
+export function folded(messages) {
+  const at = starts(messages), keep = at.at(-2) ?? 0;
+  const records = at.slice(0, -2).map((s, j) => {
+    const seg = messages.slice(s, at[j + 1]), first = seg[0];
+    const shown = seg.filter((m) => m.role === "toolResult" && m.toolName === "present" && m.details?.v).map((m) => `v${m.details.v}`);
+    const tools = seg.filter((m) => m.role === "toolResult" && m.toolName !== "present").length;
+    const mind = seg.some((m) => m.role === "assistant" && m.content?.some((c) => c.type === "toolCall" && /(^|\/)mind\.md$/.test(c.arguments?.path || "")));
+    const said = words(first).replace(/\s+/g, " ").slice(0, 300);
+    const text = `Earlier, ${clock(first.timestamp)}: ${first.role === "user" ? `they said "${said}"` : said} → ${shown.length ? `you showed ${shown.join(", ")}` : "nothing shown"}` +
+      `${tools ? `, ${tools} tool call${tools === 1 ? "" : "s"}` : ""}${mind ? ", mind.md changed" : ""}.`;
+    return { role: "custom", customType: "monad_record", content: text, display: false, timestamp: first.timestamp };
+  });
+  return [...messages.slice(0, at[0] ?? 0), ...records, ...messages.slice(keep)];
+}
+
+/** A screen in a few hundred characters: its parts by id, its headings and its controls. */
+export function outline(html = "") {
+  const parts = [];
+  for (const [, tag, attrs, inner] of html.matchAll(/<([a-z][\w-]*)\b([^>]*)>(?:([^<]{0,80}))?/gi)) {
+    const id = /\bid="([^"]+)"/.exec(attrs)?.[1], action = /\bdata-action="([^"]+)"/.exec(attrs)?.[1];
+    const heading = /^h[1-3]$/i.test(tag) && inner?.trim();
+    if (id || action || heading) parts.push(`${tag}${id ? `#${id}` : ""}${action ? `[${action}]` : ""}${heading ? ` "${inner.trim().slice(0, 60)}"` : ""}`);
+  }
+  return parts.slice(0, 60).join(", ") || "(empty)";
+}
+
+const words = (m) => typeof m.content === "string" ? m.content : (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join(" ");
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 

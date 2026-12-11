@@ -4,27 +4,33 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
-import { execFile, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { patchById, createScreen } from "../host/screen.js";
-import { openWorld } from "../host/world.js";
-import { promote } from "../host/handover.js";
-import { iconSvg, iconProblems } from "../host/icons.js";
-import { startMonad } from "../host/monad.js";
-import { folded, outline } from "../host/agent.js";
+import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
+import { openWorld } from "../src/world.js";
+import { promote } from "../src/boot.js";
+import { iconSvg, iconProblems } from "../src/icons.js";
+import { startMonad } from "../src/monad.js";
+import { meterLine, projectContext, shouldRebase } from "../src/context.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
+const seed = join(here, "src", "seed");
 const present = (args = {}) => fauxToolCall("present", args);
-const run = promisify(execFile);
 
-test("patchById replaces one element and keeps the rest byte for byte", () => {
-  const src = `<main>\n  <div id="a"><div>x</div><div>y</div></div>\n  <p id="b">keep</p>\n  <img id="c" src="1.png">\n</main>`;
-  assert.equal(patchById(src, "a", `<b id="a">new</b>`), `<main>\n  <b id="a">new</b>\n  <p id="b">keep</p>\n  <img id="c" src="1.png">\n</main>`);
-  assert.equal(patchById(src, "c", `<img id="c" src="2.png">`).includes(`src="2.png"`), true);
-  assert.equal(patchById(src, "nope", "x"), null);
+test("fillById replaces element children and handles > in attributes and comments", () => {
+  const src = `<main>\n  <div id="a" data-hint="a > b"><!-- <div> --><div>x</div><div>y</div></div>\n  <p id="b">keep</p>\n</main>`;
+  assert.equal(fillById(src, "a", `<b>new</b>`), `<main>\n  <div id="a" data-hint="a > b"><b>new</b></div>\n  <p id="b">keep</p>\n</main>`);
+  assert.equal(fillById(src, "nope", "x"), null);
+});
+
+test("resolveScreenFile normalizes ui/ filenames and rejects path traversal", () => {
+  assert.equal(resolveScreenFile("flights"), "flights.html");
+  assert.equal(resolveScreenFile("ui/budget.html"), "budget.html");
+  assert.equal(resolveScreenFile("plans/day1.html"), "plans/day1.html");
+  assert.equal(resolveScreenFile("../secret.html"), null);
+  assert.equal(resolveScreenFile("a/../../b.html"), null);
 });
 
 test("icons are Lucide by name, and a wrong name comes back with the nearest real ones", () => {
@@ -36,6 +42,33 @@ test("icons are Lucide by name, and a wrong name comes back with the nearest rea
   assert.match(problem, /calender.*nearest: calendar/);
 });
 
+test("Warm Episode + Screen Rebase: append-only while warm, folds + rebases on cold boundary", () => {
+  let t = Date.UTC(2026, 11, 11, 9, 0);
+  const exchange = (n, said) => [
+    { role: "user", content: [{ type: "text", text: said }], timestamp: t += 60_000 },
+    { role: "custom", customType: "monad_now", content: `Now: ${n}`, display: false, timestamp: t },
+    { role: "assistant", content: [{ type: "toolCall", id: `p${n}`, name: "present", arguments: { file: "plan.html", html: `<h1>${n}</h1>` } }], timestamp: t },
+    { role: "toolResult", toolCallId: `p${n}`, toolName: "present", details: { v: n, file: "plan.html" }, content: [{ type: "text", text: "shown" }], timestamp: t },
+  ];
+  const three = [...exchange(1, "plan dinner"), ...exchange(2, "make it vegan"), ...exchange(3, "add wine")];
+  // warm: strictly append-only (only nowFirst reordering per turn)
+  const warm = projectContext(three, { rebaseAt: 0 });
+  assert.equal(warm.filter((m) => m.customType === "monad_record").length, 0);
+  assert.equal(warm.length, three.length);
+  // cold boundary trigger checks
+  assert.equal(shouldRebase({ lastCallAt: 1000, contextTokens: 10_000, contextWindow: 200_000, now: 60_000, ttlMs: 300_000 }), false);
+  assert.equal(shouldRebase({ lastCallAt: 1000, contextTokens: 10_000, contextWindow: 200_000, now: 400_000, ttlMs: 300_000 }), true);
+  assert.equal(shouldRebase({ lastCallAt: 1000, contextTokens: 120_000, contextWindow: 200_000, now: 2000, ttlMs: 300_000 }), true);
+  // rebase before exchange 3: exchanges 1 & 2 fold into 1-line records + snapshot, exchange 3 stays whole
+  const rebased = projectContext(three, { rebaseAt: 8, snapshot: "Rebased snapshot" });
+  const records = rebased.filter((m) => m.customType === "monad_record");
+  assert.equal(records.length, 2);
+  assert.match(records[0].content, /they said "plan dinner" → you showed v1 \(plan\.html\)/);
+  assert.ok(rebased.some((m) => m.customType === "monad_rebase" && m.content === "Rebased snapshot"));
+  assert.match(meterLine({ started: Date.now() - 5000, steps: [1], context: 20_000, wrote: 500, cost: 0.04, fresh: 2000, read: 18_000, cached: 0 }, 200_000), /\(90% cached\)/);
+  assert.doesNotMatch(meterLine({ started: Date.now(), steps: [1], context: 20_000, wrote: 500, cost: 0, fresh: 20_000, read: 0, cached: 0 }, 200_000), /cached/);
+});
+
 test("MCP servers in the keys folder's mcp.json connect through pi, and scripts call their tools", async () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-mcp-")), keys = mkdtempSync(join(tmpdir(), "monad-keys-"));
   process.env.PI_CODING_AGENT_DIR = keys;
@@ -43,7 +76,6 @@ test("MCP servers in the keys folder's mcp.json connect through pi, and scripts 
   process.env.MCP_TEST_TOKEN = "secret";
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   f.faux.setResponses([
-    // the script reads the structured result itself: a nested call's result must reach it whole
     () => fauxAssistantMessage([fauxToolCall("codemode", { code: `const r = await tools.mcp__notes__lookup({ topic: "tides" });
 return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[meter]") }` })]),
     () => fauxAssistantMessage([]), () => fauxAssistantMessage([]), () => fauxAssistantMessage([]),
@@ -58,91 +90,53 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
     const result = mcp.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "codemode");
     const text = result.content.map((c) => c.text).join("");
     assert.match(text, /tides: 42 \(authorised\)/);
-    // the meter rides on the step's own result, never inside the script's data
     assert.match(text, /"meterInside":false/);
     assert.match(text, /\[meter\]/);
   } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
 });
 
-test("folded context: earlier exchanges become one line each, the same every time, and the last two stay whole", () => {
-  let t = Date.UTC(2026, 11, 11, 9, 0);
-  const exchange = (n, said) => [
-    { role: "user", content: [{ type: "text", text: said }], timestamp: t += 60_000 },
-    { role: "custom", customType: "monad_now", content: `Now: ${n}`, display: false, timestamp: t },
-    { role: "assistant", content: [{ type: "toolCall", id: `w${n}`, name: "write", arguments: { path: "mind.md", content: "x" } }, { type: "toolCall", id: `p${n}`, name: "present", arguments: { html: `<h1>${n}</h1>` } }], timestamp: t },
-    { role: "toolResult", toolCallId: `w${n}`, toolName: "write", content: [{ type: "text", text: "ok" }], timestamp: t },
-    { role: "toolResult", toolCallId: `p${n}`, toolName: "present", details: { v: n }, content: [{ type: "text", text: "shown" }], timestamp: t },
-  ];
-  const three = [...exchange(1, "find  ramen\nnear me"), ...exchange(2, "the second one"), ...exchange(3, "book it")];
-  const four = [...three, ...exchange(4, "thanks")];
-  const a = folded(three, 1), b = folded(four, 1);
-  assert.equal(a[0].customType, "monad_record");
-  assert.match(a[0].content, /^Earlier, \d\d:\d\d: they said "find ramen near me" → you showed v1, 1 tool call, mind\.md changed\.$/);
-  assert.deepEqual(a.slice(1), three.slice(5));                       // the last two exchanges, whole
-  assert.deepEqual(b.slice(0, 1), a.slice(0, 1));                     // a record never changes: the story only grows
-  assert.equal(b.filter((m) => m.customType === "monad_record").length, 2);
-  const none = folded(four, 0);                                        // the radical one: only this exchange stays whole
-  assert.equal(none.filter((m) => m.customType === "monad_record").length, 3);
-  assert.deepEqual(none.slice(3), four.slice(15));
-  assert.match(outline(`<main id="m"><h1>Ramen near you</h1><section id="list"><button data-action="book">Book</button></section></main>`), /^main#m, h1 "Ramen near you", section#list, button\[book\]$/);
-});
-
-test("a world keeps an append-only log and versions its screen", () => {
+test("a world is its own plain git repo versioning ui/ and mind.md", () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-world-"));
-  const world = openWorld(dir, join(here, "seed"));
-  world.log({ type: "say", text: "hi" });
-  world.log({ type: "say", text: "again" });
-  assert.deepEqual(world.lastLines().map((e) => e.text), ["hi", "again"]);
+  const world = openWorld(dir, seed);
+  assert.deepEqual(world.pages(), ["home.html"]);
   assert.equal(world.commit("nothing"), null);
-  writeFileSync(world.path("screen", "view.html"), "<h1>v2</h1>");
-  const commit = world.commit("changed");
+  writeFileSync(world.path("ui", "flights.html"), "<h1>Flights</h1>");
+  const commit = world.commit("v2 flights.html: compare fares");
   assert.match(commit, /^[0-9a-f]{7,}$/);
-  assert.equal(world.screenAt(commit).html, "<h1>v2</h1>");
-});
-
-test("a screen commit never takes code with it: the world's life has its own history", () => {
-  const dir = mkdtempSync(join(tmpdir(), "monad-clone-"));
-  const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "main");
-  writeFileSync(join(dir, ".gitignore"), "/screen/\n/mind.md\n/log/\n/.monad/\n");
-  writeFileSync(join(dir, "code.js"), "1");
-  git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "code");
-  const world = openWorld(dir, join(here, "seed"));
-  writeFileSync(join(dir, "code.js"), "half-made");
-  writeFileSync(world.path("screen", "view.html"), "<h1>v2</h1>");
-  assert.ok(world.commit("v2"));
-  assert.equal(git("status", "--porcelain"), "M code.js");          // the code change is still only a change
-  assert.equal(git("log", "--format=%s"), "code");
+  assert.equal(world.fileAt(commit, "flights.html"), "<h1>Flights</h1>");
+  assert.deepEqual(world.pages(), ["flights.html", "home.html"]);
+  const screens = world.screens();
+  assert.equal(screens.at(-1).v, 2);
+  assert.equal(screens.at(-1).file, "flights.html");
 });
 
 test("a new version takes over only if the running version's checks pass", async () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-promote-"));
-  cpSync(here, dir, { recursive: true, filter: (p) => !/\/(node_modules|\.git|\.monad|screen|log)(\/|$)/.test(p.slice(here.length - 1)) });
+  cpSync(here, dir, { recursive: true, filter: (p) => !/\/(node_modules|\.git|\.monad|world|screen|log)(\/|$)/.test(p.slice(here.length - 1)) });
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-q", "-m", "this tree");
-  const world = openWorld(dir, join(here, "seed"));
-  writeFileSync(join(dir, "host", "server.js"), "export function createHost() { throw new Error('broken on purpose'); }\n");
+  writeFileSync(join(dir, "src", "server.js"), "export function createHost() { throw new Error('broken on purpose'); }\n");
   git("commit", "-qam", "broken");
-  const bad = await promote({ world, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => assert.fail("a failing version never takes over") });
+  const bad = await promote({ repo: dir, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => assert.fail("a failing version never takes over") });
   assert.equal(bad.ok, false);
   assert.match(bad.why, /broken on purpose/);
   git("revert", "--no-edit", "HEAD");
-  const good = await promote({ world, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => {} });
+  const good = await promote({ repo: dir, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => {} });
   assert.equal(good.ok, true, good.why);
-  assert.deepEqual(world.lastLines().map((e) => [e.type, e.ok]), [["promote", false], ["promote", true]]);
 });
 
-test("after a restart the screen carries on from the version last presented", () => {
+test("after a restart the screen carries on from the last committed version and active file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
-  const world = openWorld(dir, join(here, "seed"));
-  writeFileSync(world.path("screen", "view.html"), "<h1>seven</h1>");
-  world.log({ type: "screen", v: 7, commit: world.commit("v7") });
-  writeFileSync(world.path("screen", "view.html"), "<h1>an unpresented draft</h1>");
+  const world = openWorld(dir, seed);
+  writeFileSync(world.path("ui", "budget.html"), "<h1>Budget v7</h1>");
+  world.commit("v7 budget.html: show budget");
+  writeFileSync(world.path("ui", "budget.html"), "<h1>an unpresented draft</h1>");
   const screen = createScreen(world);
   screen.restore();
   assert.equal(screen.version, 7);
-  assert.equal(screen.html, "<h1>seven</h1>");
-  assert.equal(screen.present(), 8);
+  assert.equal(screen.file, "budget.html");
+  assert.equal(screen.html, "<h1>Budget v7</h1>");
+  assert.equal((await screen.present()).v, 8);
 });
 
 // ---------------------------------------------------------------- end to end
@@ -150,13 +144,11 @@ test("after a restart the screen carries on from the version last presented", ()
 let app, faux, browser, page;
 const streamFrames = [];
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
-const script = [];        // (ctx) => message, consumed in order of what the model is asked
+const script = [];
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await app.agent.session.waitForIdle(); await new Promise((r) => setTimeout(r, 400)); };
-const log = () => readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type !== "turn");   // turn timings aside
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
-// one host, one page and one scripted model for every end-to-end test, in order
 describe("end to end", { skip: !chromium && "Playwright is not installed" }, () => {
 
 before(async () => {
@@ -172,7 +164,6 @@ before(async () => {
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (e) => { throw e; });
   page.on("websocket", (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"type":"stream"')) streamFrames.push(JSON.parse(f.payload)); }));
-  if (process.env.DEBUG_WS) page.on("websocket", (ws) => { ws.on("framesent", (f) => console.log(">", f.payload.slice(0, 90))); ws.on("framereceived", (f) => console.log("<", f.payload.slice(0, 90))); });
   await page.goto(app.url);
   await page.waitForSelector("#stage m-clock");
 });
@@ -181,112 +172,137 @@ after(async () => { await browser?.close(); await app?.close(); });
 
 const e2e = test;
 
-e2e("the person speaks, the agent writes, the screen morphs, the run is committed", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Hello</h1><button id="go" class="btn" data-variant="outline" data-action="go" data-target="x" data-pick="big">Go</button></main>` }), present()]));
+e2e("the person speaks, the agent writes ui/home.html, the screen morphs, and world/.git commits", async () => {
+  script.push(() => fauxAssistantMessage([
+    fauxToolCall("write", { path: "ui/home.html", content: `<main id="m"><h1 id="t">Hello</h1><button id="go" class="btn" data-variant="outline" data-action="go" data-target="x" data-pick="big">Go</button></main>` }),
+    present(),
+  ]));
   await said("hello");
   await page.waitForSelector("#t");
   await settle();
-  const entries = log();
-  assert.deepEqual(entries.map((e) => e.type), ["say", "screen"]);
-  const commits = execFileSync("git", ["--git-dir=.monad/history", "log", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
-  assert.match(commits, /^hello$/m);
+  const commits = execFileSync("git", ["log", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
+  assert.match(commits, /^v2 home\.html: hello$/m);
 });
 
-e2e("each step ends with one meter line, and the world's bin/ is on the shell's PATH", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web && command -v screen" }), present()]));
+e2e("each step ends with one meter line, and web + promote are on PATH", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web && command -v promote" }), present()]));
   await said("meter");
   await settle();
   const [shell, shown] = toolResults().slice(-2);
-  assert.match(shell, /bin\/web\n.*bin\/screen/);
+  assert.match(shell, /bin\/web\n.*bin\/promote/);
   assert.doesNotMatch(shell, /\[meter\]/);
   assert.match(shown, /\[meter\] \d+s into this turn, step 1, context [\d.k]+( of [\d.k]+)? tokens/);
 });
 
-e2e("a tap reaches the agent as a ui_event and is logged", async () => {
+e2e("a tap reaches the agent as a ui_event", async () => {
   let seen = "";
-  script.push((ctx) => { seen = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "screen/view.html", edits: [{ oldText: "Hello", newText: "Going" }] }), present()]); });
+  script.push((ctx) => { seen = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "ui/home.html", edits: [{ oldText: "Hello", newText: "Going" }] }), present()]); });
   await page.click("#go");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Going");
   await settle();
   assert.match(seen, /ui_event .*"action":"go".*"target":"x".*"pick":"big"/);
-  assert.doesNotMatch(seen, /variant/);   // styling attributes aren't the agent's values
-  assert.equal(log().at(-2).action, "go");
+  assert.doesNotMatch(seen, /variant/);
 });
 
-e2e("data.json values bind into the view and tween", async () => {
-  script.push(() => fauxAssistantMessage([
-    fauxToolCall("write", { path: "screen/data.json", content: `{"n": 1200}` }),
-    fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t"><span id="n" data-bind="/n" data-format="int">0</span></h1></main>` }),
-    present(),
-  ]));
-  await said("show n");
-  await page.waitForFunction(() => document.querySelector("#n")?.textContent.replace(/\D/g, "") === "1200");
+e2e("free ui/ pages: create multiple pages and switch back by filename alone", async () => {
+  script.push(() => fauxAssistantMessage([present({ file: "flights.html", html: `<main id="m"><h1 id="t">Flights</h1><button class="btn" data-action="book">Book</button></main>` })]));
+  await said("show flights");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Flights");
   await settle();
-  writeFileSync(app.world.path("screen", "data.json"), `{"n": 1500}`);
-  await page.waitForFunction(() => document.querySelector("#n")?.textContent.replace(/\D/g, "") === "1500");
+  assert.equal(app.screen.file, "flights.html");
+
+  script.push(() => fauxAssistantMessage([present({ file: "budget.html", html: `<main id="m"><h1 id="t">Budget</h1><button class="btn" data-action="edit">Edit</button></main>` })]));
+  await said("show budget");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Budget");
+  await settle();
+  assert.equal(app.screen.file, "budget.html");
+
+  // switch back with zero HTML tokens
+  script.push(() => fauxAssistantMessage([present({ file: "flights.html" })]));
+  await said("back to flights");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Flights");
+  await settle();
+  assert.equal(app.screen.file, "flights.html");
+  assert.ok(app.world.pages().includes("flights.html") && app.world.pages().includes("budget.html"));
 });
 
-e2e("a screen that doesn't fit is never shown: it is laid out unseen first, and the agent hears what to fix", async () => {
+e2e("live JSON updates: a page fetches /ui/stats.json and reacts to monad.on('change') with no model turn", async () => {
+  writeFileSync(app.world.path("ui", "stats.json"), JSON.stringify({ n: 1200 }));
+  const html = `<main id="m"><h1 id="n">0</h1><script>
+    async function sync() { const d = await fetch("/ui/stats.json").then((r) => r.json()); document.getElementById("n").textContent = String(d.n); }
+    sync();
+    monad.on("change", (p) => { if (p === "/ui/stats.json") sync(); });
+  </script></main>`;
+  script.push(() => fauxAssistantMessage([present({ file: "stats.html", html })]));
+  await said("live stats");
+  await page.waitForFunction(() => document.querySelector("#n")?.textContent === "1200");
+  await settle();
+  const calls = faux.state.callCount;
+  writeFileSync(app.world.path("ui", "stats.json"), JSON.stringify({ n: 1500 }));
+  await page.waitForFunction(() => document.querySelector("#n")?.textContent === "1500");
+  assert.equal(faux.state.callCount, calls);
+});
+
+e2e("a screen that doesn't fit reports exact overflow in one round-trip, isn't committed, and nudges the agent to tighten it", async () => {
   const tall = Array.from({ length: 60 }, (_, i) => `<p>line ${i}</p>`).join("");
   const boxed = `<div class="card h-24"><section>${Array.from({ length: 12 }, (_, i) => `<p>row ${i}</p>`).join("")}</section></div>`;
-  const before = await page.textContent("#stage");
+  const commitsBefore = app.world.screens().length;
   let nudge = "";
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="stack">${boxed}${tall}</main>` }), present()]));
+  script.push(() => fauxAssistantMessage([
+    fauxToolCall("write", { path: "ui/overflow.html", content: `<main id="m" class="stack">${boxed}${tall}<button>Dead</button></main>` }),
+    present({ file: "overflow.html" }),
+  ]));
   script.push((ctx) => { nudge = lastInput(ctx); return fauxAssistantMessage([]); });
   await said("too much");
   await settle();
   const result = toolResults().at(-1);
-  assert.match(result, /^Not shown: it doesn't fit their/);
+  assert.match(result, /^NOT FITTING\./);
   assert.match(result, /cut off: the screen is \d+px too tall/);
   assert.match(result, /cut off: div\.card\.h-24 .*hides \d+px of what it holds/);
-  assert.equal(await page.textContent("#stage"), before);          // they never saw it
-  assert.equal(await page.evaluate(() => !!document.getElementById("proof")), false);
-  assert.match(nudge, /no present ran/);
+  assert.match(result, /1 button has no data-action/);
+  assert.equal(app.world.screens().length, commitsBefore, "overflowing screen is not committed to history");
+  assert.match(nudge, /still cut off/);
 });
 
-e2e("text is private thought: it is logged, and a turn that never presents is nudged once", async () => {
+e2e("text is private thought, and a turn that never presents is nudged once", async () => {
   const nudgesBefore = app.agent.session.messages.filter((m) => m.customType === "monad_nudge").length;
   script.push(() => fauxAssistantMessage("Here is the answer in prose."));
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">On screen</h1></main>` }), present()]));
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">On screen</h1></main>` })]));
   await said("answer in text");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "On screen");
   await settle();
   const nudges = app.agent.session.messages.filter((m) => m.customType === "monad_nudge").length - nudgesBefore;
   assert.equal(nudges, 1);
-  assert.equal(log().filter((e) => e.type === "thought").at(-1).text, "Here is the answer in prose.");
 });
 
-e2e("the model's context only grows between steps, so the prompt cache holds; at a step, old copies of the screen shrink to stubs", { skip: process.env.MONAD_CONTEXT === "fold" && "the folded context has no window" }, async () => {
+e2e("Warm Episode stays strictly append-only; cold boundary rebases to 1-line records + live screen", async () => {
   const seen = [];
-  for (let i = 0; i < 5; i++) {
-    script.push((ctx) => { seen.push(structuredClone(ctx)); return fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Draft ${i}</h1></main>` }), present()]); });
-    await said(`draft ${i}`);
+  for (let i = 0; i < 3; i++) {
+    script.push((ctx) => { seen.push(structuredClone(ctx)); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Warm ${i}</h1></main>` })]); });
+    await said(`warm ${i}`);
     await settle();
   }
   const story = (ctx) => ctx.messages.filter((m) => m.role !== "system");
-  const prompt = (ctx) => JSON.stringify([ctx.systemPrompt, ctx.messages.filter((m) => m.role === "system")]);
-  const steps = [];
   for (let i = 1; i < seen.length; i++) {
     const [before, after] = [story(seen[i - 1]), story(seen[i])];
-    assert.equal(prompt(seen[i]), prompt(seen[i - 1]), "the system prompt never changes between runs");
-    assert.match(JSON.stringify(after.at(-2)), /Now: .*They see screen v\d+/, "a note of now comes just before their words");
-    assert.match(JSON.stringify(after.at(-1)), new RegExp(`draft ${i}`));
-    if (JSON.stringify(after.slice(0, before.length)) !== JSON.stringify(before)) steps.push(i);   // anything but an append
+    assert.equal(seen[i].systemPrompt, seen[i - 1].systemPrompt, "system prompt stays static");
+    assert.equal(JSON.stringify(after.slice(0, before.length)), JSON.stringify(before), "warm turns strictly append to prefix");
   }
-  assert.equal(steps.length, 1, "four runs in a row change the history once, at the step");
-  const ctx = seen[steps[0]];
-  const writes = ctx.messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((c) => c.type === "toolCall" && c.name === "write" && /view\.html$/.test(c.arguments.path));
-  assert.ok(writes.length >= 3);
-  assert.ok(writes.slice(0, -1).every((c) => c.arguments.content.startsWith("[an earlier draft")));
-  assert.ok(!writes.at(-1).arguments.content.startsWith("[an earlier draft"));
-  const pictures = ctx.messages.filter((m) => m.role === "toolResult" && m.toolName === "present" && m.content.some((c) => c.type === "image"));
-  assert.ok(pictures.length <= 1);   // only the latest look costs tokens
-  const turn = readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "turn").at(-1);
-  assert.deepEqual(Object.keys(turn.input), ["fresh", "cacheRead", "cacheWrite"]);   // what each turn read from cache, for the lab
+
+  // simulate cold boundary (TTL expired)
+  app.agent.forceRebase();
+  let afterRebase = null;
+  script.push((ctx) => { afterRebase = structuredClone(ctx); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Fresh</h1></main>` })]); });
+  await said("after a break");
+  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Fresh");
+  await settle();
+  const serialized = JSON.stringify(afterRebase.messages);
+  assert.match(serialized, /Earlier, \d\d:\d\d: they said/, "earlier turns folded to 1-line records");
+  assert.match(serialized, /Rebased to current world state[\s\S]*Warm 2/, "rebase carries live screen snapshot");
 });
 
 e2e("tapping a card with detail opens it in place without waking the agent", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="grid"><article id="card"><h3>Card</h3><div class="detail"><p id="deep">Deep detail</p></div></article></main>` }), present()]));
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m" class="grid"><article id="card"><h3>Card</h3><div class="detail"><p id="deep">Deep detail</p></div></article></main>` })]));
   await said("card");
   await page.waitForSelector("#card");
   await settle();
@@ -295,66 +311,59 @@ e2e("tapping a card with detail opens it in place without waking the agent", asy
   await page.waitForSelector("#zoom:not([hidden]) .zoomed .detail p");
   await page.waitForTimeout(300);
   assert.equal(faux.state.callCount, calls);
-  assert.equal(log().at(-1).action, "zoom");
   await page.keyboard.press("Escape");
   await page.waitForSelector("#zoom[hidden]", { state: "attached" });
 });
 
-e2e("looking back shows an earlier screen and returns to the live one", async () => {
+e2e("looking back scrubs world/.git commits and returns to live", async () => {
   await page.keyboard.press("Alt+ArrowLeft");
   await page.waitForSelector("#stage[data-past]");
   await page.keyboard.press("Escape");
   await page.waitForSelector("#stage:not([data-past]) #card");
 });
 
-e2e("the draft stays private until present, which shows it whole and returns what they see", async () => {
-  writeFileSync(app.world.path("screen", "view.html"), `<main id="m"><h1 id="t">Draft only</h1></main>`);
-  await new Promise((r) => setTimeout(r, 500));
+e2e("draft edits stay private until present, which returns a screenshot", async () => {
+  writeFileSync(app.world.path("ui", "home.html"), `<main id="m"><h1 id="t">Draft only</h1></main>`);
+  await new Promise((r) => setTimeout(r, 400));
   assert.notEqual(await page.textContent("#stage"), "Draft only");
   script.push(() => fauxAssistantMessage([present()]));
   await said("show me");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Draft only");
   await settle();
   const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
-  assert.match(result.content[0].text, /They now see v\d+ on a (desktop|tablet|phone) \(\d+×\d+ stage, (dark|light)\)/);
+  assert.match(result.content[0].text, /They now see ui\/home\.html \(v\d+\) on a (desktop|tablet|phone)/);
   assert.equal(result.content.at(-1).type, "image");
-  assert.equal(log().at(-1).type, "screen");
 });
 
-e2e("pieces are offered as skills, and present can set a wake-up", async () => {
+e2e("pieces in ui/ are offered as skills, and present can set a wake-up", async () => {
   let prompt = "";
   script.push((ctx) => {
     prompt = JSON.stringify(ctx);
-    return fauxAssistantMessage([
-      fauxToolCall("write", { path: "screen/view.html", content: `<main id="m"><h1 id="t">Timer set</h1></main>` }),
-      present({ wake_in_minutes: 30, why: "see if the tea is ready" }),
-    ]);
+    return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Timer set</h1></main>`, wake_in_minutes: 30, why: "see if the tea is ready" })]);
   });
   await said("remind me about the tea");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Timer set");
   await settle();
   assert.match(prompt, /m-chart\/SKILL\.md/);
   assert.match(prompt, /shadcn\/SKILL\.md/);
-  assert.ok(existsSync(app.world.path(".monad", "wake.json")));
+  assert.ok(existsSync(app.world.path(".state", "wake.json")));
   await page.waitForFunction(() => /back/.test(document.querySelector("#status")?.textContent || ""));
 
   let woke = "";
-  script.push((ctx) => { woke = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "screen/view.html", edits: [{ oldText: "Timer set", newText: "Tea is ready" }] }), present()]); });
+  script.push((ctx) => { woke = lastInput(ctx); return fauxAssistantMessage([fauxToolCall("edit", { path: "ui/home.html", edits: [{ oldText: "Timer set", newText: "Tea is ready" }] }), present()]); });
   app.agent.wakeNow();
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Tea is ready");
   await settle();
   assert.match(woke, /wake: .*tea is ready/);
-  assert.equal(existsSync(app.world.path(".monad", "wake.json")), false);
-  assert.equal(log().filter((e) => e.type === "wake").length, 1);
+  assert.equal(existsSync(app.world.path(".state", "wake.json")), false);
 });
 
-e2e("a present carrying html streams in as it's written, then fills one part by id", async () => {
+e2e("present carrying html streams in, then fills one part by id", async () => {
   const items = Array.from({ length: 12 }, (_, i) => `<li class="truncate" data-note="${"a long note that streams slowly ".repeat(4)}">Item ${i}</li>`).join("");
-  script.push(() => fauxAssistantMessage([present({ html: `<main id="m"><h1 id="t">Your week</h1><section id="today" aria-busy="true"><h3>Today</h3></section></main>` })]));
+  script.push(() => fauxAssistantMessage([present({ file: "week.html", html: `<main id="m"><h1 id="t">Your week</h1><section id="today" aria-busy="true"><h3>Today</h3></section></main>` })]));
   await said("my week");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Your week");
   await settle();
-  assert.match(readFileSync(app.world.path("screen", "view.html"), "utf8"), /<h1 id="t">Your week<\/h1>/);
 
   streamFrames.length = 0;
   script.push(() => fauxAssistantMessage([present({ at: "today", html: `<h3>Today</h3><ul id="list">${items}</ul>` })]));
@@ -364,60 +373,57 @@ e2e("a present carrying html streams in as it's written, then fills one part by 
   const ours = streamFrames.filter((f) => f.at === "today");
   assert.ok(ours.length >= 2, `streamed in ${ours.length} pieces`);
   assert.equal(await page.getAttribute("#today", "aria-busy"), null);
-  const view = readFileSync(app.world.path("screen", "view.html"), "utf8");
-  assert.match(view, /<h1 id="t">Your week<\/h1>/);                      // the rest of the screen stays
+  const view = readFileSync(app.world.path("ui", "week.html"), "utf8");
+  assert.match(view, /<h1 id="t">Your week<\/h1>/);
   assert.match(view, /<section id="today" aria-busy="true"><h3>Today<\/h3><ul id="list">/);
   const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
-  assert.ok(result.content.every((c) => c.type === "text"));              // a filled part comes back in words
+  assert.ok(result.content.every((c) => c.type === "text"));
 });
 
 e2e("a present into an id that isn't there changes nothing and says so", async () => {
-  const before = readFileSync(app.world.path("screen", "view.html"), "utf8");
+  const before = readFileSync(app.world.path("ui", "week.html"), "utf8");
   script.push(() => fauxAssistantMessage([present({ at: "nowhere", html: `<p id="lost">lost</p>` })]));
   await said("fill nowhere");
   await settle();
   const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /no element with id="nowhere"/);
-  assert.equal(readFileSync(app.world.path("screen", "view.html"), "utf8"), before);
+  assert.equal(readFileSync(app.world.path("ui", "week.html"), "utf8"), before);
   assert.equal(await page.$("#lost"), null);
 });
 
 e2e("a resize reflows by itself; only a new kind of screen wakes the agent", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: `<main id="m" class="grid grid-cols-3 gap-4"><article id="a">a</article><article id="b">b</article><article id="c">c</article></main>` }), present()]));
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m" class="grid grid-cols-3 gap-4"><article id="a">a</article><article id="b">b</article><article id="c">c</article></main>` })]));
   await said("three across");
   await page.waitForSelector("#c");
   await settle();
   const calls = faux.state.callCount;
-  await page.setViewportSize({ width: 1100, height: 700 });          // still a desktop: no turn
+  await page.setViewportSize({ width: 1100, height: 700 });
   await page.waitForTimeout(1500);
   assert.equal(faux.state.callCount, calls);
 
   let note = "";
   script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present()]); });
-  await page.setViewportSize({ width: 400, height: 800 });           // a phone
+  await page.setViewportSize({ width: 400, height: 800 });
   const columns = await page.evaluate(() => getComputedStyle(document.querySelector("#m")).gridTemplateColumns.split(" ").length);
-  assert.equal(columns, 1);                                           // already one column, before any turn
-  await page.waitForFunction(() => true);
+  assert.equal(columns, 1);
   await new Promise((r) => setTimeout(r, 1500));
   await settle();
   assert.match(note, /from desktop to phone/);
-  assert.equal(log().filter((e) => e.type === "window").length, 1);
   await page.setViewportSize({ width: 1280, height: 800 });
 });
 
-
 e2e("a view's script reruns when its text changes, and what it set survives later presents", async () => {
   const view = (n) => `<main id="m"><p id="out">-</p><p id="other">a</p><script>const n = ${n}; let at = document.getElementById("out"); at.textContent = String(n); at.style.color = "rgb(255, 0, 0)"; (window.__seen ??= []).push(n);</script></main>`;
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: view(1) }), present()]));
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: view(1) })]));
   await said("one");
   await page.waitForFunction(() => document.getElementById("out")?.textContent === "1");
   await settle();
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: view(2) }), present()]));
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: view(2) })]));
   await said("two");
   await page.waitForFunction(() => document.getElementById("out")?.textContent === "2");
   await settle();
-  assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);       // once each, no collision
+  assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);
   script.push(() => fauxAssistantMessage([present({ at: "other", html: "b" })]));
   await said("just the other part");
   await page.waitForFunction(() => document.getElementById("other")?.textContent === "b");
@@ -426,17 +432,17 @@ e2e("a view's script reruns when its text changes, and what it set survives late
   assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);
 });
 
-e2e("the picture is drawn by the page the person is using, even with another page open", async () => {
+e2e("the picture is drawn by the active page even with another page open", async () => {
   const other = await browser.newPage({ viewport: { width: 800, height: 600 } });
   const asked = { mine: 0, other: 0 };
-  const count = (who) => (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"type":"look"')) asked[who]++; });
+  const count = (who) => (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"look":true')) asked[who]++; });
   page.on("websocket", count("mine"));
   other.on("websocket", count("other"));
-  await other.goto(app.url);                                   // opened later, never touched
-  await page.reload();                                         // so this page's socket is counted too
+  await other.goto(app.url);
+  await page.reload();
   await page.waitForSelector("#stage main");
   const box = `<main id="m"><div id="box" class="h-24"></div><script>document.getElementById("box").style.background = Math.random() < .5 ? "red" : "blue";</script></main>`;
-  script.push(() => fauxAssistantMessage([fauxToolCall("write", { path: "screen/view.html", content: box }), present()]));
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: box })]));
   await said("a box");
   await page.waitForSelector("#box");
   await settle();
@@ -452,7 +458,7 @@ e2e("a resize during a turn is heard once the turn ends", async () => {
   for (let i = 0; i < 3; i++) script.push((ctx) => { heard.push(lastInput(ctx)); return fauxAssistantMessage(/phone/.test(lastInput(ctx)) ? [present()] : []); });
   await said("take a while");
   await page.waitForTimeout(500);
-  await page.setViewportSize({ width: 400, height: 800 });           // a phone, while the agent works
+  await page.setViewportSize({ width: 400, height: 800 });
   await settle();
   await page.waitForTimeout(2500);
   await settle();
@@ -472,48 +478,6 @@ e2e("a second page opened at another kind of size wakes the agent", async () => 
   await settle();
   assert.match(note, /from desktop to phone/);
   await phone.close();
-  script.length = 0;
-});
-
-e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, nobody is nudged, and their words wake it", async () => {
-  let note = "", orb = "";
-  const v = app.screen.version;
-  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([
-    fauxToolCall("write", { path: "skills/tides/SKILL.md", content: "---\nname: tides\ndescription: Read when they ask about tides or the sea\n---\nThe harbour table is right; the app is not.\n" }),
-    fauxToolCall("write", { path: "screen/view.html", content: "<main><h1>Rearranged in my sleep</h1></main>" }),
-    fauxToolCall("bash", { command: "sleep 1.5" }),
-    present(),
-  ]); });
-  const before = readFileSync(app.world.path("screen", "view.html"), "utf8");
-  assert.equal(app.agent.sleepNow(), true);
-  await page.waitForTimeout(700);
-  orb = await page.getAttribute("#orb", "data-state");
-  await settle();
-  assert.match(note, /^sleep: .*nobody is watching/);
-  assert.match(note, /log\/thread\.jsonl from line 1\b/);
-  assert.match(note, /it is ~\d+ tokens; keep it under 2000/);
-  assert.equal(orb, "sleeping");
-  assert.equal(app.screen.version, v);
-  assert.equal(readFileSync(app.world.path("screen", "view.html"), "utf8"), before);   // the draft is theirs too
-  assert.ok(!(await page.textContent("#stage")).includes("Rearranged"));
-  assert.ok(!app.agent.session.messages.some((m) => m.customType === "monad_nudge" && m.timestamp > Date.now() - 5000));
-  assert.equal(log().filter((e) => e.type === "sleep").length, 1);
-  const commits = execFileSync("git", ["--git-dir=.monad/history", "log", "-1", "--name-only", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
-  assert.match(commits, /^notes: sleep\n+skills\/tides\/SKILL\.md/m);
-
-  // the skill it distilled is offered from the next run on; and their words during a sleep make the turn theirs
-  let prompt = "";
-  script.push((ctx) => { prompt = JSON.stringify(ctx); return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2" })]); });
-  script.push(() => fauxAssistantMessage([present({ html: `<main id="m"><h1>Low tide at 4</h1></main>` })]));
-  assert.equal(app.agent.sleepNow(), true);
-  await page.waitForTimeout(500);
-  await said("when is low tide?");
-  await page.waitForSelector("text=Low tide at 4");
-  await settle();
-  assert.match(prompt, /skills\/tides\/SKILL\.md/);
-  assert.equal(prompt.match(/nobody is watching/g).length, 1);              // an earlier sleep leaves no trace in the story
-  assert.equal(prompt.match(/Rearranged in my sleep/g), null);
-  assert.ok(app.screen.version > v);
   script.length = 0;
 });
 });

@@ -6,7 +6,6 @@
 You talk. It keeps one living screen.</p>
 
 <p>
-<a href="https://jozigila.github.io/monad/">Website</a> ·
 <a href="#quick-start">Quick start</a> ·
 <a href="#how-it-works">How it works</a> ·
 <a href="#what-it-can-do">What it can do</a> ·
@@ -71,25 +70,24 @@ included.
 Monad is a stock [pi](https://github.com/earendil-works/pi) agent with one
 tool of its own, living in the folder you cloned.
 
-**Text is thought. `present` is speech.** The agent drafts `screen/view.html`
-with ordinary file edits and calls `present` to show it. The screen streams
-onto your page as the model writes and morphs in place, never flashing. The
-tool hands back a picture of what you now see, so the agent can look and
-refine. Plain text never reaches you (`Alt T` shows it, faintly).
+**Text is thought. `present` is speech.** The agent composes pages freely in
+`world/ui/` and calls `present` to show any of them. Inline HTML streams onto
+your page as the model writes and morphs in place, never flashing. The tool
+hands back a picture of what you now see, so the agent can look and refine.
+Plain text never reaches you (`Alt T` shows it, faintly).
 
-**The world is the repo.** Monad's code and the agent's life sit side by side,
-as files it already knows how to read, edit, grep and commit.
+**Three folders: engine, floor, and living world.**
 
 ```
 monad/
   AGENTS.md        the prompt
-  host/ page/ ui/  Monad's own code, the agent's to improve
-  bin/             the agent's commands: web, screen, promote, and what it adds
-  checks/          the floor every new version must pass
-  mind.md          working memory              ┐
-  screen/          the screen and its data     │  on this machine only,
-  log/             the append-only story       │  never committed
-  .monad/          sessions, screen history    ┘
+  src/             Monad's engine (boot, host, agent, context, page runtime, seed)
+  checks/          the floor every promoted commit must pass
+  world/           the agent's living space (gitignored, its own plain git repo)
+    ui/            living pages, data files, components, theme overrides
+    mind.md        working memory
+    bin/           scripts the agent writes
+    log/           pi session transcript + web cache
 ~/.monad/keys/     logins and secrets, outside the clone
 ```
 
@@ -118,13 +116,14 @@ accordingly. Scripts it saves in `bin/` stay, so it gets faster over time.
 - **See what you see.** The picture `present` returns is drawn by your own
   page, at your size and in your theme.
 - **Be tapped.** `data-action` turns any element into a control whose taps,
-  changes and forms reach the agent as events. `data-bind` shows live values
-  from `data.json` with no model turn. Cards open in place for detail.
-- **Remember, cheaply.** Only the last few exchanges stay in context; what
-  matters lives in `mind.md`, which the agent keeps for itself. The system
-  prompt is static and the window moves in steps, so the prompt cache holds
-  across a conversation.
-- **Rewind.** Every screen is a commit. `Alt ←` and `Alt →` scrub through them.
+  changes and forms reach the agent as events. Pages read their own JSON from
+  `/ui/` and listen for live file changes via `monad.on("change", ...)`. Cards
+  open in place for detail.
+- **Remember, cheaply.** Context is strictly append-only while the KV cache is
+  warm, and rebases to `mind.md` + 1-line records + the active screen on cold
+  boundaries (TTL expiry or context watermark).
+- **Rewind.** Every presented screen is a commit in `world/.git`. `Alt ←` and
+  `Alt →` scrub through them.
 - **Reach the world.** `bin/web` searches, reads many pages at once and browses
   in Chromium. MCP servers connect through pi, and the agent calls their tools
   from short scripts, so a large server costs almost no context.
@@ -180,13 +179,9 @@ tools instead.
 | `--extension <path>` | | load a pi extension, repeatable |
 | `--no-open` | | don't open a browser |
 
-`MONAD_KEYS` moves the keys folder. `MONAD_CONTEXT=fold` tries an
-experimental context that carries the screen as state instead of a window of
-exchanges. `MONAD_SLEEP=1` tries sleep: once you've been away a while
-(`MONAD_SLEEP_AFTER` minutes, default 20) after a few exchanges, Monad takes a quiet
-turn of its own to look back over the log and distill it into tools (`bin/`), skills
-(`skills/`), pieces (`screen/local/`), its own source (through promote) and `mind.md`.
-Nothing is shown; if you speak, you come first.
+`MONAD_KEYS` moves the keys folder. `MONAD_WORLD` moves `world/`.
+`MONAD_CACHE_TTL_MS` (default 5 min) and `MONAD_WATERMARK` (default 0.5) tune
+when the context rebases on cold boundaries.
 
 | Key | |
 | --- | --- |
@@ -202,11 +197,8 @@ Nothing is shown; if you speak, you come first.
 
 | | |
 | --- | --- |
-| [`host/`](host/) | the Node process: embeds pi, keeps the log, serves the page, hands over |
-| [`page/`](page/) | the browser runtime: stream, morph, bind, fit, emit |
-| [`ui/`](ui/) | the styles, components and shadcn reference the agent builds with |
+| [`src/`](src/) | the engine: `boot`, `monad`, `agent`, `context`, `screen`, `server`, `world`, `page/`, `bin/`, `seed/` |
 | [`checks/`](checks/) | the floor a new version must pass to take over |
-| [`seed/`](seed/) | the first screen and an empty mind for a new world |
 | [`docs/`](docs/architecture.md) | architecture |
 
 `npm test` runs the suite on pi's scripted model; it needs Playwright and

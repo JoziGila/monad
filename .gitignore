@@ -1,11 +1,13 @@
 node_modules/
-dist/
 .DS_Store
 *.log
-.env
-# the agent's own state: its screen, memory, story and history stay on this machine
+dist/
+
+# supervisor state & the agent's living world stay on this machine
+/.monad/
+/world/
+
+# legacy local state (safe to delete once migrated into world/)
 /screen/
 /mind.md
-/skills/
 /log/
-/.monad/

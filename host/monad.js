@@ -101,6 +101,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     show: (html) => screen.setOverlay(html),
     done: (name) => {
       console.log(`  model  ${name}`);
+      agent.remember(name);
       screen.setOverlay(null);
       notice({ level: "info", text: `Connected to ${name}.` });
       if (waiting) { const text = waiting; waiting = null; agent.say(text); }

@@ -385,11 +385,15 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   await session.bindExtensions?.({});
 
   // Resolve the model only now: extension providers (such as claude-bridge) register on bind.
-  if (modelSpec) {
-    const [provider, ...rest] = modelSpec.split("/");
+  // A flag or MONAD_MODEL wins; otherwise the mind they last chose on the connect screen, kept in
+  // pi's own folder, so a restart (or a handover) keeps Claude rather than whatever signed in last.
+  const chosen = join(agentDir, "monad-model");
+  const spec = modelSpec || read(chosen);
+  if (spec) {
+    const [provider, ...rest] = spec.split("/");
     const model = runtime.getModel(provider, rest.join("/"));
-    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
-    await session.setModel(model);
+    if (model) await session.setModel(model);
+    else if (modelSpec) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
   }
 
   // pi's own session file is the full transcript; link it into the world so the agent can grep it
@@ -428,6 +432,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   return {
     session,
     runtime,
+    /** Keep the mind they chose for the next start. */
+    remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
     get model() { return session.model?.provider && session.model.provider !== "unknown" ? `${session.model.provider}/${session.model.id}` : "not connected yet (sign in on the page)"; },
 
     /** The person spoke. */

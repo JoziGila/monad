@@ -517,3 +517,23 @@ e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, no
   script.length = 0;
 });
 });
+
+test("the mind chosen on the connect screen is kept for the next start", async () => {
+  const keys = mkdtempSync(join(tmpdir(), "monad-mind-keys-"));
+  process.env.PI_CODING_AGENT_DIR = keys;
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  writeFileSync(join(keys, "monad-model"), `${f.model}\n`);
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-mind-")), port: 0, modelRuntime: f.runtime });
+  try {
+    assert.equal(app.model, f.model, "started on the remembered mind without a flag");
+    app.agent.remember("claude-bridge/claude-opus-5-5");
+    assert.equal(readFileSync(join(keys, "monad-model"), "utf8").trim(), "claude-bridge/claude-opus-5-5");
+  } finally { await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+  // an unknown remembered mind is ignored rather than fatal
+  process.env.PI_CODING_AGENT_DIR = keys;
+  writeFileSync(join(keys, "monad-model"), "nowhere/nothing\n");
+  const g = await fauxRuntime({ tokensPerSecond: 5000 });
+  const again = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-mind-")), port: 0, modelRuntime: g.runtime });
+  await again.close();
+  delete process.env.PI_CODING_AGENT_DIR;
+});

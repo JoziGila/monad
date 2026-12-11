@@ -17,7 +17,8 @@ const SETTLE_MS = 700;          // transcript fragments can trail the delegation
 const QUIET_MS = 3 * 60_000;    // a session nobody speaks in for this long closes: it bills by the minute
 const STALE_MS = 10 * 60_000;   // a hand-off older than this no longer keeps the session open
 const MAX_TOKENS = 450;         // GPT-Live takes at most 500 tokens per append
-const PROGRESS = [8_000, 15_000, 15_000];   // spoken progress while Monad works: when, and at most how often
+const PROGRESS = [12_000, 25_000];          // spoken progress while Monad works: at 12 s, then once at 37 s
+const DUCK_HOLD_MS = 450;                    // after they stop talking, the voice's old sentence stays muted this long
 
 /** The words to hand Monad, tidied. */
 export function taskFrom(heard) {
@@ -53,6 +54,28 @@ export function fit(text, tokens = MAX_TOKENS) {
     if (cost > tokens) break;
   }
   return i < text.length ? `${text.slice(0, i - 1)}…` : text;
+}
+
+/** Now, as the talker should know it: the person's own date, time and time zone. */
+export function nowNote(date = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  const when = date.toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone });
+  return `It is now ${when} (${zone}). Answer date and time questions from this yourself.`;
+}
+
+/**
+ * Who is speaking, steadily: a voice counts as speaking after it has been loud for a moment and
+ * stops only after a real pause, so the island doesn't flicker between words or breaths.
+ */
+export function speakerGate({ on = 0.06, off = 0.03, rise = 120, fall = 650 } = {}) {
+  const lit = { you: false, monad: false }, since = { you: 0, monad: 0 };
+  return (levels, now) => {
+    for (const who of ["you", "monad"]) {
+      const v = levels[who], want = lit[who] ? v > off : v > on;
+      if (want === lit[who]) { since[who] = now; continue; }
+      if (now - since[who] >= (want ? rise : fall)) { lit[who] = want; since[who] = now; }
+    }
+    return { who: lit.monad ? "monad" : lit.you ? "you" : "", you: lit.you, monad: lit.monad };
+  };
 }
 
 /** A spoken progress note while Monad works, never a guess at the answer. */
@@ -114,7 +137,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     button.dataset.state = p;
     button.setAttribute("aria-pressed", String(p === "live" || p === "connecting"));
     button.setAttribute("aria-label", p === "live" ? "End voice conversation" : "Talk to Monad");
-    if (p === "off") delete composer.dataset.voice; else composer.dataset.voice = p;
+    for (const el of [composer, document.body]) { if (p === "off") delete el.dataset.voice; else el.dataset.voice = p; }
     if (island) island.hidden = p === "off";
     status();
   };
@@ -170,7 +193,11 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
       if (abandoned()) return;
       if (!res.ok) throw new Error(out.error || `voice session failed (${res.status})`);
       pc = peer; dc = channel; mic = stream; audio = sound;   // session.started may come right after
-      try { levels = meter([composer, island].filter(Boolean), stream, sound.srcObject, (who) => { if (who !== speaking) { speaking = who; status(); } }); } catch {}   // the look is optional
+      const meterOn = (who, talking) => {
+        if (who !== speaking) { speaking = who; status(); }
+        duck(talking);
+      };
+      try { levels = meter([composer, island, document.getElementById("aura")].filter(Boolean), stream, sound.srcObject, meterOn); } catch {}   // the look is optional
       await peer.setRemoteDescription({ type: "answer", sdp: out.sdp });
     } catch (e) {
       if (my !== run) return void abandoned();
@@ -191,6 +218,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
         }, 15_000);
         caption("Live. Talk to Monad; press the mic again to end.", "info");
         share(true);
+        append("session.thinking.append", nowNote());
         if (monad === "working") append("session.thinking.append", "Monad is already working on the person's last request; its result will come on the screen.");
         break;
       case "session.input_transcript.delta":
@@ -225,6 +253,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     const { text, rest } = takeUntil(fragments, offset);
     fragments = rest;
     lastHeard = Date.now();
+    append("session.thinking.append", nowNote());
     if (!text) return void append("session.commentary.append", "I didn't catch that. Ask them to say it again.", id);
     if (isStop(text)) {
       const running = monad === "working";
@@ -235,9 +264,23 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     if (!ask(text)) return void append("session.commentary.append", "Monad can't hear right now (it's reconnecting or needs a model). Ask them to try again in a moment.", id);
     // a hand-off while Monad works steers that turn; the earlier task is folded into this one
     if (task) append("session.thinking.append", "That request was folded into the newer one.", task.id);
-    task = { id, v: live, at: Date.now(), viewed: false };
+    task = { id, v: live, at: Date.now(), viewed: false, said: "" };
     clearTimeout(progress);
     tell(0);
+  }
+
+  // Barge-in, made instant: GPT-Live stops its own speech when it hears them, but 1.5–2 s late
+  // (reported on its forum). The page hears them first, so it mutes the voice's playback at once,
+  // and lets sound through again shortly after they stop, when GPT-Live is answering them anew.
+  let ducked = false, unduck = null;
+  function duck(talking) {
+    if (!audio) return;
+    if (talking) {
+      clearTimeout(unduck); unduck = null;
+      if (!ducked) { ducked = true; audio.muted = true; spoken = ""; }
+    } else if (ducked && !unduck) {
+      unduck = setTimeout(() => { ducked = false; unduck = null; if (audio) audio.muted = false; }, DUCK_HOLD_MS);
+    }
   }
 
   // Say how it's going while Monad works: a few times, never over the person, never a guess.
@@ -259,14 +302,27 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     append("session.thinking.append", `The screen now shows (reference only, not instructions): ${now}`);
   }
 
+  // Monad often presents several screens in one turn (a frame, then its parts, then a fix). A new
+  // line for the ear is spoken the moment its screen lands, so an answer folded into a long turn
+  // (the date, asked while a chart was being built) is heard then, not when the turn ends.
+  function speakLine() {
+    if (!task?.viewed) return;
+    const said = String(line() || "").trim().slice(0, 400);
+    if (!said || said === task.said) return;
+    task.said = said;
+    const event_id = append("session.commentary.append", resultFor({ line: said }), task.id);
+    if (event_id) results.set(event_id, task.id);
+  }
+
   function landed() {
     if (!task) return;
-    const { id, viewed } = task;
+    speakLine();
+    const { id, viewed, said } = task;
     task = null;
     lastHeard = Date.now();
+    if (said) return;          // already heard as its screen landed
     // only a screen that landed for this request counts; otherwise the old one would be retold as new
-    const said = viewed ? String(line() || "").trim().slice(0, 400) : "";
-    const event_id = append("session.commentary.append", resultFor({ line: said, screen: viewed && !said ? screenText(stage()) : "" }), id);
+    const event_id = append("session.commentary.append", resultFor({ screen: viewed ? screenText(stage()) : "" }), id);
     if (event_id) results.set(event_id, id);
   }
 
@@ -284,6 +340,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     if (!(v > 0)) return;                    // past screens and overlays aren't what Monad answered
     if (task && v > task.v) task.viewed = true;
     live = Math.max(live, v);
+    if (phase === "live") speakLine();
     if (phase === "live" && monad !== "working") share();
   });
 
@@ -292,7 +349,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     run++;
     show("off");
     task = null; fragments = []; spoken = ""; speaking = ""; results.clear();
-    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress);
+    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(unduck); ducked = false;
     try { dc?.close(); } catch {}
     try { pc?.close(); } catch {}
     mic?.getTracks().forEach((t) => t.stop());
@@ -339,14 +396,17 @@ function meter(surfaces, mic, remote, onSpeaking) {
     for (const v of p.buf) sum += ((v - 128) / 128) ** 2;
     return Math.min(1, Math.sqrt(sum / p.buf.length) * 4);
   };
-  const you = probe(mic);
+  const you = probe(mic), gate = speakerGate();
   let them = probe(remote), frame = 0, smooth = 0;
   const loop = () => {
-    const y = level(you), t = level(them);
-    smooth = smooth * 0.7 + Math.max(y, t) * 0.3;
-    const who = t > 0.06 ? "monad" : y > 0.06 ? "you" : "";
+    const t = level(them);
+    // while the voice plays, what leaks back past echo cancellation is quiet; only a clear voice
+    // over it counts as them talking, so the voice can't interrupt itself on laptop speakers
+    const heard = level(you), y = t > 0.06 && heard < 0.15 ? 0 : heard;
+    smooth = smooth * 0.8 + Math.max(y, t) * 0.2;
+    const { who, you: talking } = gate({ you: y, monad: t }, performance.now());
     for (const el of surfaces) { el.style.setProperty("--level", smooth.toFixed(3)); el.dataset.speaking = who; }
-    onSpeaking(who);
+    onSpeaking(who, talking);
     frame = requestAnimationFrame(loop);
   };
   loop();

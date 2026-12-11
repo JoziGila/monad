@@ -55,6 +55,8 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     assert.ok(await page.isVisible("#voicebar"), "the live island shows");
     assert.equal(await page.textContent("#voicebar .label"), "Listening");
     assert.equal(await page.getAttribute("#composer", "data-voice"), "live");
+    assert.equal(await page.getAttribute("body", "data-voice"), "live", "the aura lights the window");
+    assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /^It is now /.test(e.content))), "the talker knows the time");
     // the talker learns what the screen shows at the start
     assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && e.delegation_id === null)));
 
@@ -68,6 +70,8 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     const result = await page.waitForFunction(() => window.__sent.find((e) => e.type === "session.commentary.append" && e.delegation_id === "d1"), null, { timeout: 10_000 });
     const { content } = await result.jsonValue();
     assert.match(content, /Cheapest is €38 by air\./, "the talker gets Monad's line for the ear");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await page.evaluate(() => window.__sent.filter((e) => e.type === "session.commentary.append" && e.delegation_id === "d1").length), 1, "said once, as its screen landed");
     assert.match(asked, /cheapest way to Rome/, "the words reached the agent");
     assert.match(asked, /<m-say>/, "and the agent knew they'd be heard");
 
@@ -109,6 +113,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     await page.evaluate(() => window.__live({ type: "session.closed", reason: "close_requested" }));
     assert.equal(await page.getAttribute("#mic", "data-state"), "off");
     assert.ok(!(await page.isVisible("#voicebar")), "the island leaves with the conversation");
+    assert.equal(await page.getAttribute("body", "data-voice"), null, "and so does the aura");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

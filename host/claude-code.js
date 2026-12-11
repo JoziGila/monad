@@ -5,7 +5,6 @@
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
 const require = createRequire(import.meta.url);
@@ -88,30 +87,5 @@ export function login({ notify, prompt, signal }) {
       const why = out.split("\n").map((l) => l.trim()).filter((l) => l && !/paste code|opening browser|visit:/i.test(l)).pop();
       finish(new Error(signal?.aborted ? "aborted" : why || `Claude Code sign-in ended (${code})`));
     });
-  });
-}
-
-/**
- * One short answer on their Claude plan, outside Monad's session: Haiku with web search and the
- * weather page, no other tools, settings or MCP servers. The words go in on stdin, so they are
- * never read as flags; an API key in the environment is left out, so the plan is what's used.
- */
-export function once({ system, text, signal, model = "haiku" }) {
-  return new Promise((resolve, reject) => {
-    const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ...env } = process.env;
-    const child = spawn(claudeBinary(), ["-p", "--model", model, "--system-prompt", system, "--tools", "WebSearch,WebFetch",
-      "--allowedTools", "WebSearch,WebFetch(domain:wttr.in)", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--output-format", "json"],
-    { cwd: tmpdir(), stdio: ["pipe", "pipe", "ignore"], signal, env: { ...env, PI_CODING_AGENT: "true" } });
-    let out = "";
-    child.stdout.on("data", (d) => { out += d; });
-    child.stdin.on("error", () => {});
-    child.on("error", reject);
-    child.on("close", () => {
-      try {
-        const r = JSON.parse(out);
-        r.is_error ? reject(new Error(String(r.result))) : resolve(String(r.result));
-      } catch (e) { reject(e); }
-    });
-    child.stdin.end(text);
   });
 }

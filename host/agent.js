@@ -28,7 +28,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, sizeClass } from "./screen.js";
-import { once as claudeOnce } from "./claude-code.js";
 
 const VIEW = /(^|\/)screen\/view\.html$/;
 const DATA = /(^|\/)screen\/data\.json$/;
@@ -437,14 +436,35 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     runtime,
     /** Keep the mind they chose for the next start. */
     remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
-    // one short answer beside the session, for spoken side questions: the mind they signed in with
-    get quick() {
-      if (session.model?.provider === "claude-bridge") return { ask: claudeOnce, search: true };
-      return { ask: async ({ system, text, signal }) => {
-        const m = await runtime.completeSimple(session.model, { systemPrompt: system, messages: [{ role: "user", content: text, timestamp: Date.now() }] }, { signal });
-        if (m.stopReason === "error" || m.stopReason === "aborted") throw new Error(m.errorMessage || m.stopReason);
-        return m.content.filter((c) => c.type === "text").map((c) => c.text).join(" ");
-      } };
+    /**
+     * A spoken question researched beside the builder: a fresh session on the same mind and world,
+     * with only read and bash (bin/web), no screen and no memory of its own. It takes as many steps
+     * as it needs; each step goes to onStep, for the voice to say. Returns its final words.
+     */
+    async research(question, { system, onStep = () => {}, signal } = {}) {
+      if (!session.model) throw new Error("no model yet");
+      const loader = new DefaultResourceLoader({
+        cwd: world.dir, agentDir,
+        noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+        systemPromptOverride: () => system, appendSystemPromptOverride: () => [],
+      });
+      await loader.reload();
+      const { session: lane } = await createAgentSession({ cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: loader, tools: ["read", "bash"], sessionManager: SessionManager.inMemory(world.dir) });
+      try {
+        await lane.bindExtensions?.({});
+        await lane.setModel(session.model);
+        lane.subscribe((e) => { if (e.type === "tool_execution_start") onStep(e.toolName, e.args); });
+        const stop = () => lane.abort();
+        signal?.addEventListener("abort", stop, { once: true });
+        await lane.prompt(question);
+        signal?.removeEventListener("abort", stop);
+        if (signal?.aborted) throw new Error("stopped");
+        const last = lane.messages.filter((m) => m.role === "assistant").at(-1);
+        if (!last || last.stopReason === "error") throw new Error(last?.errorMessage || "no answer");
+        return (last.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      } finally {
+        lane.dispose();
+      }
     },
     get model() { return session.model?.provider && session.model.provider !== "unknown" ? `${session.model.provider}/${session.model.id}` : "not connected yet (sign in on the page)"; },
 

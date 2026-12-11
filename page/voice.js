@@ -122,13 +122,10 @@ export function resultFor({ line, screen, about }) {
   return "Monad finished without a new screen. Tell them briefly, and ask what they'd like next.";
 }
 
-/** A side question's answer, found while Monad keeps its screen: said briefly, the page offered. */
-export function quickFor({ say, source }) {
+/** A researched answer, found while Monad keeps its screen: said briefly, the page offered. */
+export function answerFor({ say, source }) {
   return `The answer to their question${source ? ` (from ${source})` : ""}: ${say} Say it in your own words, briefly, then ask if they'd like it on the screen.`;
 }
-
-/** "Yes" (or "put it up") right after an answer was offered on the screen. */
-export const acceptsOffer = (text) => /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|put it (?:up|on)|show (?:me|it))\b/i.test(String(text).trim());
 
 const CLOSED = {
   expired: "Voice session reached its time limit.",
@@ -279,7 +276,6 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
         if (Date.now() - lastSpoke > 2000) spoken = "";
         lastSpoke = Date.now();
         spoken = (spoken + (ev.delta || "")).slice(-600);
-        if (/\bon (?:the |your )?screen\?/i.test(spoken)) offeredAt = Date.now();   // "Want it on screen?"
         // a new answer after they talked: let its sound through again
         if (ducked && Date.now() - lastWords > DUCK_HOLD_MS) { ducked = false; if (audio) audio.muted = false; }
         break;
@@ -302,16 +298,21 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
 
   // GPT-Live decided this needs Monad. Its event carries no text: the words are ours, cut at the
   // moment it decided, so a next request already under way stays for the next hand-off.
-  // The quick lane (host /api/quick) answers a side question in seconds or says it's for the screen;
-  // when it can't be reached, the screen answers, as before.
-  let offer = null, offeredAt = 0;
-  async function route(text) {
-    const recent = [task && `Monad is building: ${task.about}`, screenText(stage()) && `The screen shows: ${fit(screenText(stage()), 400)}`].filter(Boolean).join("\n");
+  // Every hand-off is researched first, beside the builder (host /api/research): an answer is said
+  // and the page offered; a request to show or build goes to the builder. When the builder is busy,
+  // the voice asks whether to replace its page or add this one next to it, and the builder hears
+  // their answer in their own words.
+  let choice = null;                 // { task, at }: a page waiting for "replace or add?"
+  const recall = [];                  // the last few things asked and answered, for the researcher
+
+  async function research(text, id) {
+    const recent = [...recall, task && `Monad is building: ${task.about}`, screenText(stage()) && `The screen shows: ${fit(screenText(stage()), 400)}`].filter(Boolean).join("\n");
+    jobs.set(id, job(id));
     try {
-      const res = await fetch("/api/quick", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, recent }) });
+      const res = await fetch("/api/research", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, recent, lane: id }) });
       const out = await res.json();
-      if (res.ok && (out.route === "say" && out.say || out.route === "screen" && out.task)) return out;
-    } catch {}
+      if (res.ok && (out.route === "say" && out.say || out.route === "screen" && out.task || out.route === "busy")) return out;
+    } catch {} finally { jobs.delete(id); }
     return { route: "screen", task: text };
   }
 
@@ -327,28 +328,37 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
       const running = monad === "working";
       note("stop", { id, running });
       if (running) stop();
-      task = null;
+      task = null; choice = null;
       return void append("session.commentary.append", running ? "Monad has stopped." : "Nothing was running.", id);
     }
-    // "yes" to "Want it on screen?": the quick lane's offer carries its question; the voice's own
-    // offer follows the question it answered, still in these words ("Who was X? Yes please.")
-    const last = text.split(/[.?!]\s+/).filter((t) => t.trim()).at(-1) || "";
-    const yes = acceptsOffer(last);
-    const r = yes && offer && Date.now() - offer.at < 120_000 ? { route: "screen", task: `Put this on the screen: ${offer.q} (they were just told: ${offer.say})` }
-      : yes && Date.now() - offeredAt < 60_000 ? { route: "screen", task: `Put this on the screen: ${text}` }
-      : await route(text);
-    if (phase !== "live") return;
-    offer = null;
-    if (r.route === "say") {          // a side question: answered now, Monad's screen untouched
-      offer = { q: text, say: r.say, at: Date.now() };
-      note("quick", { id, chars: text.length });
-      return void append("session.commentary.append", quickFor(r), id);
+    if (choice && Date.now() - choice.at < 90_000) {      // their answer to "replace or add?"
+      const { task: wanted } = choice; choice = null;
+      return build(`${wanted}\n\n(Monad was building "${task?.about || "the current page"}" when they asked for this. Asked whether to replace that page or add this one next to it as its own card, they said: "${text}".)`, id);
     }
-    if (!ask(r.task)) { note("unheard", { id }); return void append("session.commentary.append", "Monad can't hear right now (it's reconnecting or needs a model). Ask them to try again in a moment.", id); }
+    choice = null;
+    const r = await research(text, id);
+    if (phase !== "live") return;
+    if (r.route === "busy") return void append("session.commentary.append", "Three questions are being looked up already. Ask them to give it a moment.", id);
+    if (r.route === "say") {          // answered beside the builder; the page is offered, not built
+      recall.push(`They asked: ${fit(text, 200)} — told: ${r.say}${r.notes ? ` (research notes: ${fit(r.notes, 600)})` : ""}`);
+      recall.splice(0, recall.length - 4);
+      note("researched", { id, chars: text.length });
+      return void append("session.commentary.append", answerFor(r), id);
+    }
+    if (monad === "working" && task) {
+      choice = { task: r.task, at: Date.now() };
+      note("asked", { id });
+      return void append("session.commentary.append", `Monad is still building "${fit(task.about, 120)}". Ask them in one short question: replace that page with this one, or add this one next to it as its own card? Hand their answer to the backend.`, id);
+    }
+    build(r.task, id);
+  }
+
+  function build(text, id) {
+    if (!ask(text)) { note("unheard", { id }); return void append("session.commentary.append", "Monad can't hear right now (it's reconnecting or needs a model). Ask them to try again in a moment.", id); }
     // a hand-off while Monad works steers that turn; the earlier task is folded into this one
     if (task) append("session.thinking.append", "That request was folded into the newer one.", task.id);
-    task = { id, v: live, at: Date.now(), viewed: false, said: "", steps: [], narrated: 0, told: 0, about: r.task };
-    note("delegated", { id, chars: r.task.length });
+    task = { ...job(id), v: live, viewed: false, said: "", about: text.split("\n")[0] };
+    note("delegated", { id, chars: text.length });
     clearTimeout(progress);
     tell(0);
   }
@@ -372,24 +382,26 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     }, PROGRESS[n]);
   }
 
-  // Duet-style: Monad's real steps (a search, a site read, a part of the screen filled) reach the voice
-  // as they happen, a few at a time, so the wait sounds like work being done and never like filler.
-  let narrating = null;
-  on("step", (text) => {
-    if (!task || task.said || phase !== "live" || !text) return;
-    if (task.steps.at(-1) !== text) task.steps.push(text);
-    if (!narrating) narrate();
+  // Duet-style: real steps (a search, a site read, a part of the screen filled) reach the voice as
+  // they happen, a few at a time, so a wait sounds like work being done and never like filler. The
+  // builder's steps belong to its task; a researcher's carry the hand-off they answer (lane).
+  const jobs = new Map();             // hand-off id → a researcher's job, while it looks something up
+  const job = (id) => ({ id, at: Date.now(), steps: [], narrated: 0, told: 0, timer: null });
+  on("step", ({ text, lane }) => {
+    const j = lane ? jobs.get(lane) : task;
+    if (!j || j.said || phase !== "live" || !text) return;
+    if (j.steps.at(-1) !== text) j.steps.push(text);
+    if (!j.timer) narrate(j);
   });
-  function narrate() {
-    if (!task) return;
-    const wait = narrateIn({ at: task.at, last: task.told, n: task.narrated, now: Date.now() });
+  function narrate(j) {
+    const wait = narrateIn({ at: j.at, last: j.told, n: j.narrated, now: Date.now() });
     if (wait < 0) return;
-    narrating = setTimeout(() => {
-      narrating = null;
-      if (!task || task.said || phase !== "live" || !task.steps.length) return;
-      if (speaking === "you") return void narrate();
-      append("session.commentary.append", narration(task.steps), task.id);
-      task.steps = []; task.narrated++; task.told = Date.now();
+    j.timer = setTimeout(() => {
+      j.timer = null;
+      if (j.said || phase !== "live" || !j.steps.length || (j !== task && !jobs.has(j.id))) return;
+      if (speaking === "you") return void narrate(j);
+      append("session.commentary.append", narration(j.steps), j.id);
+      j.steps = []; j.narrated++; j.told = Date.now();
     }, Math.max(wait, 600));        // a short gather, so a burst of steps is said as one
   }
 
@@ -464,7 +476,7 @@ export function createVoice({ button, island, ask, stop, stage, line, caption, o
     run++;
     show("off");
     task = null; fragments = []; speaking = ""; results.clear();
-    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(pending); clearTimeout(narrating); narrating = null; ducked = false;
+    clearInterval(quiet); clearInterval(ticker); clearTimeout(progress); clearTimeout(pending); clearTimeout(task?.timer); jobs.clear(); choice = null; ducked = false;
     try { dc?.close(); } catch {}
     try { pc?.close(); } catch {}
     mic?.getTracks().forEach((t) => t.stop());

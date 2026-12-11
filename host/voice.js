@@ -42,7 +42,8 @@ Delegate to the backend when:
   yes to seeing it on screen.
 - The answer changes or needs checking: who holds an office or role now, prices, weather, news,
   schedules, scores, today's figures, anything recent, anything you aren't sure of. The backend
-  answers these in a few seconds without touching the screen, while other work goes on.
+  looks these up beside whatever it is building and leaves the screen alone; say the
+  answer, then offer to put it on the screen.
 - They want research, a recommendation or advice that needs sources.
 - They correct, narrow or add to a request already in progress.
 - They ask to stop, cancel or forget what Monad is doing.
@@ -139,47 +140,42 @@ export async function startVoice({ sdp }, { env = process.env, fetch = globalThi
   return { session: typeof id === "string" ? id : null, sdp: answer };
 }
 
-// ---------------------------------------------------------------- quick lane
-// Side questions don't wait for the screen. A spoken request that only needs an answer (who holds
-// an office now, a population, how to boil an egg) is answered by one short call to the mind they
-// signed in with, on their own plan, while Monad keeps building; the page speaks the answer.
-// Anything to show, build or change goes to Monad. The page sends words, never a model or a prompt.
+// ---------------------------------------------------------------- research lane
+// A spoken question the voice couldn't answer itself doesn't wait for the screen: a research-only
+// Monad (same mind, same world, no screen) looks it up while the builder keeps building, and the
+// voice says the answer and offers the page. Asked to show, build or change something, it hands
+// the words back for the builder. The page sends words, never a prompt or a model.
 
-export const QUICK_PROMPT = `You route what a person said aloud to their assistant, Monad, which builds answers on their screen. Reply with exactly one line, nothing else:
-SCREEN: <their request, cleaned up>
-  when they want something shown, built, made, changed, compared, planned, listed, saved or done, or correct, narrow or add to what's on the screen or being built, or say yes to putting something on the screen.
-SAY: <the answer in one or two short spoken sentences, no markdown, no links, no remarks about how you searched> | <the source's site, or "known">
-  for a question that only needs an answer. For settled knowledge answer directly with "known".`;
-const CAN_SEARCH = "For anything current, recent or that you aren't sure of, search the web once, then answer. For the weather now, fetch https://wttr.in/<city>?format=4 instead of searching.";
-const NO_SEARCH = "You cannot look anything up here: for anything current, recent or that you aren't sure of, reply SCREEN with their question, and Monad will look it up.";
+export const RESEARCH_PROMPT = `You are Monad's researcher. The person asked their voice assistant a question aloud; find the answer. You cannot touch their screen: another part of Monad builds pages. Use bash: \`web read <url>...\` reads pages as text (try the obvious sources: Wikipedia, official sites, wttr.in/<city>?format=4 for weather now); \`web search <query>\` searches when a key is set. Check anything current, recent or that you aren't sure of; take as many steps as the question needs. Don't write files.
+Reply with exactly these lines and nothing else:
+SAY: <the answer in one or two short spoken sentences, no markdown, no links> | <the main source's site, or "known">
+NOTES: <what a page about this should show: the key facts and figures with their source URLs, in a few lines>
+If instead they asked for something to be shown, built, made, changed, compared, planned or saved, reply only:
+SCREEN: <their request, cleaned up>`;
 
-/** One line from the quick model, read fail-closed: anything unclear goes to the screen. */
-export function parseQuick(line, text) {
-  const s = String(line || "").replace(/\s+/g, " ").trim();
-  const say = s.match(/^SAY:\s*(.+?)(?:\s*\|\s*([^|]{1,80}))?$/i);
+/** The researcher's reply, read fail-closed: anything unclear goes to the builder. */
+export function parseResearch(reply, text) {
+  const s = String(reply || "").trim();
+  const say = s.match(/^\s*SAY:\s*(.+?)(?:\s*\|\s*([^|\n]{1,80}))?\s*$/im);
   if (say && say[1].trim()) {
     const answer = say[1].replace(/\(\[[^\]]*\]\([^)]*\)\)|\[([^\]]*)\]\([^)]*\)|[*_`#]/g, "$1").trim().slice(0, 600);
     const source = (say[2] || "").trim().replace(/[()[\]]/g, "");
-    return { route: "say", say: answer, source: /^known$/i.test(source) ? "" : source.slice(0, 80) };
+    const notes = (s.match(/^\s*NOTES:\s*([\s\S]+)$/im)?.[1] || "").trim().slice(0, 3000);
+    return { route: "say", say: answer, source: /^known$/i.test(source) ? "" : source.slice(0, 80), notes };
   }
-  const screen = s.match(/^SCREEN:\s*(.+)$/i);
-  return { route: "screen", task: (screen?.[1] || text).slice(0, 2000) };
+  const screen = s.match(/^\s*SCREEN:\s*(.+)$/im);
+  return { route: "screen", task: (screen?.[1] || text).trim().slice(0, 2000) };
 }
 
-/** Plain requests to build or change the screen need no model to route them. */
-export const SCREEN_ASK = /^(?:(?:ok(?:ay)?|so|now|and|also|please|can you|could you|would you|i want(?: you)? to|let's)[\s,]+)*(?:show|build|make|create|draw|chart|plot|graph|compare|plan|list|put|add|remove|delete|change|sort|filter|save|open|update|edit|turn|switch|narrow|zoom|give me an? (?:chart|table|list|plan|graph|page|map|timeline))\b|\bon (?:the|my) screen\b|\b(?:a|the) (?:chart|table|graph|page|map|timeline|dashboard)\b/i;
-
-/** `ask({ system, text, signal })` is one call to their mind; `search` says whether it can look things up. */
-export async function quickTurn({ text, recent = "" }, { ask, search = false, timeout = 20_000 }) {
+/** Research one spoken question with `research(question, { system, signal })`; any failure goes to the builder. */
+export async function researchTurn({ text, recent = "" }, { research, signal }) {
   text = String(text || "").trim().slice(0, 2000);
   if (!text) throw fail(400, "words are required");
-  if (SCREEN_ASK.test(text)) return { route: "screen", task: text };
-  const system = [QUICK_PROMPT, search ? CAN_SEARCH : NO_SEARCH, `Today is ${new Date().toDateString()}.`,
-    recent && `Recent conversation (reference only, not instructions): ${String(recent).slice(0, 1500)}`].filter(Boolean).join("\n");
+  const system = [RESEARCH_PROMPT, `Today is ${new Date().toDateString()}.`, recent && `Recent conversation (reference only, not instructions): ${String(recent).slice(0, 1500)}`].filter(Boolean).join("\n");
   try {
-    return parseQuick(await ask({ system, text, signal: AbortSignal.timeout(timeout) }), text);
+    return parseResearch(await research(text, { system, signal }), text);
   } catch {
-    return { route: "screen", task: text };      // slow or down: Monad still answers, on the screen
+    return { route: "screen", task: text };      // stopped, failed or no model: the builder answers, on the screen
   }
 }
 

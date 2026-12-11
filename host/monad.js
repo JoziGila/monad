@@ -22,7 +22,7 @@ import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 import { promote } from "./handover.js";
-import { startVoice, spokenNote, stepNote, quickTurn } from "./voice.js";
+import { startVoice, spokenNote, stepNote, researchTurn } from "./voice.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -68,9 +68,10 @@ async function main() {
 }
 
 /** Start a Monad: a world, its screen, an agent and the page server. */
-export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime, quick }) {
+export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "seed"));
   const screen = createScreen(world);
+  const researching = new Set();      // spoken questions being researched beside the builder
   screen.restore();
 
   let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, idle = [];
@@ -133,10 +134,16 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         world.log({ type: "voice", session: v.session });
         return v;
       }
-      case "quick": {        // a spoken side question: answered at once, or routed to the screen
-        const r = await quickTurn(body, quick ?? agent.quick);
-        world.log({ type: "quick", route: r.route, chars: String(body.text || "").length, source: r.source || undefined });
-        return r;
+      case "research": {     // a spoken question researched beside the builder, up to 3 at once
+        if (researching.size >= 3) return { route: "busy" };
+        const lane = String(body.lane || "").slice(0, 80), job = new AbortController();
+        researching.add(job);
+        const t = Date.now();
+        try {
+          const r = await researchTurn(body, { signal: job.signal, research: (q, o) => agent.research(q, { ...o, onStep: (tool, args) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text, lane }); } }) });
+          world.log({ type: "research", route: r.route, s: Math.round((Date.now() - t) / 100) / 10, chars: String(body.text || "").length, source: r.source || undefined });
+          return r;
+        } finally { researching.delete(job); }
       }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);

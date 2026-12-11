@@ -6,11 +6,11 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote, quickTurn, parseQuick, SCREEN_ASK } from "../host/voice.js";
-import { isBargeIn, narration, narrateIn, quickFor, acceptsOffer, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
+import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote, researchTurn, parseResearch } from "../host/voice.js";
+import { isBargeIn, narration, narrateIn, answerFor, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
-import { fauxRuntime, fauxAssistantMessage, fauxToolCall } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall, fauxText } from "./faux.js";
 
 const OFFER = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n";
 const ANSWER = "v=0\r\no=- 3 4 IN IP4 0.0.0.0\r\n";
@@ -196,31 +196,51 @@ test("steps are said in a few true lines: not at once, 9 s apart, four at most",
   assert.equal(narrateIn({ at: 0, last: 10_000, n: 4, now: 60_000 }), -1, "four at most");
 });
 
-test("the quick lane answers side questions and sends anything to show or change to the screen, failing closed to the screen", async () => {
-  assert.deepEqual(parseQuick("SAY: The president is **Bajram Begaj**, since 2022. ([president.al](https://president.al)) | president.al", "q"), { route: "say", say: "The president is Bajram Begaj, since 2022.", source: "president.al" });
-  assert.deepEqual(parseQuick("SAY: Put the egg in boiling water for 9 minutes. | known", "q"), { route: "say", say: "Put the egg in boiling water for 9 minutes.", source: "" });
-  assert.deepEqual(parseQuick("SCREEN: Build a rainfall chart", "build"), { route: "screen", task: "Build a rainfall chart" });
-  assert.deepEqual(parseQuick("I think maybe", "what now"), { route: "screen", task: "what now" }, "an unclear reply goes to the screen");
-  for (const t of ["Build me a chart of rainfall", "ok now make it monthly", "show me flights to Rome", "put that on the screen", "can you compare the two bikes"]) assert.ok(SCREEN_ASK.test(t), t);
-  for (const t of ["Who is the president of Albania?", "how do I boil an egg", "what makes rain"]) assert.ok(!SCREEN_ASK.test(t), t);
+test("a spoken question is researched beside the builder: an answer is said, a request to build goes to the builder, anything unclear goes to the builder", async () => {
+  assert.deepEqual(parseResearch("Looked it up.\nSAY: The president is **Bajram Begaj**, since 2022. ([president.al](https://president.al)) | president.al\nNOTES: Begaj since 24 July 2022, https://president.al", "q"),
+    { route: "say", say: "The president is Bajram Begaj, since 2022.", source: "president.al", notes: "Begaj since 24 July 2022, https://president.al" });
+  assert.equal(parseResearch("SAY: Boil it 9 minutes. | known", "q").source, "");
+  assert.deepEqual(parseResearch("SCREEN: Build a rainfall chart", "build"), { route: "screen", task: "Build a rainfall chart" });
+  assert.deepEqual(parseResearch("I think maybe", "what now"), { route: "screen", task: "what now" }, "an unclear reply goes to the builder");
 
   const calls = [];
-  const ask = async (q) => { calls.push(q); return "SAY: Bajram Begaj. | president.al"; };
-  assert.deepEqual(await quickTurn({ text: "who is Albania's president now" }, { ask, search: true }), { route: "say", say: "Bajram Begaj.", source: "president.al" });
-  assert.equal(calls[0].text, "who is Albania's president now");
-  assert.match(calls[0].system, /search the web once/);
-  await quickTurn({ text: "who is president now" }, { ask });
-  assert.match(calls[1].system, /cannot look anything up here[\s\S]*reply SCREEN/, "a mind without search never answers current facts from memory");
-  assert.deepEqual(await quickTurn({ text: "build me a chart" }, { ask }), { route: "screen", task: "build me a chart" });
-  assert.equal(calls.length, 2, "a plain build request needs no model call");
-  assert.deepEqual(await quickTurn({ text: "who won" }, { ask: async () => { throw new Error("down"); } }), { route: "screen", task: "who won" }, "down: the screen answers");
-  const hangs = ({ signal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
-  const alive = setTimeout(() => {}, 5000);
-  assert.deepEqual(await quickTurn({ text: "who won" }, { ask: hangs, timeout: 50 }), { route: "screen", task: "who won" }, "slow: the screen answers");
-  clearTimeout(alive);
-  await assert.rejects(quickTurn({ text: "  " }, { ask }), /words are required/);
+  const research = async (q, o) => { calls.push({ q, ...o }); return "SAY: Bajram Begaj. | president.al\nNOTES: since 2022"; };
+  assert.equal((await researchTurn({ text: "who is Albania's president now", recent: "They asked: x" }, { research })).say, "Bajram Begaj.");
+  assert.equal(calls[0].q, "who is Albania's president now");
+  assert.match(calls[0].system, /Monad's researcher[\s\S]*cannot touch their screen[\s\S]*Recent conversation \(reference only, not instructions\): They asked: x/);
+  assert.deepEqual(await researchTurn({ text: "who won" }, { research: async () => { throw new Error("down"); } }), { route: "screen", task: "who won" }, "failed: the builder answers");
+  await assert.rejects(researchTurn({ text: "  " }, { research }), /words are required/);
+  assert.match(answerFor({ say: "Bajram Begaj.", source: "president.al" }), /\(from president\.al\): Bajram Begaj\. .*like it on the screen/);
+});
 
-  assert.match(quickFor({ say: "Bajram Begaj.", source: "president.al" }), /\(from president\.al\): Bajram Begaj\. .*like it on the screen/);
-  assert.ok(acceptsOffer("Yes please") && acceptsOffer("sure") && acceptsOffer("put it up"));
-  assert.ok(!acceptsOffer("no thanks") && !acceptsOffer("what about Kosovo"));
+test("a researcher beside the builder answers on the same mind, with its steps told to the voice and the screen untouched", async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-research-keys-"));
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  const prompts = [];
+  f.faux.setResponses(Array.from({ length: 4 }, () => (ctx) => {
+    prompts.push(JSON.stringify(ctx.messages[0]));
+    if (ctx.messages.at(-1).role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "echo web read https://en.wikipedia.org/wiki/President_of_Albania" })]);
+    return fauxAssistantMessage([fauxText("SAY: Bajram Begaj, since 2022. | en.wikipedia.org\nNOTES: since 24 July 2022")]);
+  }));
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-research-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  try {
+    const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
+    await new Promise((r) => ws.on("open", r));
+    const steps = [];
+    ws.on("message", (m) => { const msg = JSON.parse(m); if (msg.type === "step") steps.push(msg); });
+    ws.send(JSON.stringify({ type: "hello", viewport: { width: 1280, height: 800 } }));
+    const shown = app.screen.html;
+    const res = await fetch(`${app.url}/api/research`, { method: "POST", headers: { "content-type": "application/json", origin: app.url }, body: JSON.stringify({ text: "who is Albania's president now", lane: "item_1" }) });
+    assert.deepEqual(await res.json(), { route: "say", say: "Bajram Begaj, since 2022.", source: "en.wikipedia.org", notes: "since 24 July 2022" });
+    ws.close();
+    assert.match(prompts[0], /Monad's researcher/, "its own prompt, not the builder's");
+    assert.deepEqual(steps.map((s) => [s.text, s.lane]), [["Reading en.wikipedia.org", "item_1"]], "its steps carry the hand-off they answer");
+    assert.equal(app.screen.html, shown, "the screen is untouched");
+    assert.equal(app.agent.session.messages.length, 0, "the builder's session never heard it");
+    const log = readFileSync(app.world.path("log", "thread.jsonl"), "utf8");
+    assert.match(log, /"type":"research","route":"say"/);
+  } finally {
+    await app.close();
+    delete process.env.PI_CODING_AGENT_DIR;
+  }
 });

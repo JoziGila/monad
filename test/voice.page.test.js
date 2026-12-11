@@ -45,6 +45,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(FAKE);
     await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
+    await page.route("**/api/research", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ route: "screen", task: JSON.parse(r.request().postData()).text }) }));
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
 
@@ -121,6 +122,54 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     assert.ok(log.some((e) => e.what === "stop" && e.id === "d2"));
     assert.ok(log.some((e) => e.what === "ended" && e.events?.["session.delegation.created"] >= 2), "a session's event counts are logged when it ends");
     assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await app.close();
+    delete process.env.PI_CODING_AGENT_DIR;
+  }
+});
+
+test("while a page is built, questions are answered beside it, and a second page asks whether to replace or add", { skip: !chromium && "no browser" }, async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-vp2-keys-"));
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  const asked = [];
+  f.faux.setResponses(Array.from({ length: 20 }, () => (ctx) => {
+    const last = ctx.messages.at(-1);
+    if (last.role !== "toolResult") asked.push(JSON.stringify(last.content));
+    if (last.role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 4" })]);    // a slow build
+    if (last.toolName === "bash") return fauxAssistantMessage([fauxToolCall("present", { html: `<main><h1 id="c">Rainfall</h1><m-say>November was wettest.</m-say></main>` })]);
+    return fauxAssistantMessage([]);
+  }));
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-vp2-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.addInitScript(FAKE);
+    await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
+    const answers = { "who is Albania's president": { route: "say", say: "Bajram Begaj, since 2022.", source: "president.al", notes: "" } };
+    await page.route("**/api/research", (r) => { const { text } = JSON.parse(r.request().postData()); r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answers[text] || { route: "screen", task: text }) }); });
+    await page.goto(app.url);
+    await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
+    await page.click("#mic");
+    await page.waitForFunction(() => window.__answer === "v=0\r\nanswer");
+    await page.evaluate(() => window.__live({ type: "session.started", session: { id: "live_t" } }));
+    const say = (id, words, at) => page.evaluate(([id, words, at]) => {
+      window.__live({ type: "session.input_transcript.delta", delta: words, start_ms: at, end_ms: at + 400 });
+      window.__live({ type: "session.delegation.created", offset_ms: at + 500, delegation: { id, target: "client" } });
+    }, [id, words, at]);
+    const told = (id) => page.waitForFunction((id) => window.__sent.find((e) => e.type === "session.commentary.append" && e.delegation_id === id)?.content, id, { timeout: 8000 }).then((h) => h.jsonValue());
+
+    await say("b1", "chart the rainfall", 0);
+    await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "working");
+    await say("q1", "who is Albania's president", 2000);
+    assert.match(await told("q1"), /Bajram Begaj, since 2022\. .*like it on the screen/, "answered while the page is built");
+    await say("q2", "yes put that on the screen", 4000);
+    assert.match(await told("q2"), /still building "chart the rainfall"[\s\S]*replace that page with this one, or add this one next to it/);
+    await say("q3", "add it next to the chart", 6000);
+    await page.waitForFunction(() => window.__sent.some((e) => e.type === "session.thinking.append" && /folded into the newer one/.test(e.content)));
+    await app.agent.session.waitForIdle();
+    assert.equal(asked.filter((a) => /aloud/.test(a)).length, 2, "the builder heard the page and the choice, not the question");
+    assert.match(asked.at(-1), /yes put that on the screen[\s\S]*replace that page or add this one next to it as its own card, they said: \\"add it next to the chart\\"/);
   } finally {
     await browser.close();
     await app.close();

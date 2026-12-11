@@ -35,7 +35,7 @@ function receive(msg) {
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
-    case "step": return fire("step", String(msg.text || ""));
+    case "step": return fire("step", { text: String(msg.text || ""), lane: msg.lane ? String(msg.lane) : "" });
     case "look": return look(msg.id);
     case "proof": return inOrder(() => proof(msg));
   }

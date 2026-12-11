@@ -14,8 +14,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMonad } from "../host/monad.js";
-import { once } from "../host/claude-code.js";
-import { fauxRuntime, fauxAssistantMessage, fauxToolCall } from "../test/faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall, fauxText } from "../test/faux.js";
 
 const CHART = `<main><p class="text-muted-foreground">Life expectancy at birth · 1950–2023</p>
 <h1>Albania went from 44.5 to 79.6 years</h1><p>+35 years since 1950, now level with the US (79.3). Nigeria gained least: 35.5 → 54.5.</p>
@@ -34,10 +33,12 @@ const SCENARIOS = {
   narrate: { say: "Build me a chart of the rainfall in Tirana this year.", expect: "monad", working: true, hear: /search|look|meteoblue|read|found|data|pull|check|source/i, wait: 30_000 },
   // history the voice knows: said at once, nothing reaches Monad
   roosevelt: { say: "Who was Theodore Roosevelt?", expect: "self", hear: /president/i },
-  // a current fact: the quick lane looks it up, Monad's screen is never touched
+  // a current fact: the researcher looks it up beside the builder, the screen is never touched
   albania: { say: "Who is the current president of Albania?", expect: "self", hear: /Begaj/i, wait: 28_000 },
   // a side question while Monad builds: answered before the chart lands, Monad asked once, then "your page is ready"
   sidequest: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, who is the current president of Albania?"], gap: 4, expect: "monad", asks: 1, working: true, hear: /Begaj/i, ready: true, wait: 40_000 },
+  // a second page while the first builds: the voice asks "replace or add?", the builder hears the answer
+  secondpage: { say: ["Build me a chart of the rainfall in Tirana this year.", "Meanwhile, who is the current president of Albania?", "Yes please, put that on the screen.", "Add it next to the chart, as its own card."], gap: [4, 15, 9], expect: "monad", asks: 2, working: true, choice: /add it next to the chart/i, hear: /Begaj/i, wait: 58_000 },
   current: { say: "What's the weather in Tirana right now?", expect: "self", hear: /degree|°|cloud|rain|sun|clear|wind/i, wait: 28_000 },
   hello: { say: "Hey, how are you doing?", expect: "self" },
   // a slow Monad builds a chart; the date, asked mid-build, must come at once, not after the chart
@@ -54,7 +55,7 @@ function speech(say, dir, gap = 5) {
   const parts = [say].flat().map((text, i) => {
     const aiff = join(dir, `s${i}.aiff`), wav = join(dir, `s${i}.wav`);
     execFileSync("say", ["-v", "Samantha", "-o", aiff, text]);
-    execFileSync("sox", [aiff, "-r", "48000", "-c", "1", "-b", "16", wav, "pad", "0", String(gap)]);
+    execFileSync("sox", [aiff, "-r", "48000", "-c", "1", "-b", "16", wav, "pad", "0", String([gap].flat()[i] ?? [gap].flat().at(-1))]);
     return wav;
   });
   const out = join(dir, "speech.wav");
@@ -77,14 +78,22 @@ const TAP = () => {
 
 const RESULT = `<main><h1 id="a">Rainfall in Tirana, 2026</h1><p>Wettest month: November, 210 mm.</p><m-say>Tirana's wettest month was November, at 210 millimetres.</m-say></main>`;
 
-async function run(name, { say, gap, expect, screen, mind, hear, slow, working, asks, ready, wait = 16_000 }) {
+async function run(name, { say, gap, expect, screen, mind, hear, slow, working, asks, ready, choice, wait = 16_000 }) {
   const dir = mkdtempSync(join(tmpdir(), "voice-eval-"));
   const wav = speech(say, dir, gap);
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "voice-eval-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: slow ? 5 : 3000 });   // slow: a ~25 s turn, like a real chart
   const asked = [];
-  f.faux.setResponses(Array.from({ length: 30 }, () => (ctx) => {
+  f.faux.setResponses(Array.from({ length: 60 }, () => (ctx) => {
     const last = ctx.messages.at(-1);
+    // the researcher (same mind, no screen): reads a page for a few seconds, then answers or hands back
+    if (/Monad's researcher/.test(JSON.stringify(ctx.messages[0]))) {
+      const q = JSON.stringify(ctx.messages.find((m) => m.role === "user")?.content);
+      if (last.role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 5; echo web read https://en.wikipedia.org/wiki/President_of_Albania" })]);
+      if (/chart|build|screen|page|show|yes/i.test(q)) return fauxAssistantMessage([fauxText(`SCREEN: ${q}`)]);
+      if (/weather/i.test(q)) return fauxAssistantMessage([fauxText("SAY: It's 8 degrees in Tirana with light rain. | wttr.in\nNOTES: 8°C, light rain, https://wttr.in/Tirana")]);
+      return fauxAssistantMessage([fauxText("SAY: Albania's president is Bajram Begaj, in office since July 2022. | en.wikipedia.org\nNOTES: Begaj since 24 July 2022, https://en.wikipedia.org/wiki/President_of_Albania")]);
+    }
     // working: a real-looking build, a search and a page read (each a few seconds), then the screen
     const PLAN = [
       fauxToolCall("bash", { command: 'sleep 7; echo web search "Tirana monthly rainfall 2026"' }),
@@ -102,7 +111,7 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, working, 
     if (working) return fauxAssistantMessage([PLAN[0]]);
     return fauxAssistantMessage([fauxToolCall("present", { html: RESULT })]);
   }));
-  const app = await startMonad({ dir: join(dir, "world"), port: 0, model: f.model, modelRuntime: f.runtime, quick: { ask: once, search: true } });
+  const app = await startMonad({ dir: join(dir, "world"), port: 0, model: f.model, modelRuntime: f.runtime });
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`, "--autoplay-policy=no-user-gesture-required"] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -118,7 +127,11 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, working, 
     if (mind) writeFileSync(app.world.path("mind.md"), mind);
     const said0 = asked.length;
     await page.click("#mic");
-    await page.waitForFunction(() => window.__voice.some((e) => e.type === "session.started"), null, { timeout: 20_000 });
+    const problems = [];
+    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    page.on("response", async (r) => { if (r.url().includes("/api/") && !r.ok()) problems.push(`${r.url()} ${r.status()} ${await r.text().catch(() => "")}`); });
+    await page.waitForFunction(() => window.__voice.some((e) => e.type === "session.started"), null, { timeout: 30_000 })
+      .catch((e) => { throw new Error(`no session: ${problems.join(" | ") || e.message}`); });
     await page.waitForTimeout(wait);                      // the sentences, the replies, a hand-off if any
     if (asked.length > said0) { await app.agent.session.waitForIdle(); await page.waitForTimeout(6_000); }
     const ev = await page.evaluate(() => window.__voice);
@@ -138,14 +151,15 @@ async function run(name, { say, gap, expect, screen, mind, hear, slow, working, 
     const guessed = working && /210|november/i.test(before);
     const voiceAsks = asked.slice(said0).filter((a) => /aloud/.test(a)).length;
     const after = screenAt ? ev.filter((e) => e.type === "session.output_transcript.delta" && e.t >= screenAt).map((e) => e.delta).join("") : "";
-    const verdict = (!asks || voiceAsks === asks) && (!ready || /ready|done|finished|up on|on (?:the|your) screen/i.test(after)) && (!working || !hear || (firstHear && screenAt && firstHear < screenAt)) && !guessed && (expect === "monad" ? reached : !reached) && !!spoke.trim() && (!hear || hear.test(spoke));
+    const chose = !choice || asked.slice(said0).some((a) => /replace that page or add this one/.test(a) && choice.test(a));
+    const verdict = chose && (!asks || voiceAsks === asks) && (!ready || /ready|done|finished|up on|on (?:the|your) screen/i.test(after)) && (!working || !hear || (firstHear && screenAt && firstHear < screenAt)) && !guessed && (expect === "monad" ? reached : !reached) && !!spoke.trim() && (!hear || hear.test(spoke));
     return {
       name, verdict: verdict ? "PASS" : "FAIL", expect, delegations, reachedMonad: reached,
       heard: heard.trim(), spoke: spoke.trim().slice(0, 240),
       handoffToAnswerMs: (() => { const d = ev.find((e) => e.type === "session.delegation.created"); const c = d && ev.find((e) => e.dir === "out" && e.type === "session.commentary.append" && e.t > d.t); return c ? Math.round(c.t - d.t) : null; })(),
       replyAfterSpeechMs: lastIn && firstOutAfter ? Math.round(firstOutAfter - lastIn) : null,
       heardBeforeScreen: firstHear && screenAt ? firstHear < screenAt : null,
-      beforeResult: working ? before.trim() : undefined, guessed: working ? guessed : undefined, voiceAsks, afterResult: after.trim() || undefined,
+      beforeResult: working ? before.trim() : undefined, guessed: working ? guessed : undefined, voiceAsks, chose, afterResult: after.trim() || undefined,
       startMs: Math.round(t0), errors: ev.filter((e) => e.type === "error").map((e) => e.error?.message),
       sent: ev.filter((e) => e.dir === "out").map((e) => `${e.type}${e.delegation_id ? `@${e.delegation_id.slice(-4)}` : ""}`),
     };

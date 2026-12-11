@@ -98,7 +98,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
         `They see screen v${screen.version}.` +
         (bridged() ? `\nYour tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).` : "");
       sections.mind = mind();
-      sections.recent = world.lastLines(14).map(line).join("\n") || "(nothing yet)";
+      sections.recent = world.lastLines(8).map(line).join("\n") || "(nothing yet)";
       sections.skills = skills();
     });
 

@@ -32,18 +32,18 @@ are private thought. The screen is how it speaks.
 
 <table>
   <tr>
-    <td colspan="2"><img alt="A research screen: CLDN18.2 drug catalysts laid out by quarter, company-guided dates set apart from estimates, with linked sources." src="docs/screenshots/data.png"></td>
-  </tr>
-  <tr>
-    <td colspan="2"><sub>A catalyst timeline researched live, guided dates set apart from estimates, sources linked.</sub></td>
-  </tr>
-  <tr>
     <td width="72%"><img alt="A dinner shopping list for eight guests, split by shop, with dietary flags and a button for the next step." src="docs/screenshots/interactive-plan.png"></td>
     <td width="28%"><img alt="On a phone: a three-day workout plan with a tab for each day." src="docs/screenshots/phone.png"></td>
   </tr>
   <tr>
-    <td><sub>A plan you can tick off and step through.</sub></td>
+    <td><sub>A plan to tick off, with the next step one tap away.</sub></td>
     <td><sub>The same agent on a phone.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img alt="A researched answer: ramen spots in Tirana, what reviewers said about each, a pick, and the sources." src="docs/screenshots/research-answer.png"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><sub>An answer looked up live, with its sources on the screen.</sub></td>
   </tr>
 </table>
 
@@ -58,51 +58,48 @@ npm start
 ```
 
 Your browser opens at `127.0.0.1:4747`. Choose a model, sign in on the page,
-and say something. There is no terminal setup. The clone you just made is the
-agent's world, its own code included.
+and say something. The clone you just made is the agent's world, its own code
+included.
 
 > [!WARNING]
-> The agent runs a real shell on your machine, as you. There is no sandbox yet.
-> Treat it like any coding agent.
+> The agent runs a real shell on your machine, as you, and can edit its own
+> code. There is no sandbox yet. Treat it like any coding agent.
 
 ## How it works
 
-Monad is a stock [pi](https://github.com/earendil-works/pi) agent living in one
-folder, with one tool of its own.
+Monad is a stock [pi](https://github.com/earendil-works/pi) agent with one
+tool of its own, living in the folder you cloned.
 
-**Text is thought. `present` is speech.** The agent drafts
-`screen/view.html` with ordinary file edits and calls `present` to show it.
-The screen streams onto your page as the model writes, morphing in place
-without a flash. The tool hands back a picture of exactly what you now see, so
-the agent can look and refine. Plain text never reaches you (`Alt T` reveals
-it, faintly).
+**Text is thought. `present` is speech.** The agent drafts `screen/view.html`
+with ordinary file edits and calls `present` to show it. The screen streams
+onto your page as the model writes and morphs in place, never flashing. The
+tool hands back a picture of what you now see, so the agent can look and
+refine. Plain text never reaches you (`Alt T` shows it, faintly).
 
-**Everything is a file, and the world is the repo.** Your clone holds Monad's
-code and the agent's life side by side. The agent can change any of it.
+**The world is the repo.** Monad's code and the agent's life sit side by side,
+as files it already knows how to read, edit, grep and commit.
 
 ```
 monad/
-  AGENTS.md      the prompt
-  host/ page/ ui/  Monad's own code: the agent's to improve
-  bin/           the agent's commands: web, screen, promote, and what it adds
-  checks/        the floor every new version must pass
-  boot.js        runs the version tagged live
-  mind.md        working memory           ┐
-  screen/        the screen and its data  │ this machine only, never
-  log/           the append-only story    │ committed; every screen is
-  .monad/        sessions, history        ┘ a commit in .monad/history
-~/.monad/keys/   logins and secrets, outside the clone
+  AGENTS.md        the prompt
+  host/ page/ ui/  Monad's own code, the agent's to improve
+  bin/             the agent's commands: web, screen, promote, and what it adds
+  checks/          the floor every new version must pass
+  mind.md          working memory              ┐
+  screen/          the screen and its data     │  on this machine only,
+  log/             the append-only story       │  never committed
+  .monad/          sessions, screen history    ┘
+~/.monad/keys/     logins and secrets, outside the clone
 ```
 
-**It changes itself, safely.** `npm start` runs `boot.js`, which runs the
-commit tagged `live`, never the working tree. The agent edits its own code like
-any file and runs `promote "why"`. The running version checks that commit with
-its own `checks/` (never the candidate's), on a scripted model in a throwaway
-world. If it passes, the new version takes over when the turn ends; if it
-crashes in its first five minutes, the last live one comes back and the log
-says why. After five quiet minutes it becomes `live`.
+**It changes itself, safely.** `npm start` runs whatever commit is tagged
+`live`, never the working tree. The agent edits its own code and runs
+`promote "why"`. The running version tests that commit against its own
+`checks/`, on a scripted model in a throwaway world. A pass takes over when
+the turn ends. If the new version crashes in its first five minutes, the last
+live one comes back and the log says why.
 
-**A shell and a meter.** After Microsoft's FreeHand: a few tools, a prompt that
+**A shell and a meter.** After Microsoft's FreeHand: few tools, a prompt that
 describes a world instead of listing rules, and one line after every step.
 
 ```
@@ -110,7 +107,7 @@ describes a world instead of listing rules, and one line after every step.
 ```
 
 No rule comes with it. The agent sees its own clock and bill and works
-accordingly. Scripts it writes in `bin/` stay, so it gets faster over time.
+accordingly. Scripts it saves in `bin/` stay, so it gets faster over time.
 
 ## What it can do
 
@@ -118,17 +115,18 @@ accordingly. Scripts it writes in `bin/` stay, so it gets faster over time.
   first. If anything would be cut off, you never see it; the agent hears what
   to fix.
 - **See what you see.** The picture `present` returns is drawn by your own
-  page, in your theme and at your size.
-- **Be tapped.** `data-action` on any element turns a tap, a change or a form
-  into an event for the agent. `data-bind` shows values from `data.json` that
-  update with no model turn. Cards open in place for detail.
-- **Remember.** Only the last few exchanges stay in context. What matters lives
-  in `mind.md`, which the agent rewrites as it learns about you.
-- **Rewind.** Each screen is a git commit. `Alt ←` and `Alt →` scrub through
-  every one.
+  page, at your size and in your theme.
+- **Be tapped.** `data-action` turns any element into a control whose taps,
+  changes and forms reach the agent as events. `data-bind` shows live values
+  from `data.json` with no model turn. Cards open in place for detail.
+- **Remember, cheaply.** Only the last few exchanges stay in context; what
+  matters lives in `mind.md`, which the agent keeps for itself. The system
+  prompt is static and the window moves in steps, so the prompt cache holds
+  across a conversation.
+- **Rewind.** Every screen is a commit. `Alt ←` and `Alt →` scrub through them.
 - **Reach the world.** `bin/web` searches, reads many pages at once and browses
-  in Chromium. MCP servers connect through pi's own MCP support; the agent
-  reaches their tools from short scripts (pi's codemode), so they cost almost no context.
+  in Chromium. MCP servers connect through pi, and the agent calls their tools
+  from short scripts, so a large server costs almost no context.
 - **Look the part.** shadcn/ui in plain HTML through Basecoat, live Tailwind,
   Geist and Lucide, in light and dark. Charts, tables, stats and timelines ship
   as optional components the agent can use, fork or ignore.
@@ -142,22 +140,19 @@ installed by default, so they use your plan (skip it with
 `npm install --omit=optional`). Type `/connect` to switch, or
 `/model provider/id`.
 
-**Secrets and logins** live in `~/.monad/keys`, outside the world, so nothing
-can commit them. Web
-search needs one of `TAVILY_API_KEY` (1,000 free searches a month),
+**Secrets** live in `~/.monad/keys`, outside the clone, so nothing can commit
+them. Web search needs one of `TAVILY_API_KEY` (1,000 free searches a month),
 `BRAVE_API_KEY` or `EXA_API_KEY`:
 
 ```sh
-echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/keys/env
+mkdir -p ~/.monad/keys && echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/keys/env
 ```
 
 For `bin/web browse`, install Chromium once: `npx playwright install chromium`.
 
-**MCP servers** go in `~/.monad/keys/pi/mcp.json`, in the usual shape, and pi
-connects them. `${VAR}` is filled from the environment, so tokens stay in
-`~/.monad/keys/env`. Servers that use OAuth sign in once with
-`npx pi mcp login <server>` (run with `PI_CODING_AGENT_DIR=~/.monad/keys/pi`). Add `"exposure": "direct"` to a server to give the agent its tools
-as plain tools instead of through scripts.
+**MCP servers** go in `~/.monad/keys/pi/mcp.json`, in the usual shape.
+`${VAR}` is filled from the environment, so tokens can stay in
+`~/.monad/keys/env`.
 
 ```json
 { "mcpServers": {
@@ -166,6 +161,11 @@ as plain tools instead of through scripts.
 } }
 ```
 
+A server that signs in with OAuth needs one login:
+`PI_CODING_AGENT_DIR=~/.monad/keys/pi npx pi mcp login <server>`. Add
+`"exposure": "direct"` to a server to hand its tools to the agent as plain
+tools instead.
+
 <details>
 <summary><strong>Flags and keys</strong></summary>
 
@@ -173,14 +173,15 @@ as plain tools instead of through scripts.
 
 | Flag | Default | |
 | --- | --- | --- |
-| `--dir <path>` | `~/.monad/world` | the world folder (`MONAD_WORLD`) |
 | `--port <n>` | `4747` | (`MONAD_PORT`) |
 | `--model provider/id` | your sign-in | (`MONAD_MODEL`) |
 | `--thinking <level>` | `low` | off, minimal, low, medium, high (`MONAD_THINKING`) |
 | `--extension <path>` | | load a pi extension, repeatable |
 | `--no-open` | | don't open a browser |
 
-`monad login <provider>` signs in from the terminal instead.
+`MONAD_KEYS` moves the keys folder. `MONAD_CONTEXT=fold` tries an
+experimental context that carries the screen as state instead of a window of
+exchanges.
 
 | Key | |
 | --- | --- |
@@ -196,14 +197,16 @@ as plain tools instead of through scripts.
 
 | | |
 | --- | --- |
-| [`host/`](host/) | the Node process: embeds pi, keeps the log, serves the page |
+| [`host/`](host/) | the Node process: embeds pi, keeps the log, serves the page, hands over |
 | [`page/`](page/) | the browser runtime: stream, morph, bind, fit, emit |
-| [`ui/`](ui/) | styles, components and the shadcn reference the agent builds with |
+| [`ui/`](ui/) | the styles, components and shadcn reference the agent builds with |
 | [`checks/`](checks/) | the floor a new version must pass to take over |
 | [`seed/`](seed/) | the first screen and an empty mind for a new world |
 | [`docs/`](docs/architecture.md) | architecture |
 
-`npm test` runs the suite against pi's scripted model. It needs Playwright and Chromium.
+`npm test` runs the suite on pi's scripted model; it needs Playwright and
+Chromium. Monad itself improves in rounds of real runs, judged screens and
+small changes that must keep the code lean ([`experiments/`](experiments/)).
 
 Built on [pi](https://github.com/earendil-works/pi) by Mario Zechner. Shaped by
 Microsoft's [FreeHand](https://github.com/microsoft/FreeHand). Drawn with

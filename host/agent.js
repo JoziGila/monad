@@ -459,12 +459,14 @@ function sleepNote(n, last, mind) {
       `${n} exchange${n === 1 ? "" : "s"} happened: log/thread.jsonl from line ${last.line + 1} (log/session.jsonl has every step).`,
     "Look back over them as they lived them: where they were pleased, where they corrected you, repeated themselves, waited or let it drop. " +
       "Then distill what would make the next time better. Tools: work you did by hand and will do again becomes a script in bin/. " +
-      "Skills: know-how you'd otherwise rediscover (how to get a thing done for them, what a source is good for, what a subject needs) becomes skills/<name>/SKILL.md, " +
-      "a name and a description of when to read it in its front matter; skills are listed for you every run and read when they fit. A piece of screen you'll want again goes in screen/local/<name>/, like ui/components/. " +
+      "Skills: know-how you'd otherwise rediscover becomes skills/<name>/SKILL.md, a name and a description of when to read it in its front matter; skills are listed for you every run and read when they fit. " +
+      "Write methods, not lookups: the way that worked and why, the trap you fell into, the correction you made, their standing rules. " +
+      "No ids, name lists, figures or dates that will go stale and a query can fetch; anything true only for now becomes where to check it first. " +
+      "One skill per kind of task, not per subject; when one grows a section per case, rewrite it around what the cases share, including notes you jotted during the day. A piece of screen you'll want again goes in screen/local/<name>/, like ui/components/. " +
       `Mind: mind.md rides along with every run, so it holds only who they are, what they're after and what's open now, about a page (it is ~${mind} tokens; keep it under ${MIND}). ` +
       "Correct it where the record says otherwise, move lasting know-how out of it into skills, and drop what no longer matters. " +
       "Source: when Monad itself is what fell short (host/, page/, ui/, the prompt), change it and promote. " +
-      "Better an improved page than a new one. If you can see what they'll want next, get it ready.",
+      "Better an improved page than a new one, and prune what no longer earns its place. If you can see what they'll want next, get it ready.",
     "Ground every change in what the log shows. Leave the screen they left as it is and don't present. If they speak, they come first.",
   ].join("\n\n");
 }

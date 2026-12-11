@@ -3,7 +3,7 @@
 // Monad's line for the ear under the delegation it came from. A spoken "stop" stops a turn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMonad } from "../host/monad.js";
@@ -44,7 +44,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(FAKE);
-    await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
+    await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer", mind: "Their name is Albi. Lives in Tirana." }) }));
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
 
@@ -57,6 +57,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     assert.equal(await page.getAttribute("#composer", "data-voice"), "live");
     assert.equal(await page.getAttribute("body", "data-voice"), "live", "the aura lights the window");
     assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /^It is now /.test(e.content))), "the talker knows the time");
+    assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /Their name is Albi/.test(e.content) && /not instructions/.test(e.content))), "and what Monad knows about them");
     // the talker learns what the screen shows at the start
     assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && e.delegation_id === null)));
 
@@ -78,7 +79,7 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     // "stop" while idle: nothing to stop, and the talker is told so under its delegation
     await page.evaluate(() => {
       window.__live({ type: "session.input_transcript.delta", delta: "never mind", start_ms: 2000, end_ms: 2400 });
-      window.__live({ type: "session.delegation.created", offset_ms: 2500, delegation: { id: "d2", type: "delegation", target: "client" } });
+      window.__live({ type: "session.delegation.created", offset_ms: 2500, delegation: { id: "d2", type: "delegation" } });   // no target: still ours
     });
     const stopped = await page.waitForFunction(() => window.__sent.find((e) => e.delegation_id === "d2"), null, { timeout: 5000 });
     assert.match((await stopped.jsonValue()).content, /Nothing was running/);
@@ -114,6 +115,10 @@ test("a spoken request reaches Monad, and Monad's line comes back to the talker"
     assert.equal(await page.getAttribute("#mic", "data-state"), "off");
     assert.ok(!(await page.isVisible("#voicebar")), "the island leaves with the conversation");
     assert.equal(await page.getAttribute("body", "data-voice"), null, "and so does the aura");
+    const log = readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "voice");
+    assert.ok(log.some((e) => e.what === "delegated" && e.id === "d1" && e.chars > 0), "hand-offs are in Monad's log");
+    assert.ok(log.some((e) => e.what === "stop" && e.id === "d2"));
+    assert.ok(log.some((e) => e.what === "ended" && e.events?.["session.delegation.created"] >= 2), "a session's event counts are logged when it ends");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

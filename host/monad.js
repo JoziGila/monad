@@ -126,7 +126,10 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
       case "voice": {        // the page's WebRTC offer, answered by GPT-Live with the host's key
         const v = await startVoice(body);
         world.log({ type: "voice", session: v.session });
-        return v;
+        // what Monad knows about them (mind.md), so the voice greets them by name and keeps context
+        let mind = "";
+        try { mind = readFileSync(world.path("mind.md"), "utf8").trim().slice(0, 4000); } catch {}
+        return { ...v, mind };
       }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);
@@ -197,6 +200,12 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         if (action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
         world.log({ type: "event", action, target, label, values, deliver: deliver === "later" ? "later" : undefined, v: msg.v });
         agent.event(msg);
+        break;
+      }
+      case "voice": {        // what the page's voice did: hand-offs, drops, a session's event counts
+        const what = String(msg.what || "").slice(0, 20);
+        const events = msg.events && typeof msg.events === "object" ? Object.fromEntries(Object.entries(msg.events).slice(0, 40).map(([k, v]) => [String(k).slice(0, 60), Number(v) || 0])) : undefined;
+        world.log({ type: "voice", what, id: typeof msg.id === "string" ? msg.id.slice(0, 80) : undefined, chars: Number(msg.chars) || undefined, running: msg.running === true || undefined, target: typeof msg.target === "string" ? msg.target.slice(0, 20) : undefined, events });
         break;
       }
       case "stop":

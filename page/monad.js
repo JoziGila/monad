@@ -796,6 +796,7 @@ createVoice({
   stop: () => send({ type: "stop" }),
   stage: () => stage.innerText,
   line: () => stage.querySelector("m-say")?.textContent,
+  note: (what, details) => send({ type: "voice", what, ...details }),
   caption: say,
   on: (kind, fn) => listeners[kind]?.add(fn),
 });

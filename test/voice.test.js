@@ -22,7 +22,8 @@ test("the voice session is GPT-Live with client delegation, set by the host alon
   assert.deepEqual(s.delegation, { type: "client" });
   assert.match(s.instructions, /Delegation policy/);
   assert.match(s.instructions, /goes to the backend even if\nyou could answer it from memory/, "facts go to the screen, even ones the talker knows");
-  assert.match(s.instructions, /date and time[\s\S]*Never hand these to the backend/, "now-questions are answered at once, even mid-turn");
+  assert.match(s.instructions, /what is on the screen right now \(explain it[\s\S]*Never hand these to the backend/, "the screen, the time and 'continue' are answered at once, even mid-turn");
+  assert.match(s.instructions, /"continue"/);
   assert.equal(s.audio, undefined, "OpenAI's default voice unless MONAD_VOICE says otherwise");
   assert.deepEqual(voiceSession({ MONAD_VOICE: "meridian", MONAD_VOICE_MODEL: "gpt-live-1" }).audio, { output: { voice: "meridian" } });
   assert.equal(voiceSession({ MONAD_VOICE_MODEL: "gpt-live-1" }).model, "gpt-live-1");

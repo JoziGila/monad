@@ -140,6 +140,9 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 }
 @keyframes rim { to { --spin: 360deg; } }
 
+/* while the voice is live it speaks Monad's line, so the caption that would repeat it stays hidden */
+body[data-voice="live"] m-say { visibility: hidden; }
+
 /* The aura: while voice is open, a soft light runs around the whole window, as on a phone's
    assistant. A thin bright rim and a wide blurred glow; both swell with --level (whoever is
    speaking) and turn slowly. It sits above the stage but never takes a click or covers content. */
@@ -150,16 +153,21 @@ body[data-voice="connecting"] #aura { opacity: 0.45; }
    (a filter on the masked element itself runs before its mask and leaves a hard band) */
 #aura .rim {
   position: absolute; inset: 0; border-radius: 12px; padding: var(--w);
-  background: conic-gradient(from var(--spin), #6ec3ff, #9b8cff, #e88cff, #ff8fa3, #ffc46b, #7fe0c5, #6ec3ff);
+  /* dim white light that drifts slowly around the window: brighter in two soft arcs, never a color */
+  --c: var(--foreground);
+  background: conic-gradient(from var(--spin),
+    color-mix(in oklab, var(--c) 12%, transparent), color-mix(in oklab, var(--c) 55%, transparent) 18%,
+    color-mix(in oklab, var(--c) 14%, transparent) 40%, color-mix(in oklab, var(--c) 38%, transparent) 66%,
+    color-mix(in oklab, var(--c) 10%, transparent) 85%, color-mix(in oklab, var(--c) 12%, transparent));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
           mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: rim 9s linear infinite;
+  animation: rim 16s linear infinite;
 }
-#aura > .rim { --w: 2px; opacity: calc(0.55 + var(--level, 0) * 0.45); }
-#aura .glow { position: absolute; inset: 0; filter: blur(calc(18px + var(--level, 0) * 14px));
-  opacity: calc(0.45 + var(--level, 0) * 0.5); }
-#aura .glow .rim { --w: calc(8px + var(--level, 0) * 16px); transition: padding 160ms linear; }
-html:not(.dark) #aura .glow { opacity: calc(0.35 + var(--level, 0) * 0.4); }
+#aura > .rim { --w: 1.5px; opacity: calc(0.35 + var(--level, 0) * 0.4); transition: opacity 600ms var(--ease-out); }
+#aura .glow { position: absolute; inset: 0; filter: blur(28px);
+  opacity: calc(0.28 + var(--level, 0) * 0.42); transition: opacity 700ms var(--ease-out); }
+#aura .glow .rim { --w: calc(10px + var(--level, 0) * 12px); transition: padding 600ms var(--ease-out); }
+html:not(.dark) #aura .glow { opacity: calc(0.2 + var(--level, 0) * 0.3); }
 
 #voicebar {
   position: fixed; z-index: 4; top: 14px; left: 50%; transform: translate(-50%, 0);

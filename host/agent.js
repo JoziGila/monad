@@ -74,6 +74,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     const lines = [`Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
       `They see screen v${screen.version} on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.`];
     if (FOLD) lines.push(`Screen v${screen.version} (screen/view.html): ${outline(screen.html)}`);
+    const asks = world.lastLines(400).filter((e) => e.type === "say" && e.deliver !== "later").map((e) => `- ${e.text.slice(0, 200)}`);
+    if (asks.length > 1 && !FOLD) lines.push(`What they asked so far, oldest first (all still in force unless they changed or dropped it):\n${asks.slice(-12).join("\n")}`);
     const text = read(world.path("mind.md"));
     const n = starts(session?.messages ?? []).length + 1;
     if (text !== lastMind || moves(n) || FOLD) {

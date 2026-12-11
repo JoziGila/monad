@@ -182,7 +182,11 @@ tools instead.
 
 `MONAD_KEYS` moves the keys folder. `MONAD_CONTEXT=fold` tries an
 experimental context that carries the screen as state instead of a window of
-exchanges.
+exchanges. `MONAD_SLEEP=1` tries sleep: once you've been away a while
+(`MONAD_SLEEP_AFTER` minutes, default 20) after a few exchanges, Monad takes a quiet
+turn of its own to look back over the log and distill it into tools (`bin/`), skills
+(`skills/`), pieces (`screen/local/`), its own source (through promote) and `mind.md`.
+Nothing is shown; if you speak, you come first.
 
 | Key | |
 | --- | --- |

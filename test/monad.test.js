@@ -474,4 +474,38 @@ e2e("a second page opened at another kind of size wakes the agent", async () => 
   await phone.close();
   script.length = 0;
 });
+
+e2e("sleep is a quiet turn of its own: it distills a skill, the screen stays, nobody is nudged, and their words wake it", async () => {
+  let note = "", orb = "";
+  const v = app.screen.version;
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([
+    fauxToolCall("write", { path: "skills/tides/SKILL.md", content: "---\nname: tides\ndescription: Read when they ask about tides or the sea\n---\nThe harbour table is right; the app is not.\n" }),
+    fauxToolCall("bash", { command: "sleep 1.5" }),
+  ]); });
+  assert.equal(app.agent.sleepNow(), true);
+  await page.waitForTimeout(700);
+  orb = await page.getAttribute("#orb", "data-state");
+  await settle();
+  assert.match(note, /^sleep: .*nobody is watching/);
+  assert.match(note, /log\/thread\.jsonl from line 1\b/);
+  assert.equal(orb, "sleeping");
+  assert.equal(app.screen.version, v);
+  assert.ok(!app.agent.session.messages.some((m) => m.customType === "monad_nudge" && m.timestamp > Date.now() - 5000));
+  assert.equal(log().filter((e) => e.type === "sleep").length, 1);
+  const commits = execFileSync("git", ["--git-dir=.monad/history", "log", "-1", "--name-only", "--format=%s"], { cwd: app.world.dir, encoding: "utf8" });
+  assert.match(commits, /^notes: sleep\n+skills\/tides\/SKILL\.md/m);
+
+  // the skill it distilled is offered from the next run on; and their words during a sleep make the turn theirs
+  let prompt = "";
+  script.push((ctx) => { prompt = JSON.stringify(ctx); return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2" })]); });
+  script.push(() => fauxAssistantMessage([present({ html: `<main id="m"><h1>Low tide at 4</h1></main>` })]));
+  assert.equal(app.agent.sleepNow(), true);
+  await page.waitForTimeout(500);
+  await said("when is low tide?");
+  await page.waitForSelector("text=Low tide at 4");
+  await settle();
+  assert.match(prompt, /skills\/tides\/SKILL\.md/);
+  assert.ok(app.screen.version > v);
+  script.length = 0;
+});
 });

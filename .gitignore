@@ -6,5 +6,6 @@ dist/
 # the agent's own state: its screen, memory, story and history stay on this machine
 /screen/
 /mind.md
+/skills/
 /log/
 /.monad/

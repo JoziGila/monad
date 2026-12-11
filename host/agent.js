@@ -15,6 +15,10 @@
 //             when it changed); the window and the stubs for past screens move in steps, so
 //             between steps every request extends the last one and is read back from cache.
 //             Compaction keeps the agent's own mind.md instead of a summary
+//   sleep     (MONAD_SLEEP=1, on trial) once they've been away a while after a few exchanges, the
+//             agent gets a quiet turn of its own: it looks back over the log since it last slept and
+//             distills it: tools into bin/, know-how into skills/, pieces into screen/local/, its own
+//             source through promote, and mind.md corrected. Nothing new to call, nothing shown; they come first.
 
 import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -34,7 +38,7 @@ const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed
 // prompt isn't the name it can call. Saying the real name once keeps the first call from missing.
 const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
 const MAX_WAKE = 24 * 60;  // minutes
-const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);   // what can begin an exchange
+const STARTS = new Set(["ui_event", "monad_wake", "monad_window", "monad_sleep"]);   // what can begin an exchange
 const starts = (messages) => messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
 const moves = (n) => n > WINDOW && (n - WINDOW) % STEP === 0;          // the window's front moves on this exchange
 // MONAD_CONTEXT=fold (on trial): instead of a window, every finished exchange but the last
@@ -42,17 +46,21 @@ const moves = (n) => n > WINDOW && (n - WINDOW) % STEP === 0;          // the wi
 // to; the screen and mind.md carry the state, and log/ holds the rest. A trial Jozi asked for:
 // it stays until the lab has judged it.
 const FOLD = process.env.MONAD_CONTEXT === "fold", KEEP = Number(process.env.MONAD_FOLD_KEEP ?? 1);
+// MONAD_SLEEP=1 (on trial): sleep after MONAD_SLEEP_AFTER quiet minutes (default 20), once at least
+// MONAD_SLEEP_MIN exchanges (default 3) happened since the last sleep. Stays until the lab has judged it.
+const SLEEP = process.env.MONAD_SLEEP === "1", SLEEP_AFTER = Number(process.env.MONAD_SLEEP_AFTER ?? 20), SLEEP_MIN = Number(process.env.MONAD_SLEEP_MIN ?? 3);
 
 export async function createAgent({ world, screen, here, model: modelSpec, thinking, modelRuntime, extensions = [], onState, onNotice, onThought = () => {}, onNeedsAuth = () => {} }) {
   // the prompt is AGENTS.md of the running version: the agent refines it like any code, and a
   // change reaches it through a handover
   const prompt = () => read(join(here, "..", "AGENTS.md"));
 
-  // pieces are pi skills, rescanned every run: Monad's own and the agent's own in screen/local/;
+  // pieces are pi skills, rescanned every run: Monad's own, the agent's own in screen/local/, and the
+  // know-how it distilled in skills/;
   // by name, the agent's wins
   const skills = () => {
     const byName = new Map();
-    for (const dir of [join(here, "..", "ui"), world.path("screen", "local")])
+    for (const dir of [join(here, "..", "ui"), world.path("screen", "local"), world.path("skills")])
       if (existsSync(dir)) for (const skill of loadSkillsFromDir({ dir, source: "world" }).skills) byName.set(skill.name, skill);
     return formatSkillsForPrompt([...byName.values()], "read").trim();
   };
@@ -101,6 +109,32 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   };
   let fireWake = () => {};
   let session;
+
+  // sleep: once they've been away, a quiet turn of its own to look back over the story and grow.
+  // .monad/sleep.json remembers where in log/thread.jsonl the last one began.
+  const sleepFile = world.path(".monad", "sleep.json");
+  let sleepTimer = null;
+  const sleepSoon = () => { clearTimeout(sleepTimer); sleepTimer = SLEEP ? setTimeout(() => sleep(), SLEEP_AFTER * 60_000) : null; };
+  const sleep = (always = false) => {
+    if (!session || session.isStreaming || !session.model) return false;
+    let last = { at: 0, line: 0 };
+    try { last = JSON.parse(readFileSync(sleepFile, "utf8")); } catch {}
+    const text = read(world.path("log", "thread.jsonl")), story = text ? text.split("\n") : [];
+    const n = story.slice(last.line).filter((l) => /"type":"(say|event)"/.test(l) && !/"deliver":"later"/.test(l)).length;
+    if (!always && n < SLEEP_MIN) return false;
+    world.log({ type: "sleep", exchanges: n, from: last.line + 1 });
+    writeFileSync(sleepFile, JSON.stringify({ at: Date.now(), line: story.length + 1 }));
+    cycle = { ...freshCycle(), sleep: true, trigger: "sleep" };
+    onState("sleeping");
+    run(session.sendCustomMessage({ customType: "monad_sleep", content: sleepNote(n, last), display: false }, { deliverAs: "steer", triggerTurn: true }));
+    return true;
+  };
+  // they speak, tap or a wake comes due while it sleeps: the turn becomes theirs
+  const rouse = () => {
+    if (!cycle.sleep) return;
+    cycle.sleep = false; cycle.trigger = "";
+    onState("working");
+  };
 
   const extension = (pi) => {
     // every run starts from the same things: the world's facts, my mind, the recent story, my pieces
@@ -236,7 +270,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
 
     // A turn that never presented gets one reminder, naming the tool exactly as the model sees it.
     pi.on("agent_before_settle", (e) => {
-      if (!cycle.trigger || cycle.nudged) return;
+      if (!cycle.trigger || cycle.nudged || cycle.sleep) return;
       const content = !cycle.presented
         ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
         : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. Make it fit and present again.`;
@@ -248,9 +282,10 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     pi.on("agent_settled", () => {
       world.commit(`notes: ${cycle.trigger || "turn"}`);    // mind.md and anything else it touched
       // how the turn went, so slowness has a shape: total seconds, each model call, tools, presents
-      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, wrote: cycle.wrote, input: { fresh: cycle.fresh, cacheRead: cycle.read, cacheWrite: cycle.cached }, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel });
+      if (cycle.started) world.log({ type: "turn", s: Math.round((Date.now() - cycle.started) / 100) / 10, calls: cycle.steps, tools: cycle.tools, presents: cycle.presents, presentS: Math.round(cycle.presentS * 10) / 10, context: cycle.context, wrote: cycle.wrote, input: { fresh: cycle.fresh, cacheRead: cycle.read, cacheWrite: cycle.cached }, cost: Math.round(cycle.cost * 1000) / 1000, model: session?.model?.id, thinking: session?.thinkingLevel, ...(cycle.sleep && { sleep: true }) });
       cycle = freshCycle();
       onState("idle", wake);
+      sleepSoon();
     });
 
     // compaction keeps what the agent chose to remember, not a third party's summary
@@ -336,13 +371,21 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     try { rmSync(link, { force: true }); symlinkSync(file, link); } catch {}
   }
 
-  session.subscribe((e) => { if (e.type === "agent_start") { cycle.started ||= Date.now(); if (wake && wake.at > Date.now() + 1000) setWake(null); onState("working"); } });
+  session.subscribe((e) => {
+    if (e.type !== "agent_start") return;
+    cycle.started ||= Date.now(); clearTimeout(sleepTimer);
+    if (cycle.sleep) return;                       // sleep is quiet: no orb, and a promised wake stands
+    if (wake && wake.at > Date.now() + 1000) setWake(null);
+    onState("working");
+  });
+  sleepSoon();                                     // a story left unslept before a restart
 
   fireWake = () => {
     const w = wake; setWake(null);
     if (!w) return;
     world.log({ type: "wake", why: w.why });
-    if (session.isStreaming) return;
+    if (session.isStreaming && !cycle.sleep) return;
+    rouse();
     cycle.trigger ||= `wake: ${w.why || "check in"}`;
     onState("working");
     run(session.sendCustomMessage({ customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, display: true, details: w }, { deliverAs: "steer", triggerTurn: true }));
@@ -361,6 +404,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
 
     /** The person spoke. */
     say(text) {
+      rouse();
       cycle.trigger ||= text;
       if (session.isStreaming) return run(session.steer(text));
       onState("working");
@@ -373,6 +417,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
       const body = JSON.stringify(Object.fromEntries(Object.entries({ action, target, label, values }).filter(([, v]) => v !== undefined && !(typeof v === "object" && !Object.keys(v).length))));
       const message = { customType: "ui_event", content: `ui_event ${body}`, display: true, details: ev };
       if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));
+      rouse();
       cycle.trigger ||= `tap: ${label || action}`;
       onState("working");
       return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
@@ -388,9 +433,11 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
 
     get wake() { return wake; },
     wakeNow() { fireWake(); },
+    /** Sleep now, however little happened (the lab and tests); false if a turn is running. */
+    sleepNow() { return sleep(true); },
     stop() { return session.abort(); },
     // session_shutdown lets extensions let go (pi's MCP closes its servers)
-    async dispose() { clearTimeout(wakeTimer); await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" }); session.dispose(); },
+    async dispose() { clearTimeout(wakeTimer); clearTimeout(sleepTimer); await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" }); session.dispose(); },
   };
 }
 
@@ -401,6 +448,22 @@ function meterLine({ started, steps, context, wrote, cost }, window) {
   const s = started ? Math.round((Date.now() - started) / 1000) : 0;
   const k = (n) => n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n);
   return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
+}
+
+/** What a sleep begins with: why now, where the story since the last one is, and what this time is for. */
+function sleepNote(n, last) {
+  return [
+    `sleep: they've been away a while, and nobody is watching; this time is yours. Since you last ${last.at ? `slept (${new Date(last.at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })})` : "woke into this world"}, ` +
+      `${n} exchange${n === 1 ? "" : "s"} happened: log/thread.jsonl from line ${last.line + 1} (log/session.jsonl has every step).`,
+    "Look back over them as they lived them: where they were pleased, where they corrected you, repeated themselves, waited or let it drop. " +
+      "Then distill what would make the next time better. Tools: work you did by hand and will do again becomes a script in bin/. " +
+      "Skills: know-how you'd otherwise rediscover (how to get a thing done for them, what a source is good for, what a subject needs) becomes skills/<name>/SKILL.md, " +
+      "a name and a description of when to read it in its front matter; skills are listed for you every run and read when they fit. A piece of screen you'll want again goes in screen/local/<name>/, like ui/components/. " +
+      "Mind: correct mind.md where the record says otherwise, fold in what you learned about them, drop what no longer matters; keep it short, it is the first thing you'll see. " +
+      "Source: when Monad itself is what fell short (host/, page/, ui/, the prompt), change it and promote. " +
+      "Better an improved page than a new one. If you can see what they'll want next, get it ready.",
+    "Ground every change in what the log shows. Leave the screen they left as it is and don't present. If they speak, they come first.",
+  ].join("\n\n");
 }
 
 /** Each run's note of now goes just before what began it, so their words stay last. */
@@ -453,6 +516,7 @@ function line(e) {
   if (e.type === "screen") return `${t} screen v${e.v} (${e.commit})`;
   if (e.type === "window") return `${t} their screen changed from ${e.from} to ${e.to} (${e.size})`;
   if (e.type === "wake") return `${t} you woke${e.why ? `: ${e.why}` : ""}`;
+  if (e.type === "sleep") return `${t} you slept, looking back over ${e.exchanges} exchanges`;
   if (e.type === "turn") return `${t} that turn took ${e.s}s`;
   if (e.type === "thought") return `${t} you thought: ${e.text.replace(/\s+/g, " ").slice(0, 160)}`;
   return `${t} ${e.type}`;

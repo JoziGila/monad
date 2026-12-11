@@ -1,13 +1,13 @@
 // The world: the folder the agent lives in, which is a clone of Monad itself. Its code is
 // versioned by the clone's own git; its life (screen, mind.md, the log) stays on this machine.
 // The log only grows; every presented screen is a commit in .monad/history, a second git that
-// sees only screen/ and mind.md, so a screen commit can never sweep up a half-made code change.
+// sees only screen/, mind.md and skills/, so a screen commit can never sweep up a half-made code change.
 
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const LIFE = ["screen", "mind.md"];
+const LIFE = ["screen", "mind.md", "skills"];   // skills/: know-how the agent distilled, when it has any
 
 export function openWorld(dir, seed) {
   const fresh = !existsSync(join(dir, "screen", "view.html"));
@@ -18,11 +18,12 @@ export function openWorld(dir, seed) {
   const history = join(dir, ".monad", "history");
   const git = (...args) => execFileSync("git", [`--git-dir=${history}`, `--work-tree=${dir}`, ...args],
     { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const add = () => { for (const p of LIFE) if (existsSync(join(dir, p))) try { git("add", "-A", "-f", p); } catch {} };   // an empty folder has nothing to add
   if (!existsSync(history)) {
     git("init", "-q", "-b", "main");
     git("config", "user.name", "Monad");
     git("config", "user.email", "monad@localhost");
-    git("add", "-f", ...LIFE);
+    add();
     git("commit", "-q", "-m", "A new world");
   }
 
@@ -42,7 +43,7 @@ export function openWorld(dir, seed) {
 
     /** Commit the screen and mind.md after a run. Returns the short hash, or null if nothing changed. */
     commit(message) {
-      git("add", "-A", "-f", ...LIFE);
+      add();
       try { git("diff", "--cached", "--quiet"); return null; } catch {}
       git("commit", "-q", "-m", message.slice(0, 200) || "turn");
       return git("rev-parse", "--short", "HEAD");

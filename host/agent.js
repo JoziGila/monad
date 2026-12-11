@@ -69,10 +69,22 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   // each run begins with a note of now, added to the story so the cached prefix holds:
   // the time and stage, and mind.md whenever it changed or the window is about to drop the last copy
   let lastMind, listed;
+  // pi's MCP extension reports servers that need sign-in or failed through ui.notify, which has no listener
+  // here; a server like that registers no tools, so it is simply absent from codemode. The report is kept
+  // and told to the agent every turn, and to the person as a notice.
+  let mcpTrouble = "";
+  const hearMcp = (ctx) => {
+    ctx.ui.notify = (text, level) => {
+      if (!/^MCP servers need attention/.test(text)) return;
+      mcpTrouble = text.replace(/\nRun \/mcp to fix\.$/, "");
+      onNotice({ level: level === "error" ? "error" : "info", text: mcpTrouble });
+    };
+  };
   const now = () => {
     const { width, height, scheme = "dark" } = screen.viewport;
     const lines = [`Now: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). ` +
       `They see screen v${screen.version} on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.`];
+    if (mcpTrouble) lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; they cannot be called. Anything that needed them is not in your reach: say so on the screen, and leave their figures off.`);
     if (FOLD) lines.push(`Screen v${screen.version} (screen/view.html): ${outline(screen.html)}`);
     const asks = world.lastLines(400).filter((e) => e.type === "say" && e.deliver !== "later").map((e) => `- ${e.text.slice(0, 200)}`);
     if (asks.length > 1 && !FOLD) lines.push(`What they asked so far, oldest first (all still in force unless they changed or dropped it):\n${asks.slice(-12).join("\n")}`);
@@ -149,6 +161,7 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
   };
 
   const extension = (pi) => {
+    pi.on("session_start", (_e, ctx) => hearMcp(ctx));
     // every run starts from the same things: the world's facts, my mind, the recent story, my pieces
     pi.on("before_agent_start", (e) => {
       // every run thinks at Monad's level, whatever level a model switch brought with it

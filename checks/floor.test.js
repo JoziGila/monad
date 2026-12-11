@@ -1,6 +1,7 @@
-// The floor a new version must stand on before it may take over. The running version runs this
+// The floor a new version must stand on before it may take over. The running version runs these
 // against the candidate (MONAD_CANDIDATE, a checkout of its commit), on a scripted model in a
-// throwaway world, so no tokens, logins or real screens are touched.
+// throwaway world, so no tokens, logins or real screens are touched. Changing this file lowers or
+// raises the bar for every later version, so it changes only with the person's yes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";

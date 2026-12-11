@@ -6,8 +6,3 @@ dist/
 # supervisor state & the agent's living world stay on this machine
 /.monad/
 /world/
-
-# legacy local state (safe to delete once migrated into world/)
-/screen/
-/mind.md
-/log/

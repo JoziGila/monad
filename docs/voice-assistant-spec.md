@@ -253,6 +253,57 @@ Two details matter in practice:
 
 LiveKit's docs don't name coughs as a separate class; test with recorded coughs, sneezes and keyboard noise in your eval set rather than assuming.
 
+## Choosing the judge model: nod, interruption or unfinished turn
+
+The judge is the small, fast model that makes three calls in milliseconds. While the assistant talks, is the user's sound a nod ("okay", "mhm"), so playback carries on from the same word, or a real interruption or correction, so playback stops and the assistant answers? After the user pauses, is the turn finished, or should the assistant keep waiting? No public model makes all three calls in Albanian today, so plan for two small audio models plus a text fallback, and test before you commit.
+
+> **Open decision: which judge model for nods, interruptions and end of turn.** Test the hosted LiveKit stack (A) against the free Pipecat stack (B), with a text judge on the transcript (C) as the Albanian fallback, on the test plan below before building. Don't hard-code any of them until this is settled. The questions to answer: does A or B hold up in Albanian, is C fast enough from your server region, and does any audio have to stay on your own servers?
+
+### What is available (checked December 2026)
+
+| Option | What it decides | Input | Speed | Languages | Licence and cost |
+|---|---|---|---|---|---|
+| Silero VAD v6 | Speech or not | Audio, 30 ms+ chunks | Under 1 ms per chunk on one CPU thread | Language-agnostic (trained on 6,000+ languages) | MIT per the README (its badge says otherwise, so check the LICENSE file); free |
+| Pipecat Smart Turn v3.2 | End of turn | Audio, up to 8 s | About 10 ms on some CPUs, under 100 ms on most cloud instances | 23 languages, not Albanian | BSD-2, free, about 8 MB |
+| Pipecat backchannel detector | Nod or taking the floor, while the bot talks | Audio in 40 ms chunks, plus bot state | About 0.3 ms of CPU per chunk; catches an interruption about 280 to 300 ms after it starts (median) | English only | BSD-2, free |
+| Krisp Turn Prediction v3 and Interruption Prediction v1 | End of turn; nod or interruption | Audio in 40 ms frames | CPU; 69% of turn ends caught within 200 ms of silence; interruptions caught in 0.83 s on average | Turn: 12+ languages; interruption: English only | Krisp VIVA SDK, also in Pipecat; price not published |
+| LiveKit Turn Detector v1 (v1-mini runs locally) | End of turn | Audio, plus the agent's last message for v1 | Not published | 14 languages, not Albanian | v1 on LiveKit Cloud inference; v1-mini under the LiveKit Model License |
+| LiveKit adaptive interruption handling | Nod or real barge-in | Audio | "Minimal", no figure | Meant for any spoken language, may do better in English | Served from LiveKit Cloud; free for agents deployed there, a monthly allowance otherwise; falls back to VAD |
+| Soniox real-time STT | End of turn, inside the STT | Audio | Tunable; endpoint within 500 to 3,000 ms of silence | Lists real-time Albanian; doesn't say whether endpointing is tuned for it | Paid, from $0.12 an hour |
+| Deepgram Flux | End of turn, inside the STT | Audio | Not published in ms | 10 languages, not Albanian | Paid |
+| AssemblyAI Universal-Streaming | End of turn, inside the STT (keeps the turn open mid phone number) | Audio | Checks after 128 ms of silence, forces the end at 640 ms in its fastest mode | Not checked | Paid |
+| Text judge: Claude Haiku 5.5, or a fine-tuned Gemma 3 270M | All three, from the words | Transcript | Haiku: a network round trip, no published time to first token, so measure it; Gemma: local | Any language you have examples for | Haiku $0.10 / $0.50 per million tokens; Gemma weights are free |
+
+Also looked at, and kept as backups rather than picks:
+
+- **srota-turn:** end of turn and nod or interruption from two-channel audio; English only, Apache-2.0, about 0.2B parameters, 0.1 to 0.25 s per decision on CPU; a research release.
+- **DualTurn:** listens to both the user and the agent, so it can tell a nod from an interruption; about 1.5M trainable parameters on CPU; languages and licence not stated.
+- **Mizzen backchannel detector:** English and Chinese, 0.23 ms per chunk on one core; licence not stated.
+- **ultraVAD:** 26 languages (not Albanian), 0.7B parameters, 65 to 110 ms per pass on an A6000 GPU.
+- **TEN Turn Detection:** text only, built on Qwen2.5-7B, English and Chinese; too large for a 100 ms budget on CPU.
+- **OpenAI Realtime semantic_vad:** only usable inside OpenAI Realtime, and it cancels the in-flight response when it fires.
+
+### What the public numbers say
+
+- **End of turn, English:** on LiveKit's own benchmark (eot-bench, so read it as a vendor's table), false cutoffs at 600 ms were 4.5% for LiveKit v1, 5.5% for Soniox, 9.9% for Deepgram Flux and 14.8% for Smart Turn v3.2, against 21.7% for silence alone. Krisp's own tests put Turn Prediction v3 ahead of Smart Turn v3.2 and LiveKit. Both benchmarks come from vendors with a model on the board.
+- **Nods:** in a Spanish phone study (arXiv 2611.19118) with default settings, Pipecat stopped on 26 of 28 nods and LiveKit on 21 of 22. Nod filtering has to be switched on and tuned; it isn't on by default in every stack.
+- **Albanian:** none of the turn models list it, and nobody has published Albanian numbers. Pauses and falling pitch carry across languages to some degree, so the audio models may still work, but only your own test will show it.
+
+### Picks
+
+1. **Best overall: LiveKit Turn Detector v1 plus LiveKit adaptive interruption handling, with Soniox as the STT.** It tops the public English benchmark, handles nods out of the box, says it works in any language, and falls back to plain VAD when the service isn't reachable. Soniox adds its own end-of-turn signal for Albanian.
+2. **Best free: Silero VAD, Smart Turn v3.2 and the Pipecat backchannel detector, all on CPU.** Each fits the 100 ms budget with room to spare and has a permissive licence. Add a word check on the streaming transcript for Albanian: an overlap made only of nod words such as "po", "aha", "mhm", "ëhë", "mirë", "ashtu", "dakord" or "ok" never stops playback, and "jo", "prit" or "ndalo" stops it at once. Have a native speaker check that list.
+3. **Fallback for Albanian and hard cases: a text judge.** Send the last assistant sentence and the user's words to Claude Haiku 5.5 with thinking off, low effort and a one-word answer (nod, interrupt, unfinished, finished). If the round trip is too slow from your region, fine-tune Gemma 3 270M on the labelled transcripts from the test below and run it locally.
+
+### Test plan
+
+1. **Record a test set** of about 30 minutes in English and 30 in Albanian, with the assistant's audio on its own channel. Label each event as a nod over speech, a real interruption, a correction ("no, the other one"), a mid-sentence pause (thinking, a list, a number), a finished turn, or a cough, laugh or background noise. Aim for at least 100 of each overlap kind and 200 pauses per language.
+2. **Replay the same audio** through A, B and C offline, with the same STT.
+3. **Measure** interruptions caught within 700 ms, nods talked through, false stops on noise, false cutoffs at 300 and 600 ms of silence, the wait at a 5% false-cutoff budget (the eot-bench method), decision time at p50 and p95 on your production CPU, and cost per 1,000 minutes.
+4. **Use this pass bar** unless you set a better one: at least 90% of interruptions caught within 700 ms, at least 85% of nods talked through, at most 5% false cutoffs at 600 ms, and a decision in 100 ms or less at p95 (300 ms for C).
+5. **Decide.** If one stack passes in both languages, take it. If A or B passes only in English, use it for English and send Albanian turns (by the STT's language tag) to C or to Soniox's endpointing. If nothing passes in Albanian, collect labelled Albanian clips and fine-tune Smart Turn or Gemma 3 270M on them.
+6. **Check it live** on about 20 real calls with the winner before you switch everyone over.
+
 ## Background agents and delegation
 
 Use Claude's async tool results: the voice model calls a `delegate_task` tool, your app answers at once with a "running" result that carries a task id, and when the worker finishes 10 to 15 minutes later you send the final result for the same call. The voice model then tells the user. This is a standard Messages API feature with no beta header, supported on Opus 5.5, Sonnet 5.5 and Haiku 5.5 ([async tools docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/async-tools.md)).
@@ -425,3 +476,15 @@ Public vendor documentation read on 11 December 2026. Latency targets and the de
 - [Pipecat: Smart Turn](https://github.com/pipecat-ai/smart-turn)
 - [Deepgram: Flux eager end of turn](https://developers.deepgram.com/docs/flux/voice-agent-eager-eot)
 - [Cartesia: TTS WebSocket](https://docs.cartesia.ai/2026-03-01/api-reference/tts/websocket.md)
+- [Silero VAD](https://github.com/snakers4/silero-vad)
+- [Pipecat backchannel detector](https://huggingface.co/pipecat-ai/backchannel-detector)
+- [Krisp turn-taking and interruption prediction](https://krisp.ai/blog/voice-ai-turn-taking-interruption-prediction/)
+- [LiveKit turn detector](https://docs.livekit.io/agents/logic/turns/turn-detector/)
+- [LiveKit eot-bench](https://github.com/livekit/eot-bench)
+- [Soniox endpoint detection](https://docs.soniox.com/stt/rt/endpoint-detection) and [Soniox Albanian](https://soniox.com/speech-to-text/use-cases/voice-agents/albanian)
+- [Deepgram Flux Multilingual](https://deepgram.com/blog/introducing-flux-multilingual)
+- [AssemblyAI turn detection](https://www.assemblyai.com/docs/universal-streaming/turn-detection)
+- [Spanish phone turn-taking study, arXiv 2611.19118](https://arxiv.org/pdf/2611.19118)
+- [srota-turn](https://huggingface.co/Suraj527/srota-turn), [DualTurn](https://shangeth.com/posts/dualturn-production/), [Mizzen backchannel detector](https://huggingface.co/MizzenAI/mizzen-backchannel-detector), [ultraVAD](https://huggingface.co/fixie-ai/ultraVAD), [TEN Turn Detection](https://github.com/TEN-framework/ten-turn-detection)
+- [Anthropic: reducing latency](https://platform.claude.com/docs/en/reducing-latency)
+- [Gemma 3 270M](https://developers.googleblog.com/en/introducing-gemma-3-270m/)

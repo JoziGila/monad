@@ -313,7 +313,8 @@ export function converse({ spawn, builder, openSound, send, log, story, mind, na
       sound.hear(x, !!reply?.sounded);
     },
     /** The page played this much of a reply, and has stopped. */
-    played(id, ms) {
+    played(id, ms, gaps = 0) {
+      if (gaps > 40) log({ type: "voice", stuttered: gaps, of: ms });
       const r = waiting.get(id) ?? (reply?.id === id ? reply : null);
       if (!r) return;
       lastSound = clock();

@@ -240,11 +240,11 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         agent.event(msg);
         break;
       }
-      case "voice":          // { on } opens or ends a conversation; { reply, played } is how much was heard
+      case "voice":          // { on } opens or ends a conversation; { reply, played, gaps } is how much was heard, and the ms it stuttered
         if (msg.on === true) openVoice(page);
         else if (voice?.page !== page) break;
         else if (msg.on === false) voice.talk.close();
-        else if (Number.isInteger(msg.reply)) voice.talk.played(msg.reply, Math.max(0, Number(msg.played) || 0));
+        else if (Number.isInteger(msg.reply)) voice.talk.played(msg.reply, Math.max(0, Number(msg.played) || 0), Number(msg.gaps) || 0);
         break;
       case "gone":           // the page left
         if (voice?.page === page) voice.talk.close();

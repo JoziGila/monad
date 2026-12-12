@@ -10,12 +10,15 @@
 const RATE = 24_000;           // Monad's speech
 const AHEAD = 0.12;            // seconds in hand before a reply starts, so a busy page leaves no gaps
 const MIC = `registerProcessor("mic", class extends AudioWorkletProcessor {
-  constructor() { super(); this.held = new Int16Array(640); this.n = 0; }
-  process([[x]]) {
-    for (const v of x ?? []) {
+  constructor() { super(); this.held = new Int16Array(640); this.n = 0; this.at = 0; this.last = 0; }
+  process([[x]]) {                          // from the computer's own rate down to 16 kHz
+    if (!x) return true;
+    for (; this.at < x.length; this.at += sampleRate / 16000) {
+      const i = Math.floor(this.at), a = i ? x[i - 1] : this.last, v = a + (x[i] - a) * (this.at - i);
       this.held[this.n++] = Math.max(-1, Math.min(1, v)) * 32767;
       if (this.n === 640) { this.port.postMessage(this.held.buffer.slice(0)); this.n = 0; }
     }
+    this.at -= x.length; this.last = x[x.length - 1];
     return true;
   }
 })`;
@@ -59,8 +62,8 @@ export function createVoice({ button, send, caption, hint }) {
   const composer = button.closest("form"), mute = composer.querySelector("#mute"), cc = composer.querySelector("#captions");
   const surfaces = [composer, document.getElementById("aura")];
   let phase = "off", run = 0, muted = false, captions = localStorage.getItem("monad.captions") === "1";
-  let mic = null, hearing = null, speaking = null;      // two audio contexts: 16 kHz in, speech out
-  let out = null, call = null, look = null, reply = 0, pieces = [], drain = 0, doing = [], thinking = false;
+  let mic = null, audio = null;        // one audio context for both ways: macOS turns down any sound that isn't the mic's own
+  let out = null, call = null, look = null, reply = 0, pieces = [], drain = 0, gaps = 0, doing = [], thinking = false;
 
   const show = (p) => {
     phase = p;
@@ -97,18 +100,20 @@ export function createVoice({ button, send, caption, hint }) {
       const stream = await openMic((name) => caption(`Listening through ${name}, so your headphones keep their full sound.`, "info"));
       if (my !== run) return stream.getTracks().forEach((t) => t.stop());
       mic = stream;
-      hearing = new AudioContext({ sampleRate: 16_000 }); speaking = new AudioContext();
-      out = speaking.createDynamicsCompressor();             // evens the voice out and brings it up to talking level
+      audio = new AudioContext();
+      out = audio.createDynamicsCompressor();             // evens the voice out and brings it up to talking level
       out.threshold.value = -32; out.knee.value = 12; out.ratio.value = 10; out.attack.value = 0.003; out.release.value = 0.25;
-      const lift = speaking.createGain();
+      const lift = audio.createGain();
       lift.gain.value = 2.2; out.connect(lift);              // -16 LUFS, the level of a podcast; its peaks stay under full
-      call = await loopback(speaking, lift);
+      // Chrome takes only a call's sound out of the microphone; the others take out all the page plays
+      if (window.chrome) call = await loopback(audio, lift); else lift.connect(audio.destination);
       const module = URL.createObjectURL(new Blob([MIC], { type: "text/javascript" }));
-      await hearing.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
+      await audio.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
       if (my !== run) return;
-      const source = hearing.createMediaStreamSource(stream), tap = new AudioWorkletNode(hearing, "mic", { numberOfOutputs: 0 });
+      const source = audio.createMediaStreamSource(stream), low = audio.createBiquadFilter(), tap = new AudioWorkletNode(audio, "mic", { numberOfOutputs: 0 });
+      low.type = "lowpass"; low.frequency.value = 7000;
       tap.port.onmessage = (e) => phase === "live" && send(e.data);
-      source.connect(tap);
+      source.connect(low).connect(tap);
       look.hear(source, out);
       if (!send({ on: true })) throw new Error("Monad is offline.");
     } catch (e) {
@@ -124,29 +129,30 @@ export function createVoice({ button, send, caption, hint }) {
     show("off"); document.body.removeAttribute("data-captions");
     look?.stop(); call?.hangUp();
     mic?.getTracks().forEach((t) => t.stop());
-    for (const ctx of [hearing, speaking]) ctx?.close().catch(() => {});
-    mic = hearing = speaking = out = call = look = null; reply = 0;
+    audio?.close().catch(() => {});
+    mic = audio = out = call = look = null; reply = 0;
     if (message) caption(message, kind);
   }
   function close(message = "Voice off.") { send({ on: false }); end(message); }
 
-  const ahead = () => { const last = pieces.at(-1); const end = last ? last[0] + last[1] : 0; return end > speaking.currentTime ? end : speaking.currentTime + AHEAD; };
+  const ahead = () => { const last = pieces.at(-1); const end = last ? last[0] + last[1] : 0; return end > audio.currentTime ? end : audio.currentTime + AHEAD; };
   // Monad's speech: piece after piece, without gaps
   function play(data) {
     if (phase !== "live" || data.byteLength <= 4) return;
     const id = new DataView(data).getUint32(0, true), pcm = new Int16Array(data, 4);
     if (id < reply) return;
-    if (id > reply) { silence(); reply = id; }
-    const piece = speaking.createBuffer(1, pcm.length, RATE), x = piece.getChannelData(0);
+    if (id > reply) { silence(); reply = id; gaps = 0; }
+    const piece = audio.createBuffer(1, pcm.length, RATE), x = piece.getChannelData(0);
     for (let i = 0; i < x.length; i++) x[i] = pcm[i] / 32768;
-    const node = speaking.createBufferSource(), at = ahead();
+    const node = audio.createBufferSource(), at = ahead(), last = pieces.at(-1);
+    if (last) gaps += Math.max(0, at - last[0] - last[1]);
     node.buffer = piece; node.connect(out); node.start(at);
     pieces.push([at, piece.duration, node]);
   }
   /** Stop speaking; how many ms came out. */
   function silence() {
     clearTimeout(drain);
-    const ms = speaking ? playedOf(pieces, speaking.currentTime) : 0;
+    const ms = audio ? playedOf(pieces, audio.currentTime) : 0;
     for (const [, , node] of pieces) try { node.stop(); } catch {}
     pieces = [];
     return Math.round(ms);
@@ -158,11 +164,11 @@ export function createVoice({ button, send, caption, hint }) {
     if (phase !== "live") return;
     if (m.doing) { doing = m.doing; thinking = m.thinking; hint(); }
     if (m.words && captions) caption(m.words, "heard");
-    if (m.says && captions) setTimeout(() => phase === "live" && m.reply >= reply && caption(m.says, "said"), m.reply > reply ? 0 : 1000 * (ahead() - speaking.currentTime));
+    if (m.says && captions) setTimeout(() => phase === "live" && m.reply >= reply && caption(m.says, "said"), m.reply > reply ? 0 : 1000 * (ahead() - audio.currentTime));
     if (m.drop) send({ reply: m.drop, played: m.drop === reply ? silence() : 0 });
     if (m.end === reply && pieces.length) {
       const id = reply;
-      drain = setTimeout(() => { if (id === reply) send({ reply: id, played: silence() }); }, 1000 * (ahead() - speaking.currentTime) + 30);
+      drain = setTimeout(() => { if (id === reply) send({ reply: id, played: silence(), gaps: Math.round(gaps * 1000) }); }, 1000 * (ahead() - audio.currentTime) + 30);
     }
   }
 

@@ -1,13 +1,11 @@
-// <m-table rows="6"><table>...</table></m-table>
-// A plain table, made sortable and kept inside the screen. Numeric columns align themselves.
+// <m-table><table>...</table></m-table>
+// A plain table, made sortable. Numeric columns align themselves.
 const css = `
 m-table { display: block; min-width: 0; }
 m-table th[data-sort] { cursor: pointer; user-select: none; }
 m-table th[data-sort]:hover { color: var(--foreground); }
 m-table th[aria-sort]::after { content: " ↓"; color: var(--primary); }
 m-table th[aria-sort="ascending"]::after { content: " ↑"; }
-m-table tr[hidden] { display: none; }
-m-table .m-more { font-size: 0.75rem; color: var(--muted-foreground); padding-top: 0.5rem; }
 `;
 if (!document.getElementById("m-table-css")) document.head.append(Object.assign(document.createElement("style"), { id: "m-table-css", textContent: css }));
 
@@ -28,12 +26,9 @@ customElements.define("m-table", class extends HTMLElement {
     heads.forEach((th, c) => {
       const numeric = rows.length && rows.every((r) => !r.cells[c] || num(r.cells[c].textContent) !== null || !r.cells[c].textContent.trim());
       if (numeric) { th.classList.add("num"); rows.forEach((r) => r.cells[c]?.classList.add("num")); }
-      if (!th.dataset.sort) { th.dataset.sort = numeric ? "num" : "text"; th.onclick = () => this.sort(c); }
+      // a header tap sorts and goes no further, so a card around the table neither opens nor fires
+      if (!th.dataset.sort) { th.dataset.sort = numeric ? "num" : "text"; th.onclick = (e) => { e.stopPropagation(); this.sort(c); }; }
     });
-    const limit = Number(this.getAttribute("rows")) || Infinity;
-    rows.forEach((r, i) => (r.hidden = i >= limit));
-    this.querySelector(".m-more")?.remove();
-    if (rows.length > limit) this.append(Object.assign(document.createElement("div"), { className: "m-more", textContent: `+ ${rows.length - limit} more` }));
   }
   sort(c) {
     const table = this.querySelector("table"), th = table.tHead.rows[0].cells[c];

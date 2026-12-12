@@ -1,15 +1,12 @@
 /* Monad base: plain HTML looks right before any class is added, and every Tailwind or
    Basecoat class still wins (this sits in the base layer). Plus the few behaviours the
-   page runtime relies on: change marks, entrances, focus, depth on tap, and fitting any size. */
+   page runtime relies on: depth on tap and fitting any size. */
 
 @layer base {
   @scope (#stage, #zoom, #ghost, #proof) {
     :scope {
-      font-family: var(--font-sans);
       font-size: clamp(14px, 0.9cqmin + 6px, 20px);   /* type follows the stage, phone to wall */
       line-height: 1.5;
-      color: var(--foreground);
-      -webkit-font-smoothing: antialiased;
     }
 
     *, ::before, ::after { border-color: var(--border); }   /* shadcn's default: hairlines, never currentColor */
@@ -81,14 +78,10 @@
     :is(article, .card)[data-action]:hover { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
     [aria-busy="true"] { pointer-events: none; opacity: 0.6; transition: opacity var(--dur-2); }
 
-    /* the one thing to look at */
-    .focus { border-color: color-mix(in oklab, var(--foreground) 32%, transparent) !important; box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent), 0 16px 48px -24px color-mix(in oklab, var(--foreground) 22%, transparent); }
-
     /* depth without a round trip: .detail shows when the card is opened */
     :is([data-zoom], :has(> .detail)) { cursor: zoom-in; }
     .detail { display: none; }
     .zoomed .detail { display: flex; flex-direction: column; gap: 0.75em; }
-    .zoomed .glance { display: none; }
 
     /* any size: on a phone-sized stage, plain grids become one column; a grid that already
        says how it adapts (an @container variant like @3xl:grid-cols-2) is left alone */

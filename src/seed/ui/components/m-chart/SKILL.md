@@ -1,6 +1,6 @@
 ---
 name: m-chart
-description: <m-chart> Line, area, bar or spark chart, labels on the data, tweens on change. Optional; read before using it.
+description: <m-chart> Line, area, bar or spark chart, labels on the data, tweens on change.
 ---
 
 # m-chart
@@ -24,4 +24,4 @@ A quiet chart with labels on the data, not in a legend. Hover shows values witho
 - `format`: `percent`, `currency:EUR`, `compact`, `fixed:1`, `int`. `highlight`: bar label or index that gets the accent.
 - It fills its box: give it a height (`style="height: 12rem"`) or put it in a `.fill` container.
 - Changing the data (in the tag or via `el.value`) tweens lines and bars to their new values.
-- The first series is the story and gets the accent; extra series are neutral.
+- The first series is the story, drawn strongest; each further series takes the next chart colour.

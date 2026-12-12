@@ -2,22 +2,18 @@
 // It is its own plain git repository (world/.git), completely separate from Monad's engine repo.
 // Every presented screen is a git commit, so history, restore, and Alt-arrow scrubbing come straight from git.
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 
 const WORLD_IGNORE = "log/\n.state/\n";
-const SCREEN_MSG = /^v(\d+)\s+([^\s:]+)(?::\s*(.*))?$/;
+const SCREEN_MSG = /^v(\d+) ([^\s:]+)/;
 
 export function openWorld(dir, seed) {
   const fresh = !existsSync(join(dir, "ui", "home.html"));
   for (const d of ["ui", "bin", "log", ".state"]) mkdirSync(join(dir, d), { recursive: true });
-  if (fresh && seed && existsSync(join(seed, "ui"))) {
-    cpSync(join(seed, "ui"), join(dir, "ui"), { recursive: true, force: false });
-  }
-  if (!existsSync(join(dir, "mind.md")) && seed && existsSync(join(seed, "mind.md"))) {
-    cpSync(join(seed, "mind.md"), join(dir, "mind.md"));
-  }
+  if (fresh) cpSync(join(seed, "ui"), join(dir, "ui"), { recursive: true, force: false });
+  if (!existsSync(join(dir, "mind.md"))) cpSync(join(seed, "mind.md"), join(dir, "mind.md"));
   if (!existsSync(join(dir, ".gitignore"))) writeFileSync(join(dir, ".gitignore"), WORLD_IGNORE);
 
   const git = (...args) =>
@@ -33,65 +29,35 @@ export function openWorld(dir, seed) {
 
   return {
     dir,
-    fresh,
     path: (...p) => join(dir, ...p),
 
-    /** Commit any changes in ui/, mind.md, and bin/. Returns the short hash, or null if clean. */
+    /** Commit any changes in ui/, mind.md, and bin/. */
     commit(message) {
+      if (!git("status", "--porcelain")) return;
       git("add", "-A");
-      try { git("diff", "--cached", "--quiet"); return null; } catch {}
-      git("commit", "-q", "-m", String(message || "turn").slice(0, 200));
-      return git("rev-parse", "--short", "HEAD");
+      git("commit", "-q", "-m", message.slice(0, 200));
     },
 
-    /** The current commit, short. */
-    head() { try { return git("rev-parse", "--short", "HEAD"); } catch { return null; } },
-
     /** Presented screen versions from git history, oldest first. */
-    screens(limit = 500) {
-      let raw = "";
-      try { raw = git("log", "-n", String(limit), "--reverse", "--format=%h%x00%aI%x00%s"); } catch { return []; }
-      return raw.split("\n").filter(Boolean).map((row) => {
+    screens() {
+      return git("log", "-n", "500", "--reverse", "--format=%h%x00%aI%x00%s").split("\n").flatMap((row) => {
         const [commit, at, subject] = row.split("\0");
-        const m = SCREEN_MSG.exec(subject || "");
-        return m ? { commit, at, v: Number(m[1]), file: m[2], note: m[3] || "" } : null;
-      }).filter(Boolean);
+        const m = SCREEN_MSG.exec(subject);
+        return m ? [{ commit, at, v: Number(m[1]), file: m[2] }] : [];
+      });
     },
 
     /** The HTML of a screen file as it was at a commit. */
-    fileAt(commit, file = "home.html") {
+    fileAt(commit, file) {
       try { return git("show", `${commit}:ui/${file}`); } catch { return null; }
     },
 
-    /** List HTML pages currently in ui/. */
+    /** HTML pages in ui/, leaving out components/ and dot-folders. */
     pages() {
-      const root = join(dir, "ui");
-      const out = [];
-      const walk = (d) => {
-        if (!existsSync(d)) return;
-        for (const entry of readdirSync(d, { withFileTypes: true })) {
-          if (entry.name.startsWith(".") || entry.name === "components") continue;
-          const full = join(d, entry.name);
-          if (entry.isDirectory()) walk(full);
-          else if (entry.name.endsWith(".html")) out.push(relative(root, full).replaceAll("\\", "/"));
-        }
-      };
-      walk(root);
-      return out.sort();
-    },
-
-    /** Read and clear any crash rollback note written by boot.js. */
-    takeCrash() {
-      const file = join(dir, ".state", "last-crash.json");
-      if (!existsSync(file)) return null;
-      try {
-        const data = JSON.parse(readFileSync(file, "utf8"));
-        rmSync(file, { force: true });
-        return data;
-      } catch {
-        rmSync(file, { force: true });
-        return null;
-      }
+      return readdirSync(join(dir, "ui"), { recursive: true })
+        .map((f) => f.replaceAll("\\", "/"))
+        .filter((f) => f.endsWith(".html") && !f.split("/").some((part) => part.startsWith(".") || part === "components"))
+        .sort();
     },
   };
 }

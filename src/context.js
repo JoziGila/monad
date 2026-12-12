@@ -5,8 +5,8 @@
 
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);
 
-export const CACHE_TTL_MS = Number(process.env.MONAD_CACHE_TTL_MS ?? 5 * 60_000);
-export const WATERMARK = Number(process.env.MONAD_WATERMARK ?? 0.5);
+const CACHE_TTL_MS = 5 * 60_000;
+const WATERMARK = 0.5;
 
 export function exchangeStarts(messages) {
   const out = [];
@@ -74,11 +74,10 @@ export function nowFirst(messages) {
 
 /** One line of what this turn has cost so far (including cache hit rate when reported). */
 export function meterLine({ started, steps, context, wrote, cost, fresh, read, cached }, window) {
-  const s = started ? Math.round((Date.now() - started) / 1000) : 0;
+  const s = Math.round((Date.now() - started) / 1000);
   const k = (n) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
-  const totalIn = (fresh || 0) + (read || 0) + (cached || 0);
-  const cachePart = read + cached > 0 && totalIn > 0 ? ` (${Math.round((read / totalIn) * 100)}% cached)` : "";
-  return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cachePart}, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
+  const cachePart = read + cached ? ` (${Math.round((read / (fresh + read + cached)) * 100)}% cached)` : "";
+  return `[meter] ${s}s into this turn, step ${steps}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cachePart}, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
 /** Recent user asks extracted directly from pi's session messages (no shadow log needed). */

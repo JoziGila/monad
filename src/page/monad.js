@@ -2,6 +2,7 @@
 // It never decides what to show. That is the agent's job.
 
 import { Idiomorph } from "/vendor/idiomorph.js";
+import { VOID, tagEnd } from "/page/html.js";
 import { createZoom, ZOOMABLE } from "/page/zoom.js";
 import { createReporter, overflow } from "/page/report.js";
 
@@ -9,9 +10,12 @@ const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
 const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status"), thoughtEl = $("#thought");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
+// theme.css's curve (a module runs only once the stylesheets before it have loaded); a theme
+// without one gets CSS's own default, as the stylesheets do
+const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim() || "ease";
+const motion = { duration: 420, easing: ease };
 
-let ws, backoff = 400, version = 0, activeFile = "home.html", state = "offline";
+let ws, backoff = 400, version = 0, state = "offline";
 const problems = [];
 
 // ---------------------------------------------------------------- wire
@@ -28,8 +32,7 @@ function receive(msg) {
   switch (msg.type) {
     case "view": streams.delete(msg.stream); return inOrder(async () => { await prepaint(msg.html); render(msg.html, msg); });
     case "stream": return streamed(msg);
-    case "change": return fire("change", msg.path);
-    case "css": return refreshWorldCss();
+    case "change": return changed(msg.path);
     case "state": return presence(msg.state, msg.since, msg.wake);
     case "said": return say(msg.text, "you");
     case "notice": return say(msg.text, msg.level);
@@ -45,6 +48,8 @@ function receive(msg) {
 let chain = Promise.resolve();
 const inOrder = (fn) => (chain = chain.then(fn).catch((e) => problems.push(`error: ${e.message}`)));
 
+// Tailwind compiles a class only once it sees it: show it the new classes first and wait for its
+// styles, so new markup never paints unstyled.
 const known = new Set();
 function prepaint(html) {
   const fresh = new Set();
@@ -64,8 +69,8 @@ function prepaint(html) {
 }
 
 let live = "";
-function render(html, { v, file, look = false, checkControls = false } = {}) {
-  if (v >= 0) { live = html; if (file) activeFile = file; }
+function render(html, { v, look = false, checkControls = false } = {}) {
+  if (v >= 0) live = html;
   const before = measure();
   enter(morph(html));
   glide(before);
@@ -76,7 +81,6 @@ function render(html, { v, file, look = false, checkControls = false } = {}) {
   version = v;
   for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
   runScripts();
-  fire("view", { v, file: activeFile });
   reporter.settle(v, { look, checkControls });
 }
 
@@ -116,7 +120,6 @@ function clear(into) {
   if (reduced || !stage.hasChildNodes()) return stage.replaceChildren();
   const ghost = document.createElement("div");
   ghost.id = "ghost";
-  ghost.className = stage.className;
   ghost.append(...stage.childNodes);
   for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id");
   stage.before(ghost);
@@ -124,7 +127,6 @@ function clear(into) {
   setTimeout(() => ghost.remove(), 1000);
 }
 
-const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 const ATOM = /^(p|h[1-6]|li|dt|dd|td|th|caption|figcaption|legend|label|button|a|span|strong|em|b|i|u|s|q|small|mark|abbr|sub|sup|kbd|code|pre|blockquote|time|output|summary|option|select|textarea|svg|math|canvas|video|audio|picture|script|style|template)$|-/;
 const RAW = new Set(["script", "style", "textarea", "template"]);
 
@@ -156,17 +158,6 @@ function whole(text) {
   return text.slice(0, cut);
 }
 
-function tagEnd(s, from) {
-  let q = null;
-  for (let i = from + 1; i < s.length; i++) {
-    const c = s[i];
-    if (q) { if (c === q) q = null; }
-    else if (c === '"' || c === "'") q = c;
-    else if (c === ">") return i;
-  }
-  return -1;
-}
-
 // ---------------------------------------------------------------- motion
 
 const FADE = [{ opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0)" }];
@@ -177,8 +168,8 @@ function enter(nodes) {
   const fresh = new Set(nodes);
   for (const n of nodes) {
     if (fresh.has(n.parentElement) || !n.animate || RAW.has(n.localName) || !n.isConnected) continue;
-    n.animate(FADE, { duration: 420, easing: ease });
-    n.animate(RISE, { duration: 420, easing: ease, composite: "add" });
+    n.animate(FADE, motion);
+    n.animate(RISE, { ...motion, composite: "add" });
   }
 }
 
@@ -201,7 +192,7 @@ function glide(before) {
     }
     if (Math.abs(dx) < 2 && Math.abs(dy) < 2) continue;
     el._glide?.cancel();
-    el._glide = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: ease, composite: "add" });
+    el._glide = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { ...motion, composite: "add" });
   }
 }
 
@@ -282,7 +273,7 @@ function runScripts() {
   }
 }
 
-// ---------------------------------------------------------------- components & world CSS
+// ---------------------------------------------------------------- components
 
 const loading = new Set();
 function autoload(root = stage) {
@@ -290,22 +281,20 @@ function autoload(root = stage) {
     const tag = el.localName;
     if (!tag.startsWith("m-") || loading.has(tag) || customElements.get(tag)) continue;
     loading.add(tag);
-    import(`/components/${tag}.js`).catch(() => {
+    import(`/ui/components/${tag}/${tag}.js`).catch(() => {
+      loading.delete(tag);   // nothing will define it, so nothing should wait for it
       problems.push(`<${tag}> is not a component. Check ui/components/ or write ui/components/${tag}/${tag}.js.`);
-      reporter.report();
     });
   }
 }
-const ready = () => Promise.all([...loading].map((t) => customElements.whenDefined(t).catch(() => {})));
 
-function refreshWorldCss() {
-  let link = document.querySelector("link[data-ui-theme]");
-  if (!link) {
-    link = Object.assign(document.createElement("link"), { rel: "stylesheet" });
-    link.dataset.uiTheme = "";
-    document.head.append(link);
-  }
-  link.href = `/ui/theme.css?t=${Date.now()}`;
+// Fonts, components still loading and the images under root, for at most ms, then two frames so
+// layout has settled.
+async function loaded(root, ms) {
+  const images = [...root.querySelectorAll("img")].map((i) => i.decode().catch(() => {}));
+  const components = [...loading].map((t) => customElements.whenDefined(t).catch(() => {}));
+  await Promise.race([Promise.all([document.fonts.ready, ...components, ...images]), new Promise((r) => setTimeout(r, ms))]);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 }
 
 // ---------------------------------------------------------------- proof
@@ -313,43 +302,44 @@ function refreshWorldCss() {
 // Before a screen is shown, it is laid out here, unseen, on a stage of the same size: if it
 // doesn't fit, it never reaches them, and the agent hears what to fix.
 async function proof({ id, html }) {
-  let found = [];
-  const layer = document.createElement("main");
-  layer.id = "proof";
-  layer.setAttribute("aria-hidden", "true");
+  const layer = Object.assign(document.createElement("main"), { id: "proof" });
   try {
     await prepaint(html);
     layer.append(prepare(html));
     document.body.append(layer);
     autoload(layer);
-    const images = [...layer.querySelectorAll("img")].map((i) => i.decode().catch(() => {}));
-    await Promise.race([Promise.all([document.fonts.ready, ready(), ...images]), new Promise((r) => setTimeout(r, 1500))]);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    found = overflow(layer);
-  } catch { found = []; }
-  layer.remove();
-  send({ type: "answer", id, answer: found.map(String) });
+    await loaded(layer, 1500);
+    send({ type: "answer", id, answer: overflow(layer) });
+  } finally {
+    layer.remove();
+  }
 }
 
 // ---------------------------------------------------------------- zoom & reporter
 
-const zoom = createZoom({ zoomLayer, input, send, getState: () => state, getVersion: () => version, reduced, ease });
-const reporter = createReporter({ stage, problems, send, ready, getVersion: () => version, reduced });
+const zoom = createZoom({ zoomLayer, event, placeholder, reduced, ease });
+const reporter = createReporter({ stage, problems, send, loaded, getVersion: () => version, reduced });
 
 // ---------------------------------------------------------------- events
 
-function emit(el, values, busy = el) {
-  const label = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
-  const deliver = el.dataset.deliver === "later" ? "later" : "now";
-  send({ type: "event", action: el.dataset.action, target: el.dataset.target || el.id || undefined, label: label || undefined, values, deliver, v: version });
-  if (deliver === "now") { busy?.setAttribute("aria-busy", "true"); if (!el.dataset.action.startsWith("monad.")) presence("working"); }
+// Every event has this shape: a tap, a form or a change wakes the agent now; an opened card waits
+// for the next thing they say.
+function event(action, { target, label, values = {} }, deliver = "now") {
+  send({ type: "event", action, target, label, values, deliver, v: version });
 }
 
-const PLUMBING = new Set(["action", "target", "deliver", "variant", "size", "side", "align", "tooltip", "zoom", "changed", "state", "orientation"]);
+function emit(el, values, busy = el) {
+  const label = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  event(el.dataset.action, { target: el.dataset.target || el.id || undefined, label: label || undefined, values });
+  busy?.setAttribute("aria-busy", "true");
+  if (!el.dataset.action.startsWith("monad.")) presence("working");
+}
+
+const PLUMBING = new Set(["action", "target", "variant", "size", "side", "align", "tooltip", "zoom", "state", "orientation"]);
 function valuesOf(el) {
   const out = {};
   for (const [k, v] of Object.entries(el.dataset)) if (!PLUMBING.has(k)) out[k] = v;
-  if (el.value !== undefined && el.value !== "" && !(el instanceof HTMLButtonElement && !el.hasAttribute("value"))) out.value = el.value;
+  if (typeof el.value === "string" && el.value) out.value = el.value;
   return out;
 }
 
@@ -363,7 +353,7 @@ function listen(root) {
       e.preventDefault();
       return emit(el, valuesOf(el));
     }
-    if (e.target.closest("a, button, input, select, textarea, label, summary, details, m-table th")) return;
+    if (e.target.closest("a, button, input, select, textarea, label, summary, details")) return;
     const z = e.target.closest(ZOOMABLE);
     if (root === stage && z && stage.contains(z)) zoom.open(z);
   });
@@ -412,13 +402,12 @@ addEventListener("resize", () => {
 let since = 0, clockIv, captionTimer;
 
 function presence(next, at, wake) {
-  if (next !== state) queueMicrotask(() => fire("state", next));
   if (next === "working" && state !== "working") thoughtEl.hidden = true;
   state = next;
   if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
   $("#composer").toggleAttribute("data-working", next === "working");
-  input.placeholder = next === "working" ? "Add to that, or press Esc to stop" : next === "offline" ? "Reconnecting…" : "Say something";
+  placeholder();
   clearInterval(clockIv);
   statusEl.removeAttribute("data-on"); statusEl.title = "";
   if (next === "working") clockIv = setInterval(tick, 1000);
@@ -431,6 +420,12 @@ function presence(next, at, wake) {
     for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
     if (caption.dataset.kind === "you") fadeCaption(2500);
   }
+}
+
+function placeholder() {
+  input.placeholder = zoom.current ? "Ask about this"
+    : state === "working" ? "Add to that, or press Esc to stop"
+    : state === "offline" ? "Reconnecting…" : "Say something";
 }
 
 function tick() {
@@ -450,7 +445,7 @@ function say(text, kind = "you") {
 const hm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function fadeCaption(ms) { clearTimeout(captionTimer); captionTimer = setTimeout(() => caption.removeAttribute("data-on"), ms); }
 
-function grow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 110) + "px"; }
+function grow() { input.style.height = "auto"; input.style.height = input.scrollHeight + "px"; }
 
 $("#composer").addEventListener("submit", (e) => { e.preventDefault(); speak(); });
 input.addEventListener("input", () => {
@@ -461,11 +456,6 @@ input.addEventListener("input", () => {
 input.addEventListener("blur", () => { if (state === "idle") orb.dataset.state = "idle"; });
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); speak(); }
-  if (e.key === "Escape") {
-    if (zoom.current && !input.value) { zoom.close(); return; }
-    if (input.value) { input.value = ""; grow(); orb.dataset.state = state; }
-    else if (state === "working") send({ type: "stop" });
-  }
 });
 
 function speak() {
@@ -474,7 +464,7 @@ function speak() {
   send({ type: "say", text, about: zoom.current?.about });
   say(text, "you");
   input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
-  presence("working", state === "working" ? since : Date.now());
+  presence("working");
 }
 
 // History scrubbing (Alt+← / Alt+→)
@@ -487,7 +477,7 @@ function scrubbed(msg) {
 }
 
 // Inner voice (Alt+T)
-let thoughtsOn = new URLSearchParams(location.search).has("thoughts") || localStorage.getItem("monad.thoughts") === "1";
+let thoughtsOn = localStorage.getItem("monad.thoughts") === "1";
 let thoughtTimer;
 function thought(text) {
   if (!thoughtsOn) return;
@@ -511,8 +501,14 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     return send({ type: "scrub", step: e.key === "ArrowLeft" ? -1 : 1 });
   }
-  if (e.key === "Escape" && past) return send({ type: "scrub", step: 1e9 });
-  if (e.key === "Escape" && zoom.current && document.activeElement !== input) { zoom.close(); return; }
+  if (e.key === "Escape") {   // one step back: their draft, an open card, the past, then the turn itself
+    const typing = document.activeElement === input;
+    if (typing && input.value) { input.value = ""; grow(); orb.dataset.state = state; }
+    else if (zoom.current) zoom.close();
+    else if (past) send({ type: "scrub", step: 1e9 });
+    else if (typing && state === "working") send({ type: "stop" });
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
   const t = document.activeElement;
   if (t === input || t?.matches?.("input, textarea, select, [contenteditable]")) return;
@@ -520,21 +516,13 @@ addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------- SDK
-//   monad.send("pick", { id: 3 })                 wakes the agent now
-//   monad.send("seen", { id: 3 }, "later")        quiet context for the next turn
-//   monad.on("change" | "view" | "state", fn)     subscribe (change fires with "/ui/foo.json")
-//   monad.state, monad.version, monad.file
-const listeners = { change: new Set(), view: new Set(), state: new Set() };
-const fire = (kind, value) => { for (const fn of listeners[kind]) try { fn(value); } catch (e) { problems.push(`error in monad.on("${kind}"): ${e.message}`); } };
+//   monad.on("change", fn)     fn("/ui/stats.json") the moment that file changes
+const listeners = new Set();
+function changed(path) {
+  for (const fn of listeners) try { fn(path); } catch (e) { problems.push(`error in monad.on("change"): ${e.message}`); }
+}
 window.monad = Object.freeze({
-  send(action, values = {}, deliver = "now") {
-    send({ type: "event", action: String(action), values, deliver: deliver === "later" ? "later" : "now", v: version });
-    if (deliver !== "later") presence("working");
-  },
-  on(kind, fn) { listeners[kind]?.add(fn); return () => listeners[kind]?.delete(fn); },
-  get state() { return state; },
-  get version() { return version; },
-  get file() { return activeFile; },
+  on(kind, fn) { if (kind === "change") listeners.add(fn); return () => listeners.delete(fn); },
 });
 
 connect();

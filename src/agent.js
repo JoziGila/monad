@@ -11,45 +11,27 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, resolveScreenFile, sizeClass } from "./screen.js";
+import { BRIDGE_PROVIDER, OPUS } from "./auth.js";
 import {
   clock, exchangesSince, meterLine, projectContext,
   recentAsks, shouldRebase, storyLines,
 } from "./context.js";
 
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
-const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
+const PREFIX = "mcp__custom-tools__";
 const MAX_WAKE = 24 * 60;  // minutes
-const MAKE_FIT = "Make it fit: condense, rearrange, or put depth behind a tap (data-zoom, details, a popover), then present again.";
+const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
 export async function createAgent({
-  world, screen, src, model: modelSpec, thinking, modelRuntime, extensions = [],
-  onState, onNotice, onThought = () => {}, onNeedsAuth = () => {},
+  world, screen, src, model: modelSpec, thinking, modelRuntime, extensions, crash,
+  onState, onNotice, onThought, onNeedsAuth,
 }) {
-  const prompt = () => read(join(src, "prompt.md"));
-
-  // skills live inside world/ui/ (components + shadcn guide); cached while warm so prompt prefix stays stable
-  let cachedSkills = null;
-  const loadSkills = () => {
-    const dir = world.path("ui");
-    if (!existsSync(dir)) return "";
-    const found = loadSkillsFromDir({ dir, source: "world" }).skills;
-    return formatSkillsForPrompt(found, "read").trim();
-  };
-
   let lastMind;
   let lastCallAt = 0;
   let lastContext = 0;
   let rebaseAt = 0;
   let rebaseSnapshot = "";
   let mcpTrouble = "";
-
-  const hearMcp = (ctx) => {
-    ctx.ui.notify = (text, level) => {
-      if (!/^MCP servers need attention/.test(text)) return;
-      mcpTrouble = text.replace(/\nRun \/mcp to fix\.$/, "");
-      onNotice({ level: level === "error" ? "error" : "info", text: mcpTrouble });
-    };
-  };
 
   const buildSnapshot = () => {
     const pages = world.pages();
@@ -63,7 +45,7 @@ export async function createAgent({
   };
 
   const now = (rebased) => {
-    const { width, height, scheme = "dark" } = screen.viewport;
+    const { width, height, scheme } = screen.viewport;
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const pages = world.pages();
@@ -71,9 +53,9 @@ export async function createAgent({
       `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}) on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.` +
       (pages.length > 1 ? ` Other pages in ui/: ${pages.filter((p) => p !== screen.file).join(", ")}.` : ""),
     ];
-    const crash = world.takeCrash();
     if (crash) {
       lines.push(`Note: promoted version ${crash.sha} crashed (code ${crash.code ?? crash.signal}) and rolled back to ${crash.back}.`);
+      crash = null;
     }
     if (mcpTrouble) {
       lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; say so on the screen and leave their figures off.`);
@@ -101,26 +83,30 @@ export async function createAgent({
   };
 
   let cycle = freshCycle();
-  const meter = () => meterLine(cycle, session?.model?.contextWindow);
-  const bridged = () => session?.model?.provider === BRIDGED;
+  const meter = () => meterLine(cycle, session.model?.contextWindow);
+  const bridged = () => session.model?.provider === BRIDGE_PROVIDER;
   const toolName = (name) => (bridged() ? PREFIX + name : name);
 
   // world/bin/ and src/bin/ on PATH; Monad's node_modules on NODE_PATH for Playwright scripts
-  for (const bin of [join(src, "bin"), world.path("bin")]) {
-    if (!(process.env.PATH || "").split(delimiter).includes(bin)) {
-      process.env.PATH = [bin, process.env.PATH].filter(Boolean).join(delimiter);
-    }
-  }
-  const modules = join(src, "..", "node_modules");
-  if (!(process.env.NODE_PATH || "").split(delimiter).includes(modules)) {
-    process.env.NODE_PATH = [modules, process.env.NODE_PATH].filter(Boolean).join(delimiter);
-  }
+  const prepend = (key, dir) => {
+    const was = process.env[key];
+    if (!(was || "").split(delimiter).includes(dir)) process.env[key] = was ? dir + delimiter + was : dir;
+  };
+  prepend("PATH", join(src, "bin"));
+  prepend("PATH", world.path("bin"));
+  prepend("NODE_PATH", join(src, "..", "node_modules"));
 
   let session;
   let wake = null, wakeTimer = null;
 
   const extension = (pi) => {
-    pi.on("session_start", (_e, ctx) => hearMcp(ctx));
+    pi.on("session_start", (_e, ctx) => {
+      ctx.ui.notify = (text) => {
+        if (!/^MCP servers need attention/.test(text)) return;
+        mcpTrouble = text.replace(/\nRun \/mcp to fix\.$/, "");
+        onNotice({ level: "info", text: mcpTrouble });
+      };
+    });
 
     pi.on("before_agent_start", (e) => {
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
@@ -133,13 +119,13 @@ export async function createAgent({
       if (cold && messages.length > rebaseAt) {
         rebaseAt = messages.length;
         rebaseSnapshot = buildSnapshot();
-        cachedSkills = null;          // safe to refresh skills when cache is cold
       }
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
         sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       }
-      sections.skills = (cachedSkills ??= loadSkills());
+      // the pieces in world/ui/ are skills; pi appends a section patch only when they change
+      sections.skills = formatSkillsForPrompt(loadSkillsFromDir({ dir: world.path("ui"), source: "world" }).skills, "read").trim();
       return { message: { customType: "monad_now", content: now(cold), display: false } };
     });
 
@@ -163,23 +149,15 @@ export async function createAgent({
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(id, params) {
-        const t0 = Date.now();
         const target = params.file ? resolveScreenFile(params.file) : screen.file;
-        if (!target) {
-          screen.settleStream(id);
-          throw new Error(`Invalid screen file "${params.file}". Use a relative filename inside ui/ (e.g. "home.html").`);
-        }
+        if (!target) throw new Error(`Invalid screen file "${params.file}". Use a relative filename inside ui/ (e.g. "home.html").`);
         const fullPath = world.path("ui", target);
         if (typeof params.html === "string") {
           const at = params.at?.replace(/^#/, "");
           if (at) {
-            if (!existsSync(fullPath)) {
-              screen.settleStream(id);
-              throw new Error(`ui/${target} does not exist yet; present the whole page first.`);
-            }
+            if (!existsSync(fullPath)) throw new Error(`ui/${target} does not exist yet; present the whole page first.`);
             const next = fillById(readFileSync(fullPath, "utf8"), at, params.html);
             if (next === null) {
-              screen.settleStream(id);
               throw new Error(`There is no element with id="${at}" in ui/${target}; nothing changed. Present the whole page, or pick an id from ui/${target}.`);
             }
             writeFileSync(fullPath, next);
@@ -188,7 +166,6 @@ export async function createAgent({
             writeFileSync(fullPath, params.html);
           }
         } else if (!existsSync(fullPath)) {
-          screen.settleStream(id);
           throw new Error(`ui/${target} does not exist. Pass html or create ui/${target} first.`);
         }
 
@@ -197,32 +174,28 @@ export async function createAgent({
         if (unfit.length) {
           screen.settleStream(id);           // anything already streamed is taken back
           const { width, height } = screen.viewport;
-          cycle.presentS += (Date.now() - t0) / 1000;
           return { content: [{ type: "text", text: [
             `Not shown: ui/${target} doesn't fit their ${sizeClass(screen.viewport)} (${width}×${height} stage), and the stage never scrolls. They still see ui/${screen.file} (v${screen.version}).`,
             ...unfit,
             MAKE_FIT,
-          ].join("\n") }], details: { shown: false, file: target, problems: unfit } };
+          ].join("\n") }] };
         }
 
         const whole = !params.at || typeof params.html !== "string";
-        const wantLook = whole && Boolean(session?.model?.input?.includes("image"));
+        const wantLook = whole && Boolean(session.model?.input?.includes("image"));
         cycle.presented = true;
-        cycle.presents += 1;
-        const report = await screen.present({ stream: id, file: target, look: wantLook, checkControls: !params.at });
+        const report = await screen.present({ stream: id, file: target, look: wantLook, checkControls: whole });
         const v = report.v;
         const cut = report.problems.filter((p) => p.startsWith("cut off"));
         cycle.cut = cut.length ? v : null;
         // only commit clean, fitting screens so Alt-arrow history stays crisp
-        const commit = !cut.length ? (world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`) ?? world.head()) : null;
-        if (commit) pi.appendEntry("monad_screen", { v, file: target, commit });
+        if (!cut.length) world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`);
 
-        const minutes = Number(params.wake_in_minutes);
-        if (minutes > 0) {
-          setWake({ at: Date.now() + Math.min(minutes, MAX_WAKE) * 60_000, why: String(params.why || "").slice(0, 300) });
+        if (params.wake_in_minutes) {
+          setWake({ at: Date.now() + params.wake_in_minutes * 60_000, why: String(params.why || "").slice(0, 300) });
         }
 
-        const { width, height, scheme = "dark" } = screen.viewport;
+        const { width, height, scheme } = screen.viewport;
         const seen = `ui/${target} (v${v}) on a ${sizeClass(screen.viewport)} (${width}×${height} stage, ${scheme})`;
         const lines = [report.unseen
           ? `${seen} is up, but Monad isn't open right now; they'll see it when they come back.`
@@ -232,16 +205,15 @@ export async function createAgent({
         lines.push(...report.problems);
         if (cut.length) lines.push(MAKE_FIT);
         else if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
-        if (minutes > 0) lines.push(`You'll be woken at ${clock(wake.at)}.`);
+        if (params.wake_in_minutes) lines.push(`You'll be woken at ${clock(wake.at)}.`);
 
         const shot = report.image;
-        cycle.presentS += (Date.now() - t0) / 1000;
         return {
           content: [
             { type: "text", text: lines.join("\n") },
             ...(shot ? [{ type: "image", data: shot.slice(shot.indexOf(",") + 1), mimeType: "image/jpeg" }] : []),
           ],
-          details: { v, file: target, commit, problems: report.problems },
+          details: { v, file: target },
         };
       },
     });
@@ -270,9 +242,8 @@ export async function createAgent({
       const m = e.message;
       if (m.role !== "assistant") return;
       lastCallAt = Date.now();
-      cycle.steps.push(Math.round((m.durationMs ?? 0) / 100) / 10);
+      cycle.steps += 1;
       cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
-      cycle.tools += cycle.waiting;
       const u = m.usage;
       if (u) {
         cycle.cost += u.cost?.total || 0;
@@ -301,7 +272,8 @@ export async function createAgent({
       const content = !cycle.presented
         ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
         : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
-      if (!(cycle.nudged = !!content)) return;
+      if (!content) return;
+      cycle.nudged = true;
       return {
         entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }],
         continue: true,
@@ -331,7 +303,7 @@ export async function createAgent({
   const loader = new DefaultResourceLoader({
     cwd: world.dir, agentDir,
     noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    systemPromptOverride: () => prompt(),
+    systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
     appendSystemPromptOverride: () => [],
     extensionFactories: [extension, createMcpExtension(), createCodemodeExtension()],
   });
@@ -345,17 +317,17 @@ export async function createAgent({
     tools: ["+present"],
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".state", "sessions")),
   }));
-  await session.bindExtensions?.({});
+  await session.bindExtensions({});
 
   if (modelSpec) {
     const [provider, ...rest] = modelSpec.split("/");
     const model = runtime.getModel(provider, rest.join("/"));
-    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/claude-opus-5-5.`);
+    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
     await session.setModel(model);
   }
 
   // link pi's full transcript into world/log/session.jsonl
-  const sessionFile = session.sessionManager?.getSessionFile?.();
+  const sessionFile = session.sessionManager.getSessionFile();
   if (sessionFile) {
     const link = world.path("log", "session.jsonl");
     try { rmSync(link, { force: true }); symlinkSync(sessionFile, link); } catch {}
@@ -363,8 +335,11 @@ export async function createAgent({
 
   session.subscribe((e) => {
     if (e.type !== "agent_start") return;
-    cycle.started ||= Date.now();
-    if (wake && wake.at > Date.now() + 1000) setWake(null);
+    // a new run supersedes a pending wake; a nudge or queued steer starts the same run again
+    if (!cycle.started) {
+      cycle.started = Date.now();
+      if (wake) setWake(null);
+    }
     onState("working");
   });
 
@@ -387,7 +362,7 @@ export async function createAgent({
     cycle.trigger ||= `wake: ${w.why || "check in"}`;
     onState("working");
     run(session.sendCustomMessage(
-      { customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, display: true, details: w },
+      { customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, display: true },
       { deliverAs: "steer", triggerTurn: true },
     ));
   }
@@ -421,7 +396,7 @@ export async function createAgent({
         Object.entries({ action, target, label, values }).filter(([, v]) => v !== undefined && !(typeof v === "object" && !Object.keys(v).length)),
       ));
       const message = { customType: "ui_event", content: `ui_event ${body}`, display: true, details: ev };
-      if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));
+      if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));   // context for the next turn, e.g. a card they opened
       cycle.trigger ||= `tap: ${label || action}`;
       onState("working");
       return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
@@ -435,13 +410,10 @@ export async function createAgent({
     },
 
     get wake() { return wake; },
-    wakeNow() { fireWake(); },
-    /** Force a cold-boundary rebase on the next turn (useful for tests). */
-    forceRebase() { lastCallAt = 1; },
     stop() { return session.abort(); },
     async dispose() {
       clearTimeout(wakeTimer);
-      await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
       session.dispose();
     },
   };
@@ -450,8 +422,8 @@ export async function createAgent({
 function freshCycle() {
   return {
     presented: false, nudged: false, cut: null, trigger: "",
-    started: 0, steps: [], presents: 0, presentS: 0, tools: 0,
-    cost: 0, context: 0, wrote: 0, fresh: 0, read: 0, cached: 0, waiting: 0,
+    started: 0, steps: 0, waiting: 0,
+    cost: 0, context: 0, wrote: 0, fresh: 0, read: 0, cached: 0,
   };
 }
 

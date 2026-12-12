@@ -4,9 +4,6 @@
   "description": "A chatless agent. You talk. It keeps a living screen.",
   "type": "module",
   "license": "MIT",
-  "bin": {
-    "monad": "src/monad.js"
-  },
   "scripts": {
     "start": "node src/boot.js",
     "test": "node --test --test-timeout=300000 test/*.test.js checks/*.test.js"
@@ -22,6 +19,7 @@
     "geist": "^1.10.0",
     "idiomorph": "^0.8.0",
     "modern-screenshot": "^4.7.0",
+    "typebox": "^1.3.27",
     "ws": "^8.18.0"
   },
   "optionalDependencies": {

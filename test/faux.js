@@ -19,13 +19,7 @@ export async function fauxRuntime({ tokensPerSecond = 4000 } = {}) {
 
 /** The last user-ish message the model can see: a typed message or a ui_event. */
 export function lastInput(context) {
-  for (let i = context.messages.length - 1; i >= 0; i--) {
-    const m = context.messages[i];
-    if (m.role === "custom" && m.details?.deliver === "later") continue;   // passive context
-    if (m.role === "user" || m.role === "custom") {
-      const c = typeof m.content === "string" ? m.content : m.content.map((x) => x.text || "").join("");
-      return c;
-    }
-  }
-  return "";
+  const m = context.messages.findLast((m) => (m.role === "user" || m.role === "custom") && m.details?.deliver !== "later");
+  if (!m) return "";
+  return typeof m.content === "string" ? m.content : m.content.map((x) => x.text || "").join("");
 }

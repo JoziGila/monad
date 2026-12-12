@@ -1,6 +1,6 @@
 ---
 name: m-timer
-description: <m-timer> A countdown ring that can tap you when it ends. Optional; read before using it.
+description: <m-timer> A countdown ring that can tap you when it ends.
 ---
 
 # m-timer

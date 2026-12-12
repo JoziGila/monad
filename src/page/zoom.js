@@ -4,8 +4,7 @@
 export const ZOOMABLE = "[data-zoom], :has(> .detail)";
 
 const titleOf = (el) =>
-  (el.querySelector("h1, h2, h3, h4, strong, [label]")?.getAttribute?.("label") ||
-    el.querySelector("h1, h2, h3, h4, strong")?.textContent ||
+  (el.querySelector("h1, h2, h3, h4, strong")?.textContent ||
     el.getAttribute("aria-label") ||
     el.textContent ||
     "").trim().replace(/\s+/g, " ").slice(0, 60);
@@ -21,7 +20,7 @@ function morphFrames(small, big, el) {
   ];
 }
 
-export function createZoom({ zoomLayer, input, send, getState, getVersion, reduced, ease }) {
+export function createZoom({ zoomLayer, event, placeholder, reduced, ease }) {
   let zoomed = null;
 
   function open(src) {
@@ -31,7 +30,6 @@ export function createZoom({ zoomLayer, input, send, getState, getVersion, reduc
     clone.removeAttribute("id");
     clone.removeAttribute("style");
     clone.classList.add("zoomed");
-    clone.style.position = "relative";
     const closeBtn = Object.assign(document.createElement("button"), { className: "m-close", textContent: "×", ariaLabel: "Close" });
     closeBtn.addEventListener("click", () => close());
     clone.prepend(closeBtn);
@@ -43,8 +41,8 @@ export function createZoom({ zoomLayer, input, send, getState, getVersion, reduc
     if (!reduced) {
       clone.animate(morphFrames(from, clone.getBoundingClientRect(), clone), { duration: 440, easing: ease });
     }
-    send({ type: "event", action: "zoom", target: zoomed.about.id, label: zoomed.about.label, values: {}, deliver: "later", v: getVersion() });
-    input.placeholder = "Ask about this";
+    event("zoom", { target: zoomed.about.id, label: zoomed.about.label }, "later");
+    placeholder();
   }
 
   function close(instant = false) {
@@ -52,7 +50,7 @@ export function createZoom({ zoomLayer, input, send, getState, getVersion, reduc
     const { src, clone } = zoomed;
     zoomed = null;
     const done = () => { zoomLayer.hidden = true; zoomLayer.replaceChildren(); src.removeAttribute("data-zoom-source"); };
-    input.placeholder = getState() === "working" ? "Add to that, or press Esc to stop" : "Say something";
+    placeholder();
     if (instant || reduced || !src.isConnected) return done();
     zoomLayer.setAttribute("data-closing", "");
     clone.animate(morphFrames(src.getBoundingClientRect(), clone.getBoundingClientRect(), clone).reverse(), { duration: 300, easing: ease, fill: "forwards" }).finished.then(done);

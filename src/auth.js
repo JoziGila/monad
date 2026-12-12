@@ -7,9 +7,8 @@ import { dirname } from "node:path";
 
 const require = createRequire(import.meta.url);
 const SDK = "@anthropic-ai/claude-agent-sdk";
-
-// Enable fine-grained tool streaming so Claude Code streams present's HTML while writing.
-process.env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING ??= "1";
+export const BRIDGE_PROVIDER = "claude-bridge";
+export const OPUS = "claude-opus-5-5";
 
 /** The bridge package folder (a pi package), or null when not installed. */
 export function bridgePath() {
@@ -79,14 +78,14 @@ function claudeLogin({ notify, prompt, signal }) {
 }
 
 const CLAUDE = claudeAvailable()
-  ? { provider: "claude-bridge", type: "claude-code", title: "Claude Pro or Max", note: "Sign in with Claude · uses your plan, through Claude Code", model: "claude-opus-5-5" }
-  : { provider: "anthropic", type: "oauth", title: "Claude Pro or Max", note: "Sign in with Claude · counts as extra usage", model: "claude-opus-5-5" };
+  ? { provider: BRIDGE_PROVIDER, type: "claude-code", title: "Claude Pro or Max", note: "Sign in with Claude · uses your plan, through Claude Code", model: OPUS }
+  : { provider: "anthropic", type: "oauth", title: "Claude Pro or Max", note: "Sign in with Claude · counts as extra usage", model: OPUS };
 const FEATURED = [
   { provider: "google-ai-ultra", type: "oauth", title: "Google AI Ultra", note: "Sign in with Google · Gemini 4", model: "gemini-4-hydrogen" },
   CLAUDE,
   { provider: "openai", type: "oauth", title: "ChatGPT", note: "Sign in with your ChatGPT plan", model: "gpt-6.2-sol" },
 ];
-const PREFERRED = { ...Object.fromEntries(FEATURED.map((f) => [f.provider, f.model])), anthropic: "claude-opus-5-5" };
+const PREFERRED = { ...Object.fromEntries(FEATURED.map((f) => [f.provider, f.model])), anthropic: OPUS };
 const FIRST = ["anthropic", "google", "openai", "openrouter"];
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -180,11 +179,11 @@ export function createConnect({ runtime, session, show, done }) {
   }
 
   async function login(providerId, type) {
-    const provider = type === "claude-code" ? { id: providerId, name: "Claude" } : runtime.getProviders().find((p) => p.id === providerId);
-    if (!provider) return choose(`Unknown provider ${providerId}.`);
+    const provider = runtime.getProviders().find((p) => p.id === providerId);
+    if (type !== "claude-code" && !provider) return choose(`Unknown provider ${providerId}.`);
     const controller = new AbortController();
     const name = type === "claude-code" ? "Claude, through Claude Code" : type === "oauth" ? provider.auth?.oauth?.name || provider.name : provider.auth?.apiKey?.name || provider.name;
-    flow = { controller, provider: providerId, title: name };
+    flow = { controller, title: name };
     render();
     const interaction = {
       signal: controller.signal,
@@ -222,11 +221,11 @@ export function createConnect({ runtime, session, show, done }) {
   return {
     async ready() {
       if (!session.model) return false;
-      if (session.model.provider === CLAUDE.provider && CLAUDE.type === "claude-code") return (await claudeStatus()).loggedIn === true;
+      if (session.model.provider === BRIDGE_PROVIDER) return (await claudeStatus()).loggedIn === true;
       try { return runtime.hasConfiguredAuth(session.model.provider) || (await runtime.checkAuth(session.model.provider)) !== undefined; }
       catch { return false; }
     },
-    open(message) { flow?.controller.abort(); flow = null; choose(message); },
+    open() { flow?.controller.abort(); flow = null; choose(); },
     event({ action, values = {} }) {
       if (action === "monad.login") return login(values.provider, values.type || "oauth");
       if (action === "monad.pick") return pick(values.kind);

@@ -8,7 +8,7 @@
 // to this machine's own host. Nothing runs until then: no permission prompt, no models.
 
 const RATE = 24_000;           // Monad's speech
-const AHEAD = 0.12;            // seconds in hand before a reply starts, so a busy page leaves no gaps
+const AHEAD = [0.12, 1.5];     // seconds in hand before speech starts: the least, and the most once it has run dry
 const MIC = `registerProcessor("mic", class extends AudioWorkletProcessor {
   constructor() { super(); this.held = new Int16Array(640); this.n = 0; this.at = 0; this.last = 0; }
   process([[x]]) {                          // from the computer's own rate down to 16 kHz
@@ -63,7 +63,7 @@ export function createVoice({ button, send, caption, hint }) {
   const surfaces = [composer, document.getElementById("aura")];
   let phase = "off", run = 0, muted = false, captions = localStorage.getItem("monad.captions") === "1";
   let mic = null, audio = null;        // one audio context for both ways: macOS turns down any sound that isn't the mic's own
-  let out = null, call = null, look = null, reply = 0, pieces = [], drain = 0, gaps = 0, doing = [], thinking = false;
+  let out = null, call = null, look = null, reply = 0, pieces = [], drain = 0, gaps = 0, lead = AHEAD[0], doing = [], thinking = false;
 
   const show = (p) => {
     phase = p;
@@ -135,7 +135,7 @@ export function createVoice({ button, send, caption, hint }) {
   }
   function close(message = "Voice off.") { send({ on: false }); end(message); }
 
-  const ahead = () => { const last = pieces.at(-1); const end = last ? last[0] + last[1] : 0; return end > audio.currentTime ? end : audio.currentTime + AHEAD; };
+  const ahead = () => { const last = pieces.at(-1); const end = last ? last[0] + last[1] : 0; return end > audio.currentTime ? end : audio.currentTime + lead; };
   // Monad's speech: piece after piece, without gaps
   function play(data) {
     if (phase !== "live" || data.byteLength <= 4) return;
@@ -145,7 +145,8 @@ export function createVoice({ button, send, caption, hint }) {
     const piece = audio.createBuffer(1, pcm.length, RATE), x = piece.getChannelData(0);
     for (let i = 0; i < x.length; i++) x[i] = pcm[i] / 32768;
     const node = audio.createBufferSource(), at = ahead(), last = pieces.at(-1);
-    if (last) gaps += Math.max(0, at - last[0] - last[1]);
+    // it ran dry: one longer pause now, and more in hand from here on, rather than a stutter at every piece
+    if (last && at > last[0] + last[1] + 0.001) { gaps += at - last[0] - last[1]; lead = Math.min(AHEAD[1], lead * 2.5); }
     node.buffer = piece; node.connect(out); node.start(at);
     pieces.push([at, piece.duration, node]);
   }
@@ -168,7 +169,7 @@ export function createVoice({ button, send, caption, hint }) {
     if (m.drop) send({ reply: m.drop, played: m.drop === reply ? silence() : 0 });
     if (m.end === reply && pieces.length) {
       const id = reply;
-      drain = setTimeout(() => { if (id === reply) send({ reply: id, played: silence(), gaps: Math.round(gaps * 1000) }); }, 1000 * (ahead() - audio.currentTime) + 30);
+      drain = setTimeout(() => { if (id === reply) send({ reply: id, played: silence(), gaps: Math.round(gaps * 1000) }); if (!gaps) lead = Math.max(AHEAD[0], lead * 0.8); }, 1000 * (ahead() - audio.currentTime) + 30);
     }
   }
 

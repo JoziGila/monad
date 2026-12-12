@@ -2,9 +2,14 @@
 //
 // Pocket TTS (Kyutai, CC-BY-4.0) on onnxruntime. It imitates one short clip, Monad's voice: VCTK
 // speaker 226 (CC-BY-4.0). Text is spoken, never run. Files: ~/.monad/voice/mouth.
+//
+// onnxruntime runs one model at a time per thread. So the thinking (what the next 80 ms should be)
+// and the sounding (turning that into a wave) each have a thread, and work at once.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
 
@@ -52,7 +57,7 @@ function clip(file) {
 export async function createMouth(dir) {
   const open = (f) => ort.InferenceSession.create(join(dir, f), { intraOpNumThreads: 1, interOpNumThreads: 1 });
   const json = (f) => JSON.parse(readFileSync(join(dir, f), "utf8"));
-  const [talk, refine, sound, listen, words] = await Promise.all(["lm_main.int8.onnx", "lm_flow.int8.onnx", "decoder.int8.onnx", "encoder.onnx", "text_conditioner.onnx"].map(open));
+  const [talk, refine, listen, words, sounder] = await Promise.all([...["lm_main.int8.onnx", "lm_flow.int8.onnx", "encoder.onnx", "text_conditioner.onnx"].map(open), createSounder(join(dir, "decoder.int8.onnx"))]);
   const vocab = json("vocab.json"), score = json("token_scores.json");
   const told = async (state, text_embeddings) => carry(await talk.run({ sequence: NO_SOUND, text_embeddings, ...state }));
   const me = clip(join(dir, "voice.wav"));
@@ -65,22 +70,48 @@ export async function createMouth(dir) {
       if (!/[\p{L}\p{N}]/u.test(text)) return;
       const ids = pieces(text, vocab, score);
       const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });
-      let state = await told(voice, embeddings), heard = blank(sound.inputMetadata), last = new Float32Array(32).fill(NaN), ending = Infinity;
+      let state = await told(voice, embeddings), last = new Float32Array(32).fill(NaN), ending = Infinity;
+      // the next piece is thought out while the last one is turned into sound: two cores, twice the pace
+      let before = null;
       for (let i = 0; i < LONGEST && !signal?.aborted; i++) {
         const next = await talk.run({ sequence: floats(last, [1, 1, 32]), text_embeddings: NO_TEXT, ...state });
         state = carry(next);
         if (next.eos_logit.data[0] > -4) ending = Math.min(ending, i + (ids.length < 6 ? 3 : 1));
-        if (i >= ending) return;
+        if (i >= ending) break;
         const x = Float32Array.from({ length: 32 }, () => Math.sqrt(-2 * HEAT * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()));
         for (let s = 0; s < STEPS; s++) {
           const { flow_dir } = await refine.run({ c: next.conditioning, s: floats(Float32Array.of(s / STEPS), [1, 1]), t: floats(Float32Array.of((s + 1) / STEPS), [1, 1]), x: floats(x.slice(), [1, 32]) });
           for (let k = 0; k < 32; k++) x[k] += flow_dir.data[k] / STEPS;
         }
         last = x;
-        const made = await sound.run({ latent: floats(x.slice(), [1, 1, 32]), ...heard });
-        heard = carry(made);
-        yield made.audio_frame.data;
+        const piece = sounder(x, i === 0);
+        piece.catch(() => {});
+        if (i === 0) yield await piece;                  // the first is wanted at once
+        else { if (before) yield await before; before = piece; }
       }
+      if (before && !signal?.aborted) yield await before;
     },
   };
+}
+
+/** The sounding, on a thread of its own: pieces in order, `fresh` on the first of a sentence. */
+async function createSounder(file) {
+  const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { sounder: file } }), asked = [];
+  worker.on("message", (m) => { const { resolve, reject } = asked.shift(); m instanceof Error ? reject(m) : resolve(m); });
+  worker.on("error", (e) => { for (const { reject } of asked.splice(0)) reject(e); });
+  const ask = (m) => new Promise((resolve, reject) => { asked.push({ resolve, reject }); worker.postMessage(m); });
+  await ask({});                          // loaded
+  return (x, fresh) => ask({ x, fresh });
+}
+
+if (!isMainThread && workerData?.sounder) {
+  const model = await ort.InferenceSession.create(workerData.sounder, { intraOpNumThreads: 1, interOpNumThreads: 1 });
+  let memory, line = Promise.resolve();
+  parentPort.on("message", ({ x, fresh }) => { line = line.then(async () => {
+    if (!x) return parentPort.postMessage(null);
+    if (fresh) memory = blank(model.inputMetadata);
+    const made = await model.run({ latent: floats(x, [1, 1, 32]), ...memory });
+    memory = carry(made);
+    parentPort.postMessage(made.audio_frame.data);
+  }).catch((e) => parentPort.postMessage(e)); });
 }

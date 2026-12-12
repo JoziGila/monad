@@ -75,6 +75,17 @@ From the `voice-local` branch, with a computer voice as the speaker:
 - Parakeet took 356 ms per turn on Apple's GPU runtime. Its speed in Node is unknown.
 - Phonon's first sound came after 13 ms, but it runs only through a Python package. Kokoro took 1.3 s.
 
+**Step 1, voices and words, in Node on the same Mac:**
+
+| | Result |
+|---|---|
+| Pocket, streamed by our own loop on `onnxruntime-node`, one thread | first sound **57 ms**, worst 63; makes sound 2.3× faster than it plays; no gaps |
+| Pocket through `sherpa-onnx-node` | 0.8–1.0 s: the library finishes the sentence before handing over any sound |
+| Supertonic 3 through `sherpa-onnx-node` | 0.7 s for one word, 1.7–2.2 s for a sentence: out |
+| Parakeet, int8, two threads | 1 s of speech in 85 ms, 2 s in 142, 4 s in 256, 8 s in 486 |
+| Both packages in one process | they get along |
+| Parakeet hearing Pocket's seven voices | every word right except "Albi", heard as "Alby" or "Albie" |
+
 ## 4. The parts
 
 ### 4.1 Voice: a spawn that stays
@@ -155,8 +166,9 @@ trust. If it fails in step 3, the fallback is that any real words stop the voice
 for await (const pcm of mouth.say(text, { signal })) …
 ```
 
-English, streamed, in Node. **The voice itself isn't chosen:** step 1 measures Pocket, Supertonic
-and Kokoro through `sherpa-onnx-node`, and Albi picks by ear from those that start within 250 ms.
+Pocket TTS (Kyutai, about 200 MB, CC-BY-4.0), English, on this machine. It makes 80 ms of sound at a
+time, and our loop passes each piece on as it is made. A voice is one short clip it imitates; Monad's
+comes from the VCTK dataset (CC-BY-4.0), chosen by Albi, never a real person's without their consent.
 Text goes to the mouth at the first clause, then sentence by sentence.
 
 ### 4.4 Sound runs in its own process
@@ -258,13 +270,13 @@ Monad's side holds only what was actually heard. Then:
 |---|---|---|
 | Pause noticed | 200 ms | setting |
 | Finished? | 30 ms | measured in Python |
-| Words | 100–350 ms | to measure in Node |
+| Words | 85–260 ms | measured in Node, for 1–4 s of speech |
 | First clause from Claude | 680–870 ms | measured, process kept alive |
-| First sound | 15–250 ms | depends on the mouth chosen |
+| First sound | 57 ms | measured in Node |
 | Playing it | about 50 ms | assumption |
-| **Total** | **1.1–1.75 s** | goal: 1.2 s typical |
+| **Total** | **1.1–1.3 s** | goal: 1.2 s typical |
 
-The goal sits at the fast end, so it isn't promised. If needed, one lever comes first: send the words
+That holds only if Claude can be kept alive through pi (open question 1). If needed, one lever comes first: send the words
 to Claude at the first pause, before "finished" is certain. 5.1 already makes that safe. It costs
 extra turns on the plan, so it waits until the log shows it's needed.
 
@@ -327,16 +339,16 @@ host yet), speaking before they finish, "mm-hm" from Monad, phone calls, choosin
 | `host/voice.js` | the conversation: turns, cut-offs, events, tools | 220 |
 | `host/sound.js` | the child process that holds ears and mouth | 60 |
 | `host/ears.js` | local hearing, behind the contract | 200 |
-| `host/mouth.js` | local speaking | 80 |
+| `host/mouth.js` | local speaking | 100 |
 | `page/voice.js` | mic, speakers, island | 200 |
 
 That is about 800 lines in place of 709 today (`host/voice.js` 152, `page/voice.js` 557), and it then
 includes hearing and speaking. A file that outgrows its limit is a sign that something in it is
 doing the model's job.
 
-**New optional packages:** `sherpa-onnx-node` (about 37 MB installed on a Mac) and, for the nod and
-finished models, `onnxruntime-node` (307 MB unpacked, all platforms in one package). The second is
-out of proportion to 13 MB of models; step 1 looks for a lighter way to run them.
+**New optional packages:** `sherpa-onnx-node` (about 37 MB installed on a Mac) and, for the mouth and
+the nod and finished models, `onnxruntime-node` (307 MB unpacked, all platforms in one package). The second is
+large because it carries every platform, and it now earns its place: the mouth runs on it too.
 
 ## 11. Tests
 
@@ -385,10 +397,6 @@ step 4.
    feeds it, and each unfinished pause costs one short Claude turn. Step 1 tries both with Albi's
    real pauses; if it doesn't clearly help, it goes.
 3. **What does an hour of talking take from the plan?** Unmeasured. Step 2 logs it.
-4. **Do `sherpa-onnx-node` and `onnxruntime-node` get along in one process?** Each brings its own
-   copy of the same library. Step 1.
-5. **The mouth's licence.** Pocket's converted files state none, and Supertonic uses OpenRAIL, which
-   has use limits. Checked before Albi picks, not after.
 
 ## Sources
 

@@ -8,7 +8,7 @@
 // to this machine's own host. Nothing runs until then: no permission prompt, no models.
 
 const RATE = 24_000;           // Monad's speech
-const DIP = 0.18;              // how loud it stays while someone makes a sound
+const AHEAD = 0.12;            // seconds in hand before a reply starts, so a busy page leaves no gaps
 const MIC = `registerProcessor("mic", class extends AudioWorkletProcessor {
   constructor() { super(); this.held = new Int16Array(640); this.n = 0; }
   process([[x]]) {
@@ -94,12 +94,15 @@ export function createVoice({ button, send, caption, hint }) {
     show("connecting");
     look = wave(composer.querySelector("#wave"), surfaces, () => ({ waiting: phase === "connecting" || thinking, muted }));
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      const stream = await openMic((name) => caption(`Listening through ${name}, so your headphones keep their full sound.`, "info"));
       if (my !== run) return stream.getTracks().forEach((t) => t.stop());
       mic = stream;
       hearing = new AudioContext({ sampleRate: 16_000 }); speaking = new AudioContext();
-      out = speaking.createGain();
-      call = await loopback(speaking, out);
+      out = speaking.createDynamicsCompressor();             // evens the voice out and brings it up to talking level
+      out.threshold.value = -32; out.knee.value = 12; out.ratio.value = 10; out.attack.value = 0.003; out.release.value = 0.25;
+      const lift = speaking.createGain();
+      lift.gain.value = 2.2; out.connect(lift);              // -16 LUFS, the level of a podcast; its peaks stay under full
+      call = await loopback(speaking, lift);
       const module = URL.createObjectURL(new Blob([MIC], { type: "text/javascript" }));
       await hearing.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
       if (my !== run) return;
@@ -127,14 +130,13 @@ export function createVoice({ button, send, caption, hint }) {
   }
   function close(message = "Voice off.") { send({ on: false }); end(message); }
 
-  const ahead = () => { const last = pieces.at(-1); return Math.max(speaking.currentTime + 0.02, last ? last[0] + last[1] : 0); };
-  const loud = (full) => out?.gain.setTargetAtTime(full ? 1 : DIP, speaking.currentTime, full ? 0.08 : 0.02);
+  const ahead = () => { const last = pieces.at(-1); const end = last ? last[0] + last[1] : 0; return end > speaking.currentTime ? end : speaking.currentTime + AHEAD; };
   // Monad's speech: piece after piece, without gaps
   function play(data) {
     if (phase !== "live" || data.byteLength <= 4) return;
     const id = new DataView(data).getUint32(0, true), pcm = new Int16Array(data, 4);
     if (id < reply) return;
-    if (id > reply) { silence(); reply = id; loud(true); }
+    if (id > reply) { silence(); reply = id; }
     const piece = speaking.createBuffer(1, pcm.length, RATE), x = piece.getChannelData(0);
     for (let i = 0; i < x.length; i++) x[i] = pcm[i] / 32768;
     const node = speaking.createBufferSource(), at = ahead();
@@ -157,7 +159,6 @@ export function createVoice({ button, send, caption, hint }) {
     if (m.doing) { doing = m.doing; thinking = m.thinking; hint(); }
     if (m.words && captions) caption(m.words, "heard");
     if (m.says && captions) setTimeout(() => phase === "live" && m.reply >= reply && caption(m.says, "said"), m.reply > reply ? 0 : 1000 * (ahead() - speaking.currentTime));
-    if (typeof m.quiet === "boolean") loud(!m.quiet);
     if (m.drop) send({ reply: m.drop, played: m.drop === reply ? silence() : 0 });
     if (m.end === reply && pieces.length) {
       const id = reply;
@@ -176,6 +177,27 @@ export function createVoice({ button, send, caption, hint }) {
   });
   addEventListener("pagehide", () => phase !== "off" && close(null));
   return { play, receive, left: () => end("Voice disconnected.", "error"), get line() { return lineOf({ phase, muted, doing }); } };
+}
+
+/** Of these microphones, the one to use instead of a Bluetooth one, if the computer has its own. */
+export function betterMic(devices, current) {
+  const wireless = /airpods|buds|beats|bluetooth|hands-?free|headset|headphones/i, own = /built-?in|internal|macbook|imac|array/i;
+  if (!wireless.test(current ?? "")) return null;
+  return devices.find((d) => d.kind === "audioinput" && own.test(d.label) && !wireless.test(d.label)) ?? null;
+}
+
+/**
+ * Bluetooth headphones play in call quality, thin and quiet, for as long as their own microphone
+ * is open. So when theirs is the default and the computer has one, that one listens.
+ */
+async function openMic(told) {
+  const get = (more) => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...more } });
+  const stream = await get(), track = stream.getAudioTracks()[0];
+  const better = betterMic(await navigator.mediaDevices.enumerateDevices(), track.label);
+  if (!better) return stream;
+  track.stop();
+  told(better.label.replace(/\s*\(.*\)$/, ""));
+  return get({ deviceId: { exact: better.deviceId } }).catch(() => get());
 }
 
 /**

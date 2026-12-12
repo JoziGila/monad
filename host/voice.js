@@ -263,10 +263,9 @@ export function converse({ spawn, builder, openSound, send, log, story, mind, na
 
   function hear(ear) {
     lastSound = clock();
-    if (ear.type === "sound") { making = true; send({ type: "voice", quiet: true }); return; }
+    if (ear.type === "sound") { making = true; return; }
     if (ear.type === "floor") return drop();
     making = false;
-    send({ type: "voice", quiet: false });
     if (ear.type !== "words") return;
     lastWords = clock(); unfinished = 0;
     log({ type: "spoken", who: "them", text: ear.text });

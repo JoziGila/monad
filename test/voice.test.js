@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { converse, heardOf, plain, speakable, stepNote } from "../host/voice.js";
-import { lineOf, playedOf, speakerGate } from "../page/voice.js";
+import { betterMic, lineOf, playedOf, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall } from "./faux.js";
@@ -61,7 +61,7 @@ test("talking over it stops it, and the next words say how much was heard", asyn
   t.say("Tell me");
   await until("sound", () => t.sounded() === 2);
   t.on({ ear: { type: "sound" } });
-  assert.ok(t.sent.some((m) => m.quiet === true), "any sound dips it at once");
+  assert.deepEqual(t.dropped, [], "a sound alone changes nothing");
   t.on({ ear: { type: "floor" } });
   assert.deepEqual(t.dropped, [1]);
   t.say("Wait, stop");
@@ -76,7 +76,6 @@ test("a nod leaves it talking", async () => {
   t.say("Tell me");
   await until("sound", () => t.sounded());
   t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });
-  assert.deepEqual(t.sent.findLast((m) => "quiet" in m), { type: "voice", quiet: false });
   assert.deepEqual(t.dropped, []);
   t.talk.close();
 });
@@ -211,4 +210,12 @@ test("a copy of Monad: same prompt, its own tools, words as they come, gone when
     const foreign = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: "https://evil.example" });
     assert.equal(await new Promise((r) => { foreign.on("open", () => r("open")); foreign.on("error", () => r("refused")); }), "refused");
   } finally { await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+});
+
+test("headphones keep their sound: the computer's own microphone listens instead of theirs", () => {
+  const mics = [{ kind: "audiooutput", label: "MacBook Air Speakers" }, { kind: "audioinput", label: "Albi's AirPods Pro" }, { kind: "audioinput", label: "MacBook Air Microphone (Built-in)", deviceId: "mac" }];
+  assert.equal(betterMic(mics, "Default - Albi's AirPods Pro (Bluetooth)").deviceId, "mac");
+  assert.equal(betterMic(mics, "MacBook Air Microphone (Built-in)"), null);
+  assert.equal(betterMic(mics, "Yeti Stereo Microphone"), null, "a microphone they plugged in is theirs to choose");
+  assert.equal(betterMic(mics.slice(0, 2), "Albi's AirPods Pro"), null, "nothing better, nothing changes");
 });

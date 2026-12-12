@@ -168,7 +168,7 @@ for await (const pcm of mouth.say(text, { signal })) …
 
 Pocket TTS (Kyutai, about 200 MB, CC-BY-4.0), English, on this machine. It makes 80 ms of sound at a
 time, and our loop passes each piece on as it is made. A voice is one short clip it imitates; Monad's
-comes from the VCTK dataset (CC-BY-4.0), chosen by Albi, never a real person's without their consent.
+comes from the VCTK dataset (CC-BY-4.0), speaker 226, chosen by Albi from seven; never a real person's without their consent.
 Text goes to the mouth at the first clause, then sentence by sentence.
 
 ### 4.4 Sound runs in its own process

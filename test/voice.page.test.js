@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startMonad } from "../host/monad.js";
+import { startMonad } from "../src/monad.js";
 import { fauxRuntime } from "./faux.js";
 
 const chromium = await import("playwright").then((m) => m.chromium, () => null);

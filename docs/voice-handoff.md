@@ -8,7 +8,7 @@ For the agent picking up the branch `voice`. State on 2026-12-12. The why of eve
 ```sh
 git clone https://github.com/JoziGila/monad && cd monad && git checkout voice
 npm install && experiments/voice-setup.sh
-node host/monad.js --extension .monad/pi-claude-bridge
+node src/monad.js --extension .monad/pi-claude-bridge
 ```
 
 Needs Node 22+, `curl`, `tar` with bzip2, and `patch`. The setup gets about 850 MB of models. Then
@@ -20,16 +20,16 @@ managers) speech can be made slower than it plays.
 
 ## What it is
 
-Voice is a copy of Monad that stays awake without the screen.
+Voice is a copy of Monad that stays awake beside the screen.
 
 | File | Job |
 |---|---|
-| `host/agent.js` | `spawn()`: makes a copy; the voice is one that stays, a lookup is a short one |
-| `host/voice.js` | the conversation: its note, four tools (`spawn`, `screen`, `look`, `stop`), cut-offs, news |
-| `host/sound.js` | a child process holding ears and mouth |
-| `host/ears.js` | sound to words and turns; the part made to be swapped whole |
-| `host/mouth.js` | words to sound, on two threads |
-| `page/voice.js` | microphone, speakers, the voice bar; it decides nothing |
+| `src/agent.js` | `spawn()`: makes a copy; the voice is one that stays, a lookup is a short one |
+| `src/voice.js` | the conversation: its note, four tools (`spawn`, `screen`, `look`, `stop`), cut-offs, news |
+| `src/sound.js` | a child process holding ears and mouth |
+| `src/ears.js` | sound to words and turns; the part made to be swapped whole |
+| `src/mouth.js` | words to sound, on two threads |
+| `src/page/voice.js` | microphone, speakers, the voice bar; it decides nothing |
 | `patches/pi-claude-bridge.patch` | keeps Claude alive between turns and leaves the person's Claude Code hooks out; saves about 2 s a reply |
 
 ## Rules Albi set
@@ -43,14 +43,16 @@ Voice is a copy of Monad that stays awake without the screen.
 ## Where it stands
 
 - Works in tests with real Claude and a computer voice as the microphone: answers, lookups during a
-  build, pages, cut-offs and resuming, mute, captions. `npm test`: 45 of 45.
-- **Not confirmed by ear: the stutter fix.** Albi heard broken speech in Firefox and Chrome. The log
-  showed 5.3 s of gaps in 4 s of speech; it was being made too slowly. It is now 3 to 3.8 times
-  faster than it plays (1.4 at low priority), up from 2.4 (0.9). Ask Albi how it sounds first.
+  build, pages, cut-offs and resuming, mute, captions, and answering from the picture of the screen.
+- **The stutter is gone**: none in a conversation of 76 replies on a Mac Studio.
+- **Not confirmed by ear: the steadier voice.** Albi heard it change from sentence to sentence. Every
+  sentence now goes on from one fixed opening; the numbers are in the design, section 4.3.
+- **Known:** "mhm" or "all right" while it speaks can cut it off. About 2 s pass before an answer,
+  1.5 of them Claude's.
 
 ## If it sounds wrong
 
-Look in `log/thread.jsonl`:
+Look in `world/log/voice.jsonl`:
 
 - `{"type":"voice","stuttered":…,"of":…}`: ms of gaps in ms of speech. Any of these means the sound
   arrived late. None, and it still sounds bad, means the browser or the device.
@@ -62,9 +64,7 @@ through the computer's microphone instead when there is one.
 ## Next
 
 1. Albi's verdict on the sound, on this machine and the other.
-2. **Merge with `main`.** Jozi moved the engine into `src/` beside `world/` (a1d6c7c), after this
-   branch began. The first conflict is `server.js`. Move these files with it.
-3. Offer the bridge change to its author, or keep the patch. It still needs testing with compaction
+2. Offer the bridge change to its author, or keep the patch. It still needs testing with compaction
    and restarts.
-4. A download button on the first press of the mic, in place of the setup script.
-5. Real "mhm"s, and echo on loudspeakers: untested with a person.
+3. A download button on the first press of the mic, in place of the setup script.
+4. Real "mhm"s, and echo on loudspeakers: untested with a person.

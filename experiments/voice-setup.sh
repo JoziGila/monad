@@ -44,6 +44,6 @@ fi
 cat <<DONE
 
 Ready. Start it with:
-  node host/monad.js --extension $B
+  node src/monad.js --extension $B
 then open http://localhost:4747 and press the mic.
 DONE

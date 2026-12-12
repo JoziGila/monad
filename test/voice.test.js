@@ -1,4 +1,4 @@
-// Voice without sound: the conversation (host/voice.js) with made-up ears, mouth, mind and screen,
+// Voice without sound: the conversation (src/voice.js) with made-up ears, mouth, mind and screen,
 // and the helpers on both sides. Free, offline, no models.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,10 +6,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { converse, heardOf, plain, speakable, stepNote } from "../host/voice.js";
-import { betterMic, lineOf, playedOf, speakerGate } from "../page/voice.js";
-import { trusted } from "../host/server.js";
-import { startMonad } from "../host/monad.js";
+import { converse, heardOf, journal, plain, speakable, stepNote } from "../src/voice.js";
+import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
+import { trusted } from "../src/server.js";
+import { startMonad } from "../src/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall } from "./faux.js";
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -202,7 +202,7 @@ test("the line in the box says what matters, and who speaks stays steady through
 
 test("only this machine's own page reaches the host", async () => {
   assert.ok(trusted({ host: "localhost:4747", origin: "http://localhost:4747" }));
-  for (const h of [{ host: "evil.example:4747" }, { host: "localhost:4747", origin: "https://evil.example" }]) assert.ok(!trusted(h));
+  for (const h of [{ host: "evil.example:4747" }, { host: "localhost:4747", origin: "https://evil.example" }, { host: "localhost:4747", origin: "http://localhost:3000" }]) assert.ok(!trusted(h));
 });
 
 test("a copy of Monad: same prompt, its own tools, words as they come, gone when closed; the screen's Monad hears what was said aloud", async () => {
@@ -221,7 +221,7 @@ test("a copy of Monad: same prompt, its own tools, words as they come, gone when
     copy.close();
     assert.equal(app.agent.session.messages.length, 0, "the Monad with the screen never heard it");
 
-    app.world.log({ type: "spoken", who: "them", text: "I'm vegetarian" });
+    journal(app.world.path("log", "voice.jsonl")).log({ type: "spoken", who: "them", text: "I'm vegetarian" });
     await app.agent.say("plan my dinners");
     assert.match(JSON.stringify(heard.at(-1)), /Said aloud lately[\s\S]*they: I'm vegetarian/);
 

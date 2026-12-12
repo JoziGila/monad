@@ -22,14 +22,15 @@ assistant, no second memory, no orchestrator, and no second bill.
                                  └ nod / interruption ─────▶│      │
                                                             │      ├ spawn ─▶ a Monad, no screen: looks it up, gone
                                                             │      └ screen ▶ the Monad with the screen: builds
-                                   log/thread.jsonl ◀── one story, read by all ──▶
+                                   log/voice.jsonl  ◀── one story, read by all ──▶
 ```
 
 Three rules decide every detail that follows:
 
 1. **The model judges meaning; code only carries sound and time.** No word lists, no intent
    patterns, no reply formats.
-2. **State lives in one place.** The story is `log/thread.jsonl`. What's on screen is the screen.
+2. **State lives in one place.** What was said aloud is `world/log/voice.jsonl`;
+   what was typed or built is pi's own transcript. What's on screen is the screen.
    Voice keeps only what is true this second, and loses nothing when it dies.
 3. **A part exists only if removing it was tried and hurt.**
 
@@ -177,7 +178,7 @@ on({ type: "words", text })        // a turn, as far as sound can tell
 ```
 
 That is the whole contract. Whoever hears also decides when a turn ended, because services such as
-Soniox do both; splitting the two would break the swap. Nothing outside `host/ears.js` may name a
+Soniox do both; splitting the two would break the swap. Nothing outside `src/ears.js` may name a
 model, a threshold or a sample rate other than the 16 kHz above.
 
 Inside the local ears:
@@ -218,13 +219,13 @@ Every sentence is spoken as the one after a fixed opening line that nobody hears
 
 ### 4.4 Sound runs in its own process
 
-Ears and mouth live in one child process, `host/sound.js`, forked when the mic opens and ended with
+Ears and mouth live in one child process, `src/sound.js`, forked when the mic opens and ended with
 the conversation. A crash in native code can't take Monad down, the models' memory (several hundred
 MB) is returned, and listening never stutters while the host is busy.
 
 ### 4.5 Page
 
-`page/voice.js` keeps today's look (island, aura, bars, End) and does three things: sends the
+`src/page/voice.js` keeps today's look (island, aura, bars, End) and does three things: sends the
 microphone, plays what arrives, and reports how much was played. It decides nothing.
 
 Sound travels on the WebSocket the page already has, under the origin check it already passes.
@@ -301,7 +302,7 @@ all the same thing: **an event, told to the voice in brackets at the next quiet 
 
 ### 5.5 One story
 
-Every spoken line goes to `log/thread.jsonl` as `{type:"spoken", who:"them"|"monad", text}`, where
+Every spoken line goes to `world/log/voice.jsonl` as `{type:"spoken", who:"them"|"monad", text}`, where
 Monad's side holds only what was actually heard. Then:
 
 - **The builder** already starts each run with "What they asked so far" from that log. Recent spoken
@@ -347,7 +348,7 @@ slow" then has a number beside it.
 |---|---|
 | Models not downloaded | First press of the mic: "Voice needs a one-time download of about 1 GB", with a button. Nothing downloads without it |
 | The speech package is missing on this computer | No mic button. Typing works as ever |
-| `host/sound.js` crashes | Conversation ends with one line; the next press starts fresh |
+| `src/sound.js` crashes | Conversation ends with one line; the next press starts fresh |
 | Claude is slow or fails | After 5 s: "I'm having trouble thinking, one moment."; then one line on screen |
 | A lookup fails | The voice is told, and says so |
 | Two windows | The last one to press the mic has the voice; the other shows it ended |
@@ -381,14 +382,14 @@ host yet), speaking before they finish, "mm-hm" from Monad, phone calls, choosin
 
 | File | Job | At most |
 |---|---|---|
-| `host/agent.js` | `spawn` learns to stay; loses its one-shot form | +40 lines |
-| `host/voice.js` | the conversation: turns, cut-offs, events, tools | 220 |
-| `host/sound.js` | the child process that holds ears and mouth | 60 |
-| `host/ears.js` | local hearing, behind the contract | 200 |
-| `host/mouth.js` | local speaking | 100 |
-| `page/voice.js` | mic, speakers, island | 200 |
+| `src/agent.js` | `spawn` learns to stay; loses its one-shot form | +40 lines |
+| `src/voice.js` | the conversation: turns, cut-offs, events, tools | 220 |
+| `src/sound.js` | the child process that holds ears and mouth | 60 |
+| `src/ears.js` | local hearing, behind the contract | 200 |
+| `src/mouth.js` | local speaking | 100 |
+| `src/page/voice.js` | mic, speakers, island | 200 |
 
-That is about 800 lines in place of 709 today (`host/voice.js` 152, `page/voice.js` 557), and it then
+That is about 800 lines in place of 709 today (`src/voice.js` 152, `src/page/voice.js` 557), and it then
 includes hearing and speaking. A file that outgrows its limit is a sign that something in it is
 doing the model's job.
 
@@ -400,7 +401,7 @@ large because it carries every platform, and it now earns its place: the mouth r
 
 `npm test` stays free, offline and without models:
 
-- **The conversation** (`host/voice.js`) with made-up ears, mouth and mind: an answered turn;
+- **The conversation** (`src/voice.js`) with made-up ears, mouth and mind: an answered turn;
   `[waiting]`; continuing before sound; nod; cut-off with the heard line; an event held until quiet;
   busy → replace; busy → add; a lookup failing; three lookups at most; closing in mid-everything.
 - **The ears' contract:** one set of cases any ears must pass, so Soniox would be checked by the
@@ -410,7 +411,7 @@ large because it carries every platform, and it now earns its place: the mouth r
 - **Trust:** other origins refused; sound accepted only from the window that has the voice; a wrong
   checksum refused.
 
-`node host/sound.js check` speaks a sentence, hears it back and prints timings, for trying a real
+`node src/sound.js check` speaks a sentence, hears it back and prints timings, for trying a real
 machine. How it *feels* is decided by Albi, live, at the end of each step.
 
 ## 12. Plan

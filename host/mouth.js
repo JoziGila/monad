@@ -1,0 +1,86 @@
+// The mouth: text to speech on this machine, passed on 80 ms at a time while it is being made.
+//
+// Pocket TTS (Kyutai, CC-BY-4.0) on onnxruntime. It imitates one short clip, Monad's voice: VCTK
+// speaker 226 (CC-BY-4.0). Text is spoken, never run. Files: ~/.monad/voice/mouth.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import ort from "onnxruntime-node";
+import sherpa from "sherpa-onnx-node";
+
+export const RATE = 24_000;
+const STEPS = 2, HEAT = 0.7, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
+
+const floats = (data, shape) => new ort.Tensor("float32", data, shape);
+const NO_SOUND = floats(new Float32Array(0), [1, 0, 32]), NO_TEXT = floats(new Float32Array(0), [1, 0, 1024]);
+
+/** A model's memory before it has heard anything. */
+export const blank = (metadata, own = (name) => name.startsWith("state_")) => Object.fromEntries(metadata.filter((m) => own(m.name)).map(({ name, type, shape }) => {
+  const n = shape.reduce((a, b) => a * b, 1);
+  return [name, type === "bool" ? new ort.Tensor("bool", new Uint8Array(n), shape) : type === "int64" ? new ort.Tensor("int64", new BigInt64Array(n), shape) : floats(new Float32Array(n), shape)];
+}));
+const carry = (out) => Object.fromEntries(Object.entries(out).filter(([k]) => k.startsWith("out_state_")).map(([k, v]) => [k.slice(4), v]));
+
+/** Words to the model's pieces: the likeliest split, as its tokenizer was trained. */
+export function pieces(text, vocab, score) {
+  const t = `▁${text.trim().replace(/\s+/g, "▁")}`, best = [{ cost: 0 }];
+  for (let end = 1; end <= t.length; end++) {
+    best[end] = { cost: best[end - 1].cost - 20, from: end - 1, id: 0 };
+    for (let from = Math.max(0, end - 20); from < end; from++) {
+      const piece = t.slice(from, end);
+      if (piece in vocab && best[from].cost + score[piece] > best[end].cost) best[end] = { cost: best[from].cost + score[piece], from, id: vocab[piece] };
+    }
+  }
+  const ids = [];
+  for (let end = t.length; end > 0; end = best[end].from) ids.unshift(best[end].id);
+  return ids;
+}
+
+/** The model drops or garbles words without a capital and an end mark. */
+export function tidy(text) {
+  const t = text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim().replace(/[,;:\s]+$/, "");
+  return t && `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]["')]?$/.test(t) ? "" : "."}`;
+}
+
+function clip(file) {
+  const { samples, sampleRate } = sherpa.readWave(file), step = sampleRate / RATE;
+  const out = new Float32Array(Math.min(Math.floor(samples.length / step), 12 * RATE));
+  for (let i = 0; i < out.length; i++) { const at = i * step, k = Math.floor(at); out[i] = samples[k] * (1 - at + k) + (samples[k + 1] ?? 0) * (at - k); }
+  return out;
+}
+
+export async function createMouth(dir) {
+  const open = (f) => ort.InferenceSession.create(join(dir, f), { intraOpNumThreads: 1, interOpNumThreads: 1 });
+  const json = (f) => JSON.parse(readFileSync(join(dir, f), "utf8"));
+  const [talk, refine, sound, listen, words] = await Promise.all(["lm_main.int8.onnx", "lm_flow.int8.onnx", "decoder.int8.onnx", "encoder.onnx", "text_conditioner.onnx"].map(open));
+  const vocab = json("vocab.json"), score = json("token_scores.json");
+  const told = async (state, text_embeddings) => carry(await talk.run({ sequence: NO_SOUND, text_embeddings, ...state }));
+  const me = clip(join(dir, "voice.wav"));
+  const voice = await told(blank(talk.inputMetadata), (await listen.run({ audio: floats(me, [1, 1, me.length]) })).latents);
+
+  return {
+    /** Speech for `text`, in pieces of 80 ms, as soon as each is made. */
+    async *say(text, { signal } = {}) {
+      text = tidy(text);
+      if (!/[\p{L}\p{N}]/u.test(text)) return;
+      const ids = pieces(text, vocab, score);
+      const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });
+      let state = await told(voice, embeddings), heard = blank(sound.inputMetadata), last = new Float32Array(32).fill(NaN), ending = Infinity;
+      for (let i = 0; i < LONGEST && !signal?.aborted; i++) {
+        const next = await talk.run({ sequence: floats(last, [1, 1, 32]), text_embeddings: NO_TEXT, ...state });
+        state = carry(next);
+        if (next.eos_logit.data[0] > -4) ending = Math.min(ending, i + (ids.length < 6 ? 3 : 1));
+        if (i >= ending) return;
+        const x = Float32Array.from({ length: 32 }, () => Math.sqrt(-2 * HEAT * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()));
+        for (let s = 0; s < STEPS; s++) {
+          const { flow_dir } = await refine.run({ c: next.conditioning, s: floats(Float32Array.of(s / STEPS), [1, 1]), t: floats(Float32Array.of((s + 1) / STEPS), [1, 1]), x: floats(x.slice(), [1, 32]) });
+          for (let k = 0; k < 32; k++) x[k] += flow_dir.data[k] / STEPS;
+        }
+        last = x;
+        const made = await sound.run({ latent: floats(x.slice(), [1, 1, 32]), ...heard });
+        heard = carry(made);
+        yield made.audio_frame.data;
+      }
+    },
+  };
+}

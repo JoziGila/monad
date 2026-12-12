@@ -37,6 +37,7 @@ const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed
 // Through the Claude bridge, Claude Code sees every tool under an MCP prefix, so "present" in the
 // prompt isn't the name it can call. Saying the real name once keeps the first call from missing.
 const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
+const QUICK = "claude-sonnet-5-5";            // for a copy that must answer at once, on a Claude plan
 const MAX_WAKE = 24 * 60;  // minutes
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window", "monad_sleep"]);   // what can begin an exchange
 const starts = (messages) => messages.map((m, i) => (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) ? i : -1).filter((i) => i >= 0);
@@ -87,6 +88,8 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     if (mcpTrouble) lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; they cannot be called. Anything that needed them is not in your reach: say so on the screen, and leave their figures off.`);
     if (FOLD) lines.push(`Screen v${screen.version} (screen/view.html): ${outline(screen.html)}`);
     const asks = world.lastLines(400).filter((e) => e.type === "say" && e.deliver !== "later").map((e) => `- ${e.text.slice(0, 200)}`);
+    const aloud = world.lastLines(400).filter((e) => e.type === "spoken" && Date.now() - Date.parse(e.at) < 30 * 60_000).slice(-12).map((e) => `- ${e.who === "them" ? "they" : "you"}: ${e.text.slice(0, 240)}`);
+    if (aloud.length) lines.push(`Said aloud lately, with your voice (another Monad, awake while you build):\n${aloud.join("\n")}`);
     if (asks.length > 1 && !FOLD) lines.push(`What they asked so far, oldest first (all still in force unless they changed or dropped it):\n${asks.slice(-12).join("\n")}`);
     const text = read(world.path("mind.md"));
     const n = starts(session?.messages ?? []).length + 1;
@@ -437,43 +440,53 @@ export async function createAgent({ world, screen, here, model: modelSpec, think
     /** Keep the mind they chose for the next start. */
     remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
     /**
-     * Another Monad, for one request: same prompt, mind and world, without the screen. It ends with
-     * its words ({ say }), or by asking for the screen ({ screen: request }), and is gone.
+     * Another Monad: same prompt, mind and world, without the screen. `note` says what is different
+     * this time, `tools` are its own, `use` pi's. It stays until closed, and keeps nothing after.
+     *   for await (const e of copy.say(words))   { text } as it writes, { step, args } as it acts
+     *   copy.stop()                              cuts the answer short; it stays
      */
-    async spawn(words, { note = "", onStep = () => {}, signal } = {}) {
+    async spawn({ note = "", tools = [], use = [], quick = false } = {}) {
       if (!session.model) throw new Error("no model yet");
-      let copy, wanted = "";
       const loader = new DefaultResourceLoader({
         cwd: world.dir, agentDir,
         noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
         systemPromptOverride: () => `${prompt()}\n\n${note}`, appendSystemPromptOverride: () => [],
-        extensionFactories: [(pi) => pi.registerTool({
-          name: "screen", label: "Screen",
-          description: "Ask for the screen: hand this request to the Monad that holds it, at once; it does the looking up and the design. Ends your part.",
-          parameters: Type.Object({ request: Type.String({ description: "First line: a short name for it. Then what they asked for, complete in itself, in a line or two." }) }),
-          execute: async (_id, { request }) => { wanted = request; return { content: [{ type: "text", text: "Handed over." }], terminate: true }; },
-        })],
+        extensionFactories: [(pi) => { for (const t of tools) pi.registerTool(t); }],
       });
       await loader.reload();
-      ({ session: copy } = await createAgentSession({ cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: loader, tools: ["read", "bash", "screen"], sessionManager: SessionManager.inMemory(world.dir) }));
-      const stop = () => copy.abort();
-      try {
-        await copy.bindExtensions?.({});
-        await copy.setModel(session.model);
-        copy.subscribe((e) => { if (e.type === "tool_execution_start" && !e.toolName.endsWith("screen")) onStep(e.toolName, e.args); });
-        signal?.addEventListener("abort", stop, { once: true });
-        signal?.throwIfAborted();
-        await copy.prompt(words);
-        if (wanted.trim()) return { screen: wanted.trim() };
-        signal?.throwIfAborted();
-        const last = copy.messages.filter((m) => m.role === "assistant").at(-1);
-        const say = (last?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
-        if (!say || last.stopReason === "error" || last.stopReason === "aborted") throw new Error(last?.errorMessage || "no answer");
-        return { say };
-      } finally {
-        signal?.removeEventListener("abort", stop);
-        copy.dispose();
-      }
+      const { session: copy } = await createAgentSession({ cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: loader, tools: [...use, ...tools.map((t) => t.name)], sessionManager: SessionManager.inMemory(world.dir) });
+      await copy.bindExtensions?.({});
+      // quick: the same family's fast model, where we know it; otherwise the mind they chose
+      const swift = quick && bridged() && runtime.getModel(BRIDGED, QUICK);
+      await copy.setModel(swift || session.model);
+      copy.setThinkingLevel(quick ? "off" : session.thinkingLevel);
+      let last = Promise.resolve();
+      return {
+        async *say(words) {
+          await last;                                    // an answer cut short is still winding down
+          const heard = [];
+          let wake = () => {}, done = false, failed = null;
+          const add = (e) => { heard.push(e); wake(); };
+          const off = copy.subscribe((e) => {
+            if (e.type === "message_update" && e.assistantMessageEvent?.type === "text_delta") add({ text: e.assistantMessageEvent.delta });
+            if (e.type === "tool_execution_start") add({ step: e.toolName, args: e.args });
+          });
+          last = copy.prompt(words).then(() => {
+            const m = copy.messages.filter((x) => x.role === "assistant").at(-1);
+            if (m?.stopReason === "error") failed = new Error(m.errorMessage || "no answer");
+          }, (e) => { failed = e; }).finally(() => { done = true; wake(); });
+          try {
+            for (;;) {
+              while (heard.length) yield heard.shift();
+              if (done) break;
+              await new Promise((r) => { wake = r; });
+            }
+          } finally { off(); }
+          if (failed) throw failed;
+        },
+        stop: () => copy.abort(),
+        close: () => copy.dispose(),
+      };
     },
     get model() { return session.model?.provider && session.model.provider !== "unknown" ? `${session.model.provider}/${session.model.id}` : "not connected yet (sign in on the page)"; },
 
@@ -610,6 +623,7 @@ const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", 
 function line(e) {
   const t = new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   if (e.type === "say") return `${t} they said: ${e.text.slice(0, 200)}${e.about ? ` (looking at ${e.about.label})` : ""}`;
+  if (e.type === "spoken") return `${t} ${e.who === "them" ? "they" : "you"} said aloud: ${e.text.slice(0, 200)}`;
   if (e.type === "event") return `${t} they ${e.action === "zoom" ? "opened" : "tapped"} ${e.label || e.action}${e.target ? ` [${e.target}]` : ""}`;
   if (e.type === "screen") return `${t} screen v${e.v} (${e.commit})`;
   if (e.type === "window") return `${t} their screen changed from ${e.from} to ${e.to} (${e.size})`;

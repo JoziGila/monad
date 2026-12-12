@@ -22,7 +22,7 @@ import { createHost } from "./server.js";
 import { createConnect } from "./connect.js";
 import { bridgePath } from "./claude-code.js";
 import { promote } from "./handover.js";
-import { startVoice, spokenNote, stepNote, spawnNote } from "./voice.js";
+import { converse, plain, stepNote } from "./voice.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -71,18 +71,18 @@ async function main() {
 export async function startMonad({ dir, port = 4747, model, thinking, extensions = [], modelRuntime }) {
   const world = openWorld(dir, join(root, "seed"));
   const screen = createScreen(world);
-  const copies = new Set();           // Monads without the screen, alive now
+  let voice = null;                   // { page, talk, about, queue }: the conversation going on, if any
   const mind = () => { try { return readFileSync(world.path("mind.md"), "utf8").trim().slice(0, 6000); } catch { return ""; } };
   screen.restore();
 
-  let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, idle = [];
+  let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, landed = () => {}, idle = [];
   const setState = (next, nextWake = null) => {
     const at = nextWake?.at ?? null;
     if (next === state && at === (wake?.at ?? null)) return;
     state = next; since = next === "working" ? Date.now() : 0; wake = next === "idle" && at ? { at } : null;
     screen.broadcast({ type: "state", state, since, wake });
     if (state === "idle" && missed) { missed = false; recheck(); }   // a resize that came mid-turn
-    if (state === "idle") for (const fn of idle.splice(0)) fn();
+    if (state === "idle") { landed(); for (const fn of idle.splice(0)) fn(); }
   };
   const whenIdle = (fn) => (state === "idle" ? fn() : idle.push(fn));
   const notice = ({ level, text }) => { screen.broadcast({ type: "notice", level, text }); if (level === "error") console.error(`  ! ${text}`); };
@@ -96,7 +96,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     world, screen, here, model, thinking, extensions: all, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
-    onStep: (tool, args) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text }); },
+    onStep: (tool, args) => { const text = stepNote(tool, args); if (text) voice?.talk.step(text); },
   });
   connect = createConnect({
     runtime: agent.runtime,
@@ -126,28 +126,6 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         return { ok: true };
       }
       case "history": return history();
-      case "voice": {        // the page's WebRTC offer, answered by GPT-Live with the host's key
-        // what Monad knows about them (mind.md) and the time, so the voice knows them from its first word
-        const now = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" }) + ` (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
-        const v = await startVoice(body, { context: { now, mind: mind() } });
-        world.log({ type: "voice", session: v.session });
-        return v;
-      }
-      case "spawn": {        // spoken words for a copy of Monad beside the one with the screen, 3 at most
-        const text = String(body.text || "").trim().slice(0, 2000), lane = String(body.lane || "").slice(0, 80);
-        if (!text) throw Object.assign(new Error("words are required"), { status: 400 });
-        if (copies.size >= 3) return { busy: true };
-        const life = new AbortController(), t = Date.now();
-        copies.add(life);
-        try {
-          const r = await agent.spawn(text, {
-            note: spawnNote({ recent: body.recent, mind: mind() }), signal: life.signal,
-            onStep: (tool, args) => { const step = stepNote(tool, args); if (step) screen.broadcast({ type: "step", text: step, lane }); },
-          }).catch((e) => ({ screen: text, error: e.message }));        // it failed: the Monad with the screen answers
-          world.log({ type: "spawn", text, ...r, s: Math.round((Date.now() - t) / 100) / 10 });
-          return r;
-        } finally { copies.delete(life); }
-      }
       case "promote": return promote({ world, root, sha: String(body.sha), whenIdle: (exit) => whenIdle(() => self.close().then(exit)) });
       default: throw new Error(`unknown route ${route}`);
     }
@@ -184,6 +162,50 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     page.send(JSON.stringify({ type: "scrubbed", live: true }));
   };
 
+  // Voice: one conversation at a time, with the page whose mic was pressed last.
+  let building = "", shownAt = 0, next = [];       // what the screen's Monad is on; what comes after it
+  const seen = () => plain(screen.html);
+  const build = (request) => {
+    building = request.split("\n")[0].slice(0, 120); shownAt = screen.version;
+    world.log({ type: "say", text: request, source: "voice" });
+    screen.broadcast({ type: "said", text: building });
+    agent.say(`${request}\n\n(Asked aloud.)`);
+  };
+  const builder = {
+    get busy() { return state === "working"; },
+    get about() { return building || "the screen"; },
+    seen,
+    stop() { next = []; shownAt = Infinity; agent.stop(); },
+    show(request, how) {
+      if (how === "add" && state === "working") return void next.push(`${request}\n(Add it beside what is on the screen: each its own card, opening large on tap; keep the others as they are.)`);
+      if (state !== "working") return build(request);
+      builder.stop(); whenIdle(() => build(`${request}\n(It takes the place of what was being built.)`));
+    },
+  };
+  landed = () => {
+    if (voice && screen.version > shownAt) voice.talk.news(`(The screen is ready: "${builder.about}".)`);
+    shownAt = Infinity;
+    if (next.length) setTimeout(() => state === "idle" && next.length && build(next.shift()), 50);
+  };
+  async function openVoice(page) {
+    voice?.talk.close();
+    const send = (m) => page.send(Buffer.isBuffer(m) ? m : JSON.stringify(m));
+    if (screen.overlaid || !(await connect.ready())) return send({ type: "voice", state: "off", reason: "Connect a model first." });
+    try {
+      const { openSound } = await import("./sound.js");
+      const mine = { page };
+      const story = () => world.lastLines(200).filter((e) => ["say", "spoken", "lookup"].includes(e.type)).slice(-14)
+        .map((e) => (e.type === "spoken" ? `${e.who === "them" ? "They" : "You"}: ${e.text}` : e.type === "say" ? `They asked for: ${e.text}` : `You looked up "${e.task}": ${e.text ?? "nothing"}`).slice(0, 400)).join("\n");
+      mine.talk = converse({
+        spawn: agent.spawn, builder, openSound, send, story, mind, log: (e) => world.log(e),
+        names: () => [...new Set(`Monad ${mind()} ${seen()}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
+        ended: () => { if (voice === mine) voice = null; },
+      });
+      voice = mine;
+    } catch (e) { send({ type: "voice", state: "off", reason: e.message }); }
+  }
+  const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };
+
   const onPage = async (msg, page) => {
     switch (msg.type) {
       case "hello":
@@ -196,11 +218,10 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         if (page.scrub !== undefined) backToLive(page);
         if (text === "/connect" || text === "/model") { connect.open(); break; }
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
-        const spoken = msg.source === "voice";
-        world.log({ type: "say", text, about, source: spoken ? "voice" : undefined });
+        world.log({ type: "say", text, about });
         screen.broadcast({ type: "said", text });
-        const notes = [about && `(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)`, spoken && spokenNote].filter(Boolean);
-        const message = notes.length ? `${text}\n\n${notes.join("\n")}` : text;
+        const message = about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text;
+        building = text;
         if (screen.overlaid || !(await connect.ready())) {
           waiting = message;
           setState("idle", agent?.wake);
@@ -219,12 +240,15 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         agent.event(msg);
         break;
       }
-      case "voice": {        // what the page's voice did: hand-offs, drops, a session's event counts
-        const what = String(msg.what || "").slice(0, 20);
-        const events = msg.events && typeof msg.events === "object" ? Object.fromEntries(Object.entries(msg.events).slice(0, 40).map(([k, v]) => [String(k).slice(0, 60), Number(v) || 0])) : undefined;
-        world.log({ type: "voice", what, id: typeof msg.id === "string" ? msg.id.slice(0, 80) : undefined, chars: Number(msg.chars) || undefined, running: msg.running === true || undefined, target: typeof msg.target === "string" ? msg.target.slice(0, 20) : undefined, events });
+      case "voice":          // { on } opens or ends a conversation; { reply, played } is how much was heard
+        if (msg.on === true) openVoice(page);
+        else if (voice?.page !== page) break;
+        else if (msg.on === false) voice.talk.close();
+        else if (Number.isInteger(msg.reply)) voice.talk.played(msg.reply, Math.max(0, Number(msg.played) || 0));
         break;
-      }
+      case "gone":           // the page left
+        if (voice?.page === page) voice.talk.close();
+        break;
       case "stop":
         agent.stop();
         break;
@@ -257,7 +281,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   };
 
   let url;
-  const server = createHost({ root, world, screen, api, onPage });
+  const server = createHost({ root, world, screen, api, onPage, onSound });
 
   // Live parts, whoever writes them (a background script counts): data.json values,
   // styles and pieces. view.html is the draft and waits for present.
@@ -275,7 +299,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
   const self = {
     url, world, screen, agent,
     get model() { return agent.model; },
-    async close() { for (const life of copies) life.abort(); await agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
+    async close() { voice?.talk.close(); await agent.dispose(); server.closeAllConnections?.(); server.close(); await watcher.close(); },
   };
   return self;
 }

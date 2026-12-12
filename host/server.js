@@ -24,7 +24,7 @@ export function trusted({ host, origin }) {
   return origin === undefined || origin === `http://${host}`;
 }
 
-export function createHost({ root, world, screen, api, onPage }) {
+export function createHost({ root, world, screen, api, onPage, onSound }) {
   const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
   const mounts = [
     ["/page/", join(root, "page")],
@@ -88,7 +88,8 @@ export function createHost({ root, world, screen, api, onPage }) {
   wss.on("connection", (ws) => {
     const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
     let detach = () => {};
-    ws.on("message", (raw) => {
+    ws.on("message", (raw, binary) => {
+      if (binary) return onSound?.(raw, page);          // the microphone, while its page has the voice
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === "hello") {
@@ -97,7 +98,7 @@ export function createHost({ root, world, screen, api, onPage }) {
       }
       onPage(msg, page);
     });
-    ws.on("close", () => detach());
+    ws.on("close", () => { detach(); onPage({ type: "gone" }, page); });
   });
 
   return server;

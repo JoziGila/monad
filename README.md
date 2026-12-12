@@ -170,23 +170,17 @@ A server that signs in with OAuth needs one login:
 `"exposure": "direct"` to a server to hand its tools to the agent as plain
 tools instead.
 
-**Voice** uses OpenAI's [GPT-Live](https://developers.openai.com/api/docs/guides/live)
-(`gpt-live-1.1`) and needs an API key with billing, since no subscription covers
-realtime voice. Monad itself keeps your sign-in:
+**Voice** is Monad, aloud: press the mic. It is a copy of Monad that stays awake
+without the screen, on your own sign-in, with ears and a mouth that run on this
+computer. It answers what it knows, sends copies of itself to look up the rest,
+and hands pages to the Monad with the screen, all while you go on talking. Talk
+over it to stop it; `Alt M` mutes, `Alt C` shows captions.
 
-```sh
-echo "OPENAI_API_KEY=sk-..." >> ~/.monad/keys/env
-```
-
-The key stays in the host; the page only trades its WebRTC offer for an answer
-at `/api/voice`. GPT-Live bills by the minute while the mic is on, and the page
-closes the conversation after three quiet minutes. `MONAD_VOICE` picks a voice
-instead of `vesper` (such as `meridian` or `stone`), `MONAD_VOICE_MODEL` another model.
-
-The voice answers what it knows. For the rest Monad spawns a copy of itself: same
-prompt, same mind, no screen (up to three at once). It looks things up beside the
-one building, its answer is spoken with the page offered, and it's gone. Ask for a page while another is being built and it asks whether to
-replace that one or add yours next to it as a card.
+It speaks and understands English, and needs about 1 GB of models in
+`~/.monad/voice`: Parakeet TDT 0.6B v2 (NVIDIA, CC-BY-4.0) to hear, Silero VAD
+(MIT) and Pipecat's backchannel detector (BSD-2) to take turns, and Pocket TTS
+(Kyutai, CC-BY-4.0) to speak, with speaker 226 of the VCTK corpus (CC-BY-4.0).
+Sound never leaves the computer; the words go to your model, like typed ones.
 
 <details>
 <summary><strong>Flags and keys</strong></summary>
@@ -216,6 +210,7 @@ Nothing is shown; if you speak, you come first.
 | `Esc` | stop the agent, close a card, or return from the past |
 | `Alt ←` `Alt →` | scrub through every screen |
 | `Alt T` | show the inner voice |
+| `Alt M`, `Alt C` | mute, captions (in a conversation) |
 
 </details>
 

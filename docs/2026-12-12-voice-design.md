@@ -1,6 +1,6 @@
 # Voice: Monad, aloud
 
-Date: 2026-12-12. Status: design, agreed with Albi question by question; nothing built yet.
+Date: 2026-12-12. Status: design, agreed with Albi question by question. Steps 1 to 4 are built on the branch `voice`; Albi has not tried it yet.
 Replaces the GPT-Live voice. Inputs: `docs/voice-assistant-spec.md` (branch `spec/voice-assistant`),
 the measured sidecar on branch `voice-local`, and the measurements below.
 
@@ -103,6 +103,24 @@ From the `voice-local` branch, with a computer voice as the speaker:
 | Both packages in one process | they get along |
 | Parakeet hearing Pocket's seven voices | every word right except "Albi", heard as "Alby" or "Albie" |
 
+**The whole thing, with a Mac voice as the microphone and real Claude** (Sonnet 5.5):
+
+- From the end of a sentence to the first sound: 1.5–2.0 s for an answer, 2.5–3.5 s when it acts
+  first, with a browser drawing in software on the same CPU. To measure on a quiet machine.
+- Section 5.4 ran start to finish. A story cut off at "founded by Sulejman" went on from there later.
+- Sonnet over Haiku: Haiku said things twice, and denied seeing a screen it had been told about.
+
+**What building it changed:**
+
+- **No "finished?" model.** Claude's `[waiting]` does the job ("the capital of" … "Portugal" became
+  one answer), so Smart Turn and its sound analysis are out. Open question 2 is closed.
+- **What it says after acting isn't spoken** when it already said it was acting. It repeated itself
+  every time otherwise, whatever the note said.
+- **One place for voice:** the composer becomes its bar, with the sound drawn as a wave, what Monad
+  is doing in place of the placeholder, captions, mute and End. The strip at the top is gone.
+- **The echo** is handled by playing Monad's voice as a call from the page to itself. Chrome's own
+  option for this gave silence in tests. Not yet tried with real speakers.
+
 ## 4. The parts
 
 ### 4.1 Voice: a spawn that stays
@@ -167,7 +185,6 @@ Inside the local ears:
 |---|---|---|---|
 | Is it speech? | Silero VAD | 2 MB | MIT |
 | Nod or interruption? | Pipecat backchannel detector | 4 MB | BSD-2 |
-| Finished? | Smart Turn v3.2 | 9 MB | BSD-2 |
 | Words | Parakeet TDT 0.6B v2, int8, English | 661 MB | CC-BY-4.0, needs attribution |
 
 `names` is a short list taken from `mind.md` and the screen, passed to Parakeet as hotwords so that

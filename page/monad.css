@@ -80,7 +80,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 /* The dock: one quiet line for words, one box to talk. */
 #dock {
   position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; height: var(--dock);
-  display: grid; justify-items: center; align-content: end; gap: 10px;
+  display: grid; grid-template: max-content max-content / minmax(0, 1fr); justify-items: center; align-content: end; gap: 10px;
   padding: 0 var(--pad) 20px;
   pointer-events: none; z-index: 2;
 }
@@ -96,52 +96,51 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #caption[data-on] { opacity: 1; transform: none; }
 #caption[data-kind="you"]::before { content: "you"; font-family: var(--font-mono); font-size: 11px; opacity: 0.6; margin-right: 0.75em; }
 #caption[data-kind="error"] { color: var(--destructive); white-space: normal; }
-#caption[data-kind="voice"]::before { content: "monad"; font-family: var(--font-mono); font-size: 11px; opacity: 0.6; margin-right: 0.75em; }
 
-/* voice: one quiet control; it fills while the conversation is open, and pulses while connecting */
-#mic {
-  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px -4px 0;
-  border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer;
-  transition: color var(--dur-1), background var(--dur-1);
+/* Voice. One button opens it; then the composer is the conversation's bar: the sound itself as a
+   wave, what Monad is doing where the placeholder was, captions, mute and End. Typing still works. */
+#mic, .voice-tool {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px 0; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--muted-foreground); cursor: pointer;
+  transition: color var(--dur-1), background var(--dur-1), transform var(--dur-1) var(--ease-out);
 }
-#mic svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-#mic:hover, #mic:focus-visible { color: var(--foreground); background: var(--muted); outline: 0; }
-#mic[data-state="connecting"] { color: var(--foreground); animation: mic-wait 1.4s var(--ease-in-out) infinite; }
-@keyframes mic-wait { 50% { opacity: 0.35; } }
-#mic[data-state="live"] { color: var(--background); background: var(--foreground); }
-#mic[data-state="live"] svg rect { fill: currentColor; }
-#mic[data-state="closing"] { opacity: 0.5; }
+#mic svg, .voice-tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+:is(#mic, .voice-tool):hover { color: var(--foreground); background: var(--muted); }
+:is(#mic, .voice-tool):active { transform: scale(0.94); }
+:is(#mic, .voice-tool):focus-visible { color: var(--foreground); outline: 2px solid var(--ring); outline-offset: 2px; }
+#mic .end, .voice-tool, #wave { display: none; }
 
-/* Live voice. Two glass surfaces say the conversation is open: an island at the top (what is
-   happening: listening, speaking, working) and the composer itself, whose rim turns and brightens
-   with the sound. --level (0..1) comes from page/voice.js; the mic becomes bars that move with it. */
-@property --spin { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-
-#mic .bars { display: none; align-items: center; gap: 2px; height: 14px; }
-#mic .bars i, #voicebar .bars i { display: block; width: 2.5px; height: 100%; border-radius: 2px; background: currentColor;
-  --amp: calc(0.28 + var(--level, 0) * 0.72);
-  transform-origin: center; animation: wave 1.15s var(--ease-in-out) infinite; animation-delay: calc(var(--k) * -0.9s); }
-@keyframes wave {
-  0%, 100% { transform: scaleY(calc(0.18 + var(--amp) * 0.25)); }
-  50% { transform: scaleY(calc(0.25 + var(--amp) * var(--k))); }
-}
-:is(#mic, #voicebar) .bars i:nth-child(1) { --k: 0.5; } :is(#mic, #voicebar) .bars i:nth-child(2) { --k: 0.95; }
-:is(#mic, #voicebar) .bars i:nth-child(3) { --k: 0.75; } :is(#mic, #voicebar) .bars i:nth-child(4) { --k: 1; }
-#voicebar .bars i:nth-child(5) { --k: 0.4; }
-#mic[data-state="live"] svg { display: none; }
-#mic[data-state="live"] .bars { display: flex; }
-
-#composer[data-voice="live"] {
-  background: color-mix(in oklab, var(--background) 55%, transparent);
+#composer[data-voice] {
+  min-height: 60px; padding: 0 12px 0 20px; gap: 14px; border-radius: 22px;
+  background: color-mix(in oklab, var(--background) 58%, transparent);
   backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%);
-  border-color: transparent;
-  box-shadow: 0 0 calc(8px + var(--level, 0) * 34px) calc(var(--level, 0) * 4px) color-mix(in oklab, var(--foreground) calc(6% + var(--level, 0) * 14%), transparent),
-    inset 0 1px 0 color-mix(in oklab, white 10%, transparent), var(--composer-shadow);
+  border-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 10%, transparent), var(--composer-shadow);
 }
-@keyframes rim { to { --spin: 360deg; } }
+#composer[data-voice]::before { content: none; }              /* the wave and the words say it is working */
+#composer[data-voice] #orb { display: none; }
+#composer[data-voice] #wave { display: block; flex: none; width: 92px; height: 34px; color: var(--foreground); }
+#composer[data-voice] #input::placeholder { color: var(--foreground); opacity: 0.9; }
+#composer[data-voice="connecting"] #input::placeholder, #composer[data-muted] #input::placeholder { color: var(--muted-foreground); }
+#composer[data-voice="live"] .voice-tool { display: grid; }
+#composer[data-voice] :is(#mic, .voice-tool) { width: 36px; height: 36px; margin: 0 -6px 0 0; }
+#composer[data-voice] :is(#mic, .voice-tool) svg { width: 18px; height: 18px; }
+#composer[data-voice] #mic { width: auto; margin: 0; padding: 0 16px; font: 500 13px/1 var(--font-sans); color: var(--background); background: var(--foreground); }
+#composer[data-voice] #mic:hover { opacity: 0.86; }
+#composer[data-voice] #mic svg { display: none; }
+#composer[data-voice] #mic .end { display: block; }
+#captions[aria-pressed="true"] { color: var(--foreground); background: var(--muted); }
+#mute .slash { stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset 220ms var(--ease-out); }
+#mute[aria-pressed="true"] { color: var(--destructive); background: color-mix(in oklab, var(--destructive) 14%, transparent); }
+#mute[aria-pressed="true"] .slash { stroke-dashoffset: 0; }
+/* captions are read while listening: larger, whole, on up to two lines, in room of their own */
+body[data-captions] { --dock: 140px; }
+#caption[data-kind="heard"], #caption[data-kind="said"] { white-space: normal; text-wrap: balance; font-size: 15px; max-width: min(620px, 90vw); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#caption[data-kind="said"] { color: var(--foreground); }
+@media (max-width: 480px) { #composer[data-voice] { gap: 10px; padding-left: 14px; } #composer[data-voice] #wave { width: 56px; } }
 
-/* while the voice is live it speaks Monad's line, so the caption that would repeat it stays hidden */
-body[data-voice="live"] m-say { visibility: hidden; }
+@property --spin { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes rim { to { --spin: 360deg; } }
 
 /* The aura: while voice is open, a soft light runs around the whole window, as on a phone's
    assistant. A thin bright rim and a wide blurred glow; both swell with --level (whoever is
@@ -167,46 +166,10 @@ body[data-voice="connecting"] #aura { opacity: 0.45; }
 #aura .glow { position: absolute; inset: 0; filter: blur(28px);
   opacity: calc(0.28 + var(--level, 0) * 0.42); transition: opacity 700ms var(--ease-out); }
 #aura .glow .rim { --w: calc(10px + var(--level, 0) * 12px); transition: padding 600ms var(--ease-out); }
-html:not(.dark) #aura .glow { opacity: calc(0.2 + var(--level, 0) * 0.3); }
-
-#voicebar {
-  position: fixed; z-index: 4; top: 14px; left: 50%; transform: translate(-50%, 0);
-  display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 6px 0 14px; border-radius: 999px;
-  font: 500 12px/1 var(--font-sans); letter-spacing: -0.005em; color: var(--foreground);
-  background: color-mix(in oklab, var(--background) 50%, transparent);
-  backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
-  box-shadow: 0 10px 34px -10px rgb(0 0 0 / 0.45), inset 0 1px 0 color-mix(in oklab, white 12%, transparent);
-  animation: island-in 420ms var(--ease-out);
-}
-#voicebar[hidden] { display: none; }
-#voicebar .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--destructive);
-  box-shadow: 0 0 10px 1px color-mix(in oklab, var(--destructive) 60%, transparent); animation: live-dot 1.6s var(--ease-in-out) infinite; }
-#voicebar .label { min-width: 11ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
-#voicebar .label.swap { animation: swap 380ms var(--ease-out); }
-@keyframes swap { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } }
-/* who speaks shows in light, not words: their voice brightens the bars, the voice's own warms them */
-#voicebar .bars { transition: color 500ms var(--ease-out), opacity 500ms var(--ease-out); }
-#voicebar[data-speaking="you"] .bars { opacity: 1; }
-#voicebar[data-speaking="monad"] .bars { color: #ffc46b; opacity: 1; }
-#voicebar[data-speaking=""] .bars { opacity: 0.6; }
-#voicebar .bars { display: flex; align-items: center; gap: 2px; height: 14px; color: var(--foreground); opacity: 0.85; }
-#voicebar .end { height: 26px; padding: 0 12px; border: 0; border-radius: 999px; cursor: pointer;
-  font: 500 12px/1 var(--font-sans); color: var(--background); background: var(--foreground); }
-#voicebar .end:hover { opacity: 0.85; }
-#voicebar .end:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-#voicebar[data-state="connecting"] .dot { background: var(--muted-foreground); box-shadow: none; }
-#voicebar[data-state="working"] .label { color: var(--muted-foreground); }
-#voicebar .label { transition: color 500ms var(--ease-out); }
-@keyframes live-dot { 50% { opacity: 0.35; } }
-@keyframes island-in { from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); filter: blur(4px); } }
-@media (prefers-reduced-motion: reduce) {
-  #voicebar, #voicebar .dot, #aura .rim { animation: none; }
-  #mic .bars i, #voicebar .bars i { animation: none; transform: scaleY(calc(0.3 + var(--level, 0) * var(--k) * 0.7)); }
-}
-  #composer[data-voice="live"] { box-shadow: var(--composer-shadow); }
-}
-@media (prefers-reduced-motion: reduce) { #mic { animation: none !important; } }
+html:not(.dark) #aura .glow { opacity: calc(0.1 + var(--level, 0) * 0.22); }
+/* muted, it is only there */
+body[data-muted] #aura { opacity: 0.3; }
+@media (prefers-reduced-motion: reduce) { #aura .rim { animation: none; } #mute .slash { transition: none; } }
 
 #composer {
   pointer-events: auto; position: relative;
@@ -218,7 +181,7 @@ html:not(.dark) #aura .glow { opacity: calc(0.2 + var(--level, 0) * 0.3); }
   border: 1px solid var(--border);
   box-shadow: var(--composer-shadow);
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out), min-height 320ms var(--ease-out), border-radius 320ms var(--ease-out);
 }
 #composer:focus-within {
   border-color: color-mix(in oklab, var(--foreground) 24%, transparent);
@@ -239,6 +202,7 @@ html:not(.dark) #aura .glow { opacity: calc(0.2 + var(--level, 0) * 0.3); }
   opacity: 0; transform: scale(0.9); transition: opacity var(--dur-1), transform var(--dur-1) var(--ease-out);
 }
 #composer[data-typing] #enter { opacity: 1; transform: none; }
+#composer:not([data-typing]) #enter { display: none; }
 
 /* the instant "got it": a light runs along the composer's top edge while Monad works */
 #composer::before {

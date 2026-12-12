@@ -18,8 +18,9 @@ const problems = [];               // errors gathered between renders
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: viewport() }); };
-  ws.onmessage = (e) => receive(JSON.parse(e.data));
-  ws.onclose = () => { presence("offline"); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => (typeof e.data === "string" ? receive(JSON.parse(e.data)) : voice.play(e.data));
+  ws.onclose = () => { presence("offline"); voice.left(); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
 }
 const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
@@ -35,7 +36,7 @@ function receive(msg) {
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
-    case "step": return fire("step", { text: String(msg.text || ""), lane: msg.lane ? String(msg.lane) : "" });
+    case "voice": return voice.receive(msg);
     case "look": return look(msg.id);
     case "proof": return inOrder(() => proof(msg));
   }
@@ -471,7 +472,7 @@ function openZoom(src) {
     clone.animate(morphFrames(from, clone.getBoundingClientRect(), clone), { duration: 440, easing: ease });
   }
   send({ type: "event", action: "zoom", target: zoomed.about.id, label: zoomed.about.label, values: {}, deliver: "later", v: version });
-  input.placeholder = "Ask about this";
+  hint();
 }
 
 function closeZoom(instant = false) {
@@ -479,7 +480,7 @@ function closeZoom(instant = false) {
   const { src, clone } = zoomed;
   zoomed = null;
   const done = () => { zoomLayer.hidden = true; zoomLayer.replaceChildren(); src.removeAttribute("data-zoom-source"); };
-  input.placeholder = state === "working" ? "Add to that, or press Esc to stop" : "Say something";
+  hint();
   if (instant || reduced || !src.isConnected) return done();
   zoomLayer.setAttribute("data-closing", "");
   clone.animate(morphFrames(src.getBoundingClientRect(), clone.getBoundingClientRect(), clone).reverse(), { duration: 300, easing: ease, fill: "forwards" }).finished.then(done);
@@ -648,7 +649,7 @@ function presence(next, at, wake) {
   if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
   $("#composer").toggleAttribute("data-working", next === "working");
-  input.placeholder = next === "working" ? "Add to that, or press Esc to stop" : next === "offline" ? "Reconnecting…" : "Say something";
+  hint();
   clearInterval(clock);
   statusEl.removeAttribute("data-on"); statusEl.title = "";
   if (next === "working") clock = setInterval(tick, 1000);
@@ -662,6 +663,10 @@ function presence(next, at, wake) {
     if (caption.dataset.kind === "you") fadeCaption(2500);
   }
 }
+// the line in the box: the conversation while there is one, else what words would do now
+function hint() {
+  input.placeholder = voice.line || (zoomed ? "Ask about this" : state === "working" ? "Add to that, or press Esc to stop" : state === "offline" ? "Reconnecting…" : "Say something");
+}
 function tick() {
   const s = Math.round((Date.now() - since) / 1000);
   if (s >= 8) { statusEl.textContent = `${s}s`; statusEl.setAttribute("data-on", ""); }
@@ -674,7 +679,7 @@ function say(text, kind = "you") {
   caption.setAttribute("data-on", "");
   caption.title = text;
   if (kind === "info") fadeCaption(5000);
-  if (kind === "voice") fadeCaption(4000);   // what the voice said, while it says it
+  if (kind === "heard" || kind === "said") fadeCaption(4000 + text.length * 30);   // spoken words, with captions on
 }
 // the agent's own line (<m-say>) takes the caption slot, so the echo of their words steps aside
 document.addEventListener("monad:say", () => fadeCaption(0));
@@ -770,7 +775,7 @@ addEventListener("keydown", (e) => {
 //   monad.send("seen", { id: 3 }, "later")     quiet context for the next thing they say
 //   monad.data, monad.state, monad.version     read-only views of the live screen
 //   monad.on("data" | "view" | "state", fn)    subscribe; returns an unsubscribe function
-const listeners = { data: new Set(), view: new Set(), state: new Set(), step: new Set() };
+const listeners = { data: new Set(), view: new Set(), state: new Set() };
 const fire = (kind, value) => { for (const fn of listeners[kind]) try { fn(value); } catch (e) { problems.push(`error in monad.on("${kind}"): ${e.message}`); } };
 window.monad = Object.freeze({
   send(action, values = {}, deliver = "now") {
@@ -783,23 +788,12 @@ window.monad = Object.freeze({
   get version() { return version; },
 });
 
-// Voice: GPT-Live talks while Monad works (page/voice.js). Spoken words reach Monad like typed ones.
-createVoice({
+// Voice: the microphone, the speakers and the light around them (page/voice.js); the host does the rest.
+const voice = createVoice({
   button: $("#mic"),
-  island: $("#voicebar"),
-  ask(text) {
-    if (ws?.readyState !== 1) return false;
-    send({ type: "say", text, source: "voice" });
-    say(text, "you");
-    presence("working", state === "working" ? since : Date.now());
-    return true;
-  },
-  stop: () => send({ type: "stop" }),
-  stage: () => stage.innerText,
-  line: () => stage.querySelector("m-say")?.textContent,
-  note: (what, details) => send({ type: "voice", what, ...details }),
+  hint,
+  send: (m) => ws?.readyState === 1 && (ws.send(m instanceof ArrayBuffer ? m : JSON.stringify({ type: "voice", ...m })), true),
   caption: say,
-  on: (kind, fn) => listeners[kind]?.add(fn),
 });
 
 connect();

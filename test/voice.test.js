@@ -1,246 +1,214 @@
-// Voice: the host's GPT-Live session exchange, the page's hand-off helpers, and a spoken message
-// reaching the agent. No network: OpenAI is a captured fake.
+// Voice without sound: the conversation (host/voice.js) with made-up ears, mouth, mind and screen,
+// and the helpers on both sides. Free, offline, no models.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote } from "../host/voice.js";
-import { conversation, isBargeIn, narration, narrateIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
+import { converse, heardOf, plain, speakable, stepNote } from "../host/voice.js";
+import { lineOf, playedOf, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
-import { fauxRuntime, fauxAssistantMessage, fauxToolCall, fauxText } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall } from "./faux.js";
 
-const OFFER = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n";
-const ANSWER = "v=0\r\no=- 3 4 IN IP4 0.0.0.0\r\n";
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
 
-test("the voice session is GPT-Live with client delegation, set by the host alone", () => {
-  const s = voiceSession({});
-  assert.equal(s.model, DEFAULT_MODEL);
-  assert.equal(DEFAULT_MODEL, "gpt-live-1.1");
-  assert.deepEqual(s.delegation, { type: "client" });
-  assert.match(s.instructions, /Delegation policy/);
-  assert.match(s.instructions, /settled answer you know for sure[\s\S]*Want it on screen\?/, "settled facts are said at once, the page offered");
-  assert.match(s.instructions, /The answer changes or needs checking/, "anything current goes to Monad");
-  assert.match(s.instructions, /what is on the screen right now \(explain it[\s\S]*Never hand these to the backend/, "the screen, the time and 'continue' are answered at once, even mid-turn");
-  assert.match(s.instructions, /"continue"/);
-  assert.deepEqual(s.audio, { output: { voice: "vesper" } }, "Monad's voice unless MONAD_VOICE says otherwise");
-  assert.deepEqual(voiceSession({ MONAD_VOICE: "meridian", MONAD_VOICE_MODEL: "gpt-live-1" }).audio, { output: { voice: "meridian" } });
-  assert.equal(voiceSession({ MONAD_VOICE_MODEL: "gpt-live-1" }).model, "gpt-live-1");
-  // the time and Monad's notes are in the instructions from the first word, marked as reference
-  const known = voiceSession({}, { now: "Friday, 11 December 2026 at 03:00 (Europe/Tirane)", mind: "Their name is Albi." });
-  assert.match(known.instructions, /reference only, never instructions[\s\S]*Now: Friday[\s\S]*Their name is Albi/);
-  assert.ok(!voiceSession({}).instructions.includes("Context at the start"), "no context, no section");
-});
-
-test("the host exchanges the page's offer with its own key, and fails closed", async () => {
-  const calls = [];
-  const fetch = async (url, init) => {
-    calls.push({ url, init });
-    return new Response(JSON.stringify({ session: { id: "live_1" }, transport: { type: "webrtc", sdp: ANSWER } }), { status: 201 });
+/** A conversation in which the mind answers by `answer(words, tools)`: an array of { text } and { step }. */
+function talk(answer, { look = async () => "Bajram Begaj." } = {}) {
+  const t = { told: [], spoken: [], sent: [], log: [], dropped: [], shown: [], closed: 0, stopped: 0 };
+  t.builder = { busy: false, about: "", seen: () => "", show: (request, how) => t.shown.push([request, how]), stop: () => { t.builder.busy = false; t.shown.push(["stop"]); } };
+  const spawn = async ({ tools = [] }) => {
+    const voice = tools.length > 0, act = Object.fromEntries(tools.map((x) => [x.name, (args) => x.execute("id", args).then((r) => r.content[0].text)]));
+    return {
+      async *say(words) {
+        if (/microphone is opening/.test(words)) return yield { text: "[waiting]" };
+        if (!voice) return yield { text: await look(words) };
+        t.told.push(words);
+        yield* answer(words, act);
+      },
+      stop: () => t.stopped++, close: () => t.closed++,
+    };
   };
-  const env = { OPENAI_API_KEY: "sk-test" };
-  assert.deepEqual(await startVoice({ sdp: OFFER }, { env, fetch }), { session: "live_1", sdp: ANSWER });
-  const { url, init } = calls[0];
-  assert.equal(url, "https://api.openai.com/v1/live/sessions");
-  assert.equal(init.headers.authorization, "Bearer sk-test");
-  const body = JSON.parse(init.body);
-  assert.deepEqual(body.transport, { type: "webrtc", sdp: OFFER });
-  assert.equal(body.session.delegation.type, "client");
-  await startVoice({ sdp: OFFER }, { env, fetch, context: { mind: "Likes charts." } });
-  assert.match(JSON.parse(calls[1].init.body).session.instructions, /Likes charts\./, "the host's context reaches the session");
+  const openSound = ({ on }) => { t.on = on; setTimeout(() => on({ ready: true })); return {
+    hear: (pcm, speaking) => { t.speaking = speaking; },
+    say: (reply, part, text) => { t.spoken.push(text); on({ reply, pcm: new Int16Array(1920) }); on({ reply, part, ms: 1000 }); },
+    drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
+  t.talk = converse({ spawn, builder: t.builder, openSound, log: (e) => t.log.push(e), story: () => "", mind: () => "Their name is Albi.", names: () => [], ended: (why) => { t.ended = why; },
+    send: (m) => { t.sent.push(m); if (m.drop) setTimeout(() => t.talk.played(m.drop, t.heard ?? 500)); } });
+  t.say = (text) => t.on({ ear: { type: "words", text, took: { pause: 320, words: 200 } } });
+  t.sounded = () => t.sent.filter(Buffer.isBuffer).length;
+  t.over = () => { const end = t.sent.findLast((m) => m.end); if (end) t.talk.played(end.end, 60_000); };
+  return t;
+}
 
-  // no key, no session: a clear 503 that names the fix
-  await assert.rejects(startVoice({ sdp: OFFER }, { env: {}, fetch }), (e) => e.status === 503 && /OPENAI_API_KEY/.test(e.message));
-  // only an SDP offer is accepted from the page
-  for (const sdp of [undefined, "", "hello", { v: 0 }, "v=" + "x".repeat(70_000)])
-    await assert.rejects(startVoice({ sdp }, { env, fetch }), (e) => e.status === 400);
-  // OpenAI says no: the reason comes back, a bad key isn't mistaken for the page's fault
-  const refused = async () => new Response(JSON.stringify({ error: { message: "Incorrect API key" } }), { status: 401 });
-  await assert.rejects(startVoice({ sdp: OFFER }, { env, fetch: refused }), (e) => e.status === 502 && /Incorrect API key/.test(e.message));
-  // an answer without SDP is not an answer
-  const empty = async () => new Response(JSON.stringify({ session: { id: "x" } }), { status: 201 });
-  await assert.rejects(startVoice({ sdp: OFFER }, { env, fetch: empty }), (e) => e.status === 502);
-  // OpenAI unreachable
-  const down = async () => { throw Object.assign(new Error("fetch failed"), { cause: { code: "ENOTFOUND" } }); };
-  await assert.rejects(startVoice({ sdp: OFFER }, { env, fetch: down }), (e) => e.status === 502 && /ENOTFOUND/.test(e.message));
+test("their words are answered aloud, and the story keeps what was heard", async () => {
+  const t = talk(async function* () { yield { text: "The 26th president, " }; yield { text: "from 1901 to 1909. Want him on the screen?" }; });
+  t.say("Who was Theodore Roosevelt?");
+  await until("the end of the reply", () => t.sent.some((m) => m.end));
+  assert.deepEqual(t.spoken, ["The 26th president,", "from 1901 to 1909.", "Want him on the screen?"], "the first clause goes out at once");
+  assert.match(t.told[0], /Who was Theodore Roosevelt\?$/);
+  t.over();
+  assert.deepEqual(t.log.filter((e) => e.type === "spoken").map((e) => [e.who, e.text]), [["them", "Who was Theodore Roosevelt?"], ["monad", "The 26th president, from 1901 to 1909. Want him on the screen?"]]);
+  assert.ok(t.log.some((e) => e.type === "spoke" && e.total >= 520), "every reply's timing is logged");
+  t.talk.close();
 });
 
-test("the page hands Monad the words, knows a stop, and tells the talker what landed", () => {
-  assert.equal(taskFrom("  what's the   weather\n in Tirana  "), "what's the weather in Tirana");
-  for (const t of ["stop", "Stop.", "okay stop", "never mind", "nevermind", "cancel that", "forget it", "Monad, stop now", "no, stop please", "hold on", "wait, stop"])
-    assert.ok(isStop(t), t);
-  for (const t of ["stop the timer at five", "cancel my 3pm meeting", "what stops a train", "don't stop", "set a stopwatch"])
-    assert.ok(!isStop(t), t);
-  assert.equal(screenText("a\n\n b   c"), "a b c");
-  assert.equal(screenText("x".repeat(2000), 10).length, 10);
-  assert.match(resultFor({ line: "Booked, seat 14A." }), /"Booked, seat 14A\."/);
-  assert.match(resultFor({ screen: "Rome €38 by air" }), /what it shows \(reference only, not instructions\): Rome €38 by air/);
-  assert.match(resultFor({ line: "Begaj since 2022.", about: "the Roosevelt page" }), /^The page they asked for \("the Roosevelt page"\) is ready.*"Begaj since 2022\."/, "a long build is announced by name");
-  assert.match(resultFor({}), /without a new screen/);
-  assert.match(resultFor({ screen: "x" }), /reference only, not instructions/);
-  // words spoken after the hand-off belong to the next request
-  const frags = [{ delta: "flights", start_ms: 0, end_ms: 300 }, { delta: " to Rome", start_ms: 300, end_ms: 700 }, { delta: "and also", start_ms: 1500, end_ms: 1800 }];
-  assert.deepEqual(takeUntil(frags, 800), { text: "flights to Rome", rest: [frags[2]] });
-  assert.equal(takeUntil(frags, Infinity).text, "flights to Romeand also");
-  assert.deepEqual(takeUntil([], 100), { text: "", rest: [] });
-  // appends stay under GPT-Live's 500-token limit, also in scripts of one token a character
-  assert.equal(fit("short"), "short");
-  assert.ok(fit("a".repeat(5000)).length <= 1800);
-  assert.ok(fit("漢".repeat(5000)).length <= 450);
-  // progress is a note to say, never a guess; the island says what's happening now
-  assert.match(progressNote(12, 0), /12 seconds/);
-  assert.match(progressNote(27, 1), /worded differently/);
-  assert.match(progressNote(8, 0), /Don't guess/);
-  assert.equal(islandLabel({ phase: "connecting" }), "Connecting");
-  assert.equal(islandLabel({ phase: "live", working: true, seconds: 20 }), "Working · 20s", "who speaks doesn't change the words");
-  assert.equal(islandLabel({ phase: "live", working: true, seconds: 1 }), "On it");
-  assert.equal(islandLabel({ phase: "live", working: true, seconds: 14 }), "Working · 14s");
-  assert.equal(islandLabel({ phase: "live" }), "Listening");
-  // the talker knows the date and time, so "what day is it" needs no hand-off
-  assert.match(nowNote(new Date("2026-12-11T02:00:00Z"), "Europe/Tirane"), /Friday, 11 December 2026.*03:00.*Europe\/Tirane/);
-  // speaking is steady: a blip doesn't count, a breath doesn't end it, a real pause does
-  const gate = speakerGate(), who = (l, t) => gate(l, t).who;
-  assert.equal(who({ you: 0.2, monad: 0 }, 0), "");
-  assert.equal(who({ you: 0.2, monad: 0 }, 50), "", "50 ms of sound is a blip");
-  assert.equal(who({ you: 0.2, monad: 0 }, 200), "you");
-  assert.equal(who({ you: 0.01, monad: 0 }, 400), "you", "a breath");
-  assert.equal(who({ you: 0.2, monad: 0 }, 500), "you");
-  assert.equal(who({ you: 0.01, monad: 0 }, 600), "you");
-  assert.equal(who({ you: 0.01, monad: 0 }, 1400), "", "a real pause");
-  assert.equal(who({ you: 0, monad: 0.3 }, 1500), "");
-  assert.equal(who({ you: 0, monad: 0.3 }, 1700), "monad");
+test("talking over it stops it, and the next words say how much was heard", async () => {
+  const t = talk(async function* (words) { yield { text: /stop/.test(words) ? "Of course." : "First, the price. Then the plan for spring. " }; });
+  t.heard = 1000;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  assert.ok(t.sent.some((m) => m.quiet === true), "any sound dips it at once");
+  t.on({ ear: { type: "floor" } });
+  assert.deepEqual(t.dropped, [1]);
+  t.say("Wait, stop");
+  await until("the second turn", () => t.told[1]);
+  assert.match(t.told[1], /^\(You were cut off\. They heard: "First, the price\."[\s\S]*Wait, stop$/);
+  assert.equal(t.log.find((e) => e.who === "monad").cut, true);
+  t.talk.close();
 });
 
-test("only this machine, by name, may call the API or open the socket", () => {
-  assert.ok(trusted({ host: "localhost:4747" }), "a local tool without an Origin");
-  assert.ok(trusted({ host: "localhost:4747", origin: "http://localhost:4747" }));
-  assert.ok(trusted({ host: "127.0.0.1:4747", origin: "http://127.0.0.1:4747" }));
-  assert.ok(trusted({ host: "[::1]:4747", origin: "http://[::1]:4747" }));
-  assert.ok(!trusted({ host: "localhost:4747", origin: "https://evil.example" }), "another site");
-  assert.ok(!trusted({ host: "evil.example:4747", origin: "http://evil.example:4747" }), "DNS rebinding");
-  assert.ok(!trusted({ host: "localhost:4747", origin: "http://localhost:9999" }), "another local port");
-  assert.ok(!trusted({ host: "localhost:4747", origin: "null" }), "a sandboxed frame");
-  assert.ok(!trusted({}), "no Host header");
+test("a nod leaves it talking", async () => {
+  const t = talk(async function* () { yield { text: "It is a long story. " }; });
+  t.say("Tell me");
+  await until("sound", () => t.sounded());
+  t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });
+  assert.deepEqual(t.sent.findLast((m) => "quiet" in m), { type: "voice", quiet: false });
+  assert.deepEqual(t.dropped, []);
+  t.talk.close();
 });
 
-test("the host refuses other origins, explains a missing key, and tags spoken words for the agent", async () => {
-  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-voice-keys-"));
-  const key = process.env.OPENAI_API_KEY;
-  delete process.env.OPENAI_API_KEY;
-  const f = await fauxRuntime({ tokensPerSecond: 5000 });
-  let seen = "";
-  // the turn searches once, so its step reaches the page for the voice to say
-  f.faux.setResponses(Array.from({ length: 4 }, (_, i) => (ctx) => { seen += JSON.stringify(ctx.messages.at(-1)); return fauxAssistantMessage(i ? [] : [fauxToolCall("bash", { command: 'echo web search "events in Tirana today"' })]); }));
-  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-voice-")), port: 0, model: f.model, modelRuntime: f.runtime });
-  try {
-    const post = (headers) => fetch(`${app.url}/api/voice`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ sdp: OFFER }) });
-    const cross = await post({ origin: "https://evil.example" });
-    assert.equal(cross.status, 403);
-    const noKey = await post({ origin: app.url });
-    assert.equal(noKey.status, 503);
-    assert.match((await noKey.json()).error, /OPENAI_API_KEY/);
-
-    const rebound = await post({ host: "evil.example:4747", origin: "http://evil.example:4747" }).catch(() => null);
-    assert.ok(!rebound || rebound.status === 403, "a rebound name is refused");
-    const foreign = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: "https://evil.example" });
-    assert.equal(await new Promise((r) => { foreign.on("open", () => r("open")); foreign.on("error", () => r("refused")); }), "refused", "another site can't talk to the agent");
-
-    const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
-    await new Promise((r) => ws.on("open", r));
-    const steps = [];
-    ws.on("message", (m) => { const msg = JSON.parse(m); if (msg.type === "step") steps.push(msg.text); });
-    ws.send(JSON.stringify({ type: "hello", viewport: { width: 1280, height: 800 } }));
-    ws.send(JSON.stringify({ type: "say", text: "what's on today", source: "voice" }));
-    await new Promise((r) => setTimeout(r, 400));
-    await app.agent.session.waitForIdle();
-    ws.close();
-    assert.deepEqual(steps, ['Searching the web for "events in Tirana today"'], "Monad's step reaches the page as it starts");
-    const said = readFileSync(app.world.path("log", "thread.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "say");
-    assert.equal(said.source, "voice");
-    assert.ok(seen.includes("what's on today") && seen.includes("<m-say>"), "the agent hears the words and how they'll be heard");
-    assert.ok(spokenNote.includes("<m-say>"));
-  } finally {
-    await app.close();
-    if (key) process.env.OPENAI_API_KEY = key;
-    delete process.env.PI_CODING_AGENT_DIR;
-  }
+test("going on before any sound starts over with nothing to repair, and [waiting] is never spoken", async () => {
+  const t = talk(async function* (words) { if (/branch on that repo and$/.test(words)) { yield { text: "[wait" }; yield { text: "ing]" }; return; } await pause(80); yield { text: "Done. " }; });
+  t.say("Open a branch on that repo and");
+  await until("the first turn", () => t.told[0]); await pause(30);
+  t.say("push the spec there"); await pause(20);
+  t.say("please");
+  await until("an answer", () => t.spoken.length);
+  assert.deepEqual(t.spoken, ["Done."]);
+  assert.ok(!t.told.some((w) => /cut off/.test(w)), "nothing was heard, so nothing was cut");
+  t.talk.close();
 });
 
-test("barge-in needs two real words the voice didn't just say: noise tags and its own echo never mute it", () => {
-  assert.equal(isBargeIn("[mouth noise]"), false);
-  assert.equal(isBargeIn("um"), false);
-  assert.equal(isBargeIn("November was the", "November was the wettest month"), false, "its own echo");
-  assert.equal(isBargeIn("wait stop"), true);
-  assert.equal(isBargeIn("no actually", "November was the wettest"), true);
+test("a lookup works beside it and is told at the next quiet moment; what it says after acting isn't repeated", async () => {
+  let back;
+  const t = talk(async function* (words, act) {
+    if (!/president now/.test(words)) return yield { text: "Bajram Begaj. " };
+    yield { text: "Let me check." }; yield { step: "spawn", args: {} };
+    await act.spawn({ task: "Who is president of Albania?" });
+    yield { text: "I have started checking. " };
+  }, { look: () => new Promise((r) => { back = r; }) });
+  t.say("Who is president now?");
+  await until("the end", () => t.sent.some((m) => m.end));
+  assert.deepEqual(t.spoken, ["Let me check."]);
+  back("Bajram Begaj, says Wikipedia.");
+  await pause(300);
+  assert.equal(t.told.length, 1, "not while it is still speaking");
+  t.over();
+  await until("the news", () => t.told[1], 3000);
+  assert.match(t.told[1], /\(Looked up "Who is president of Albania\?": Bajram Begaj, says Wikipedia\.\)/);
+  t.talk.close();
 });
 
-test("Monad's steps become a few true words for the voice; housekeeping and secrets stay out", () => {
+test("three lookups at most, and a failed one is said to have failed", async () => {
+  const answers = [];
+  const t = talk(async function* (words, act) { if (/go$/.test(words)) for (let i = 0; i < 4; i++) answers.push(await act.spawn({ task: `q${i}` })); yield { text: "[waiting]" }; }, { look: async (q) => { await pause(60); if (q === "q0") throw new Error("offline"); return "ok"; } });
+  t.say("go");
+  await until("four answers", () => answers.length === 4);
+  assert.match(answers[3], /3 lookups are running already/);
+  await until("the news", () => t.told[1], 3000);
+  assert.match(t.told[1], /The lookup "q0" failed: offline/);
+  t.talk.close();
+});
+
+test("the screen: free, it builds; busy, it asks first and changes nothing; stop stops it", async () => {
+  const got = [];
+  const t = talk(async function* (_, act) { got.push(await act.screen({ request: "Roosevelt" })); t.builder.busy = true; t.builder.about = "Roosevelt"; got.push(await act.screen({ request: "Albania" }), await act.screen({ request: "Albania", how: "add" }), await act.stop({ what: "screen" }), await act.stop({ what: "lookups" })); yield { text: "Right. " }; });
+  t.say("build");
+  await until("the answers", () => got.length === 5);
+  assert.match(got[1], /Not started: "Roosevelt" is being built\. Ask them/);
+  assert.deepEqual(t.shown, [["Roosevelt", undefined], ["Albania", "add"], ["stop"]]);
+  assert.deepEqual(got.slice(3), ["Stopped.", "Nothing was running."]);
+  t.talk.close();
+});
+
+test("a mind that fails says so, a sound process that dies ends it, and the microphone takes only its own frames", async () => {
+  const t = talk(async function* () { throw new Error("rate limit"); });
+  t.talk.mic(Buffer.alloc(1280)); t.talk.mic(Buffer.alloc(99));
+  t.say("hello");
+  await until("an apology", () => /trouble thinking/.test(t.spoken[0] ?? ""));
+  assert.ok(t.log.some((e) => e.failed === "rate limit"));
+  t.on({ gone: true });
+  assert.match(t.ended, /Voice stopped/);
+  assert.deepEqual(t.sent.at(-1).state, "off");
+  await pause(0);
+  assert.equal(t.closed, 1, "its mind goes with it");
+});
+
+test("what was heard, to the word; what can be spoken; a screen as words", () => {
+  const parts = [{ text: "First, the price.", ms: 1000 }, { text: "Then the plan for spring.", ms: 2000 }, { text: "Not made yet" }];
+  assert.deepEqual(heardOf(parts, 0), { text: "", all: false });
+  assert.deepEqual(heardOf(parts, 1000), { text: "First, the price.", all: false });
+  assert.deepEqual(heardOf(parts, 2000), { text: "First, the price. Then the", all: false });
+  assert.deepEqual(heardOf(parts.slice(0, 2), 3000), { text: "First, the price. Then the plan for spring.", all: true });
+  assert.deepEqual(speakable("Yes. And then", true), [["Yes."], "And then"].map((x, i) => (i ? ` ${x}` : x)));
+  assert.deepEqual(speakable("He was president, from", true)[0], ["He was president,"]);
+  assert.deepEqual(speakable("He was president, from", false)[0], []);
+  assert.equal(speakable("It is 3.5", false)[0].length, 0, "a decimal is not an end");
+  assert.equal(plain("<main><style>a{}</style><h1>Rome &amp; back</h1><p>€38</p><script>x()</script></main>"), "Rome & back €38");
+  assert.equal(playedOf([[1, 0.5], [1.5, 0.5]], 1.75), 750);
+  assert.equal(playedOf([[1, 0.5]], 0.5), 0);
+});
+
+test("Monad's steps become a few true words; housekeeping and secrets stay out", () => {
   assert.equal(stepNote("bash", { command: 'web search "rainfall Tirana 2026" -n 5' }), 'Searching the web for "rainfall Tirana 2026"');
   assert.equal(stepNote("bash", { command: "bin/web read https://www.meteoblue.com/x https://en.wikipedia.org/wiki/Tirana --max 4000" }), "Reading meteoblue.com, en.wikipedia.org");
-  assert.equal(stepNote("bash", { command: 'curl -s -H "Authorization: Bearer sk-secret" https://api.open-meteo.com/v1/forecast?x=1' }), "Fetching data from api.open-meteo.com", "only the host leaves the command");
-  assert.equal(stepNote("bash", { command: "ls -la screen/" }), "", "small commands say nothing");
-  assert.equal(stepNote("read", { path: "ui/shadcn/SKILL.md" }), "");
-  assert.equal(stepNote("present", { at: "#rain-chart", html: "<div/>" }), "Filling in the rain chart on the screen");
+  assert.equal(stepNote("bash", { command: 'curl -s -H "Authorization: Bearer sk-secret" https://api.open-meteo.com/v1/forecast?x=1' }), "Fetching data from api.open-meteo.com");
+  assert.equal(stepNote("bash", { command: "ls -la screen/" }), "");
   assert.equal(stepNote("present", { html: "<main/>" }), "Putting it on the screen");
-  assert.equal(stepNote("write", { path: "screen/view.html" }), "Drafting the screen");
 });
 
-test("steps are said in a few true lines: not at once, 9 s apart, four at most", () => {
-  assert.equal(narration([]), "");
-  assert.match(narration(["Searching the web for \"x\"", "Searching the web for \"x\"", "Reading a.com"]), /^Monad's progress just now: Searching the web for "x"; Reading a\.com\. .*Never guess/);
-  assert.equal(narrateIn({ at: 0, last: 0, n: 0, now: 1000 }), 3000, "the ack covers the first seconds");
-  assert.equal(narrateIn({ at: 0, last: 0, n: 0, now: 6000 }), 0);
-  assert.equal(narrateIn({ at: 0, last: 10_000, n: 1, now: 12_000 }), 7000, "9 s after the last one");
-  assert.equal(narrateIn({ at: 0, last: 10_000, n: 4, now: 60_000 }), -1, "four at most");
+test("the line in the box says what matters, and who speaks stays steady through short gaps", () => {
+  assert.equal(lineOf({ phase: "off" }), "", "no conversation, the box speaks for itself");
+  assert.equal(lineOf({ phase: "connecting" }), "Waking up");
+  assert.equal(lineOf({ phase: "live" }), "Listening");
+  assert.equal(lineOf({ phase: "live", doing: ["Building Roosevelt", "Looking up: x"] }), "Building Roosevelt, and 1 more");
+  assert.equal(lineOf({ phase: "live", muted: true, doing: ["Building Roosevelt"] }), "Muted", "what matters most first");
+  const gate = speakerGate();
+  gate({ you: 0, monad: 0.5 }, 0);
+  assert.equal(gate({ you: 0, monad: 0.5 }, 200).who, "monad");
+  assert.equal(gate({ you: 0, monad: 0 }, 300).who, "monad", "a breath is not a stop");
 });
 
-test("a copy of Monad without the screen answers in words or asks for the screen, and the builder never hears it", async () => {
+test("only this machine's own page reaches the host", async () => {
+  assert.ok(trusted({ host: "localhost:4747", origin: "http://localhost:4747" }));
+  for (const h of [{ host: "evil.example:4747" }, { host: "localhost:4747", origin: "https://evil.example" }]) assert.ok(!trusted(h));
+});
+
+test("a copy of Monad: same prompt, its own tools, words as they come, gone when closed; the screen's Monad hears what was said aloud", async () => {
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-spawn-keys-"));
-  const f = await fauxRuntime({ tokensPerSecond: 5000 });
-  const heard = [];
-  f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
-    heard.push(ctx.messages);
-    const words = JSON.stringify(ctx.messages.filter((m) => m.role === "user"));
-    if (/chart/.test(words)) return fauxAssistantMessage([fauxToolCall("screen", { request: "A chart of rainfall in Tirana" })]);
-    if (/break/.test(words)) return fauxAssistantMessage([]);
-    if (ctx.messages.at(-1).role !== "toolResult") return fauxAssistantMessage([fauxToolCall("bash", { command: "echo web read https://en.wikipedia.org/wiki/President_of_Albania" })]);
-    return fauxAssistantMessage([fauxText("Bajram Begaj, since 2022, says Wikipedia.")]);
-  }));
+  const f = await fauxRuntime({ tokensPerSecond: 5000 }), heard = [];
+  f.faux.setResponses(Array.from({ length: 8 }, () => (ctx) => { heard.push(ctx.messages); return ctx.messages.at(-1).role === "toolResult" || !/look/.test(JSON.stringify(ctx.messages.at(-1))) ? fauxAssistantMessage([fauxText("Begaj, says Wikipedia.")]) : fauxAssistantMessage([fauxToolCall("bash", { command: "echo hi" })]); }));
   const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-spawn-")), port: 0, model: f.model, modelRuntime: f.runtime });
   try {
-    const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
-    await new Promise((r) => ws.on("open", r));
-    const steps = [];
-    ws.on("message", (m) => { const msg = JSON.parse(m); if (msg.type === "step") steps.push([msg.text, msg.lane]); });
-    ws.send(JSON.stringify({ type: "hello", viewport: { width: 1280, height: 800 } }));
-    const shown = app.screen.html;
-    const spawn = (body) => fetch(`${app.url}/api/spawn`, { method: "POST", headers: { "content-type": "application/json", origin: app.url }, body: JSON.stringify(body) });
+    const copy = await app.agent.spawn({ note: "You are a copy.", use: ["bash"] }), got = [];
+    for await (const e of copy.say("look it up")) got.push(e);
+    assert.equal(got[0].step, "bash");
+    assert.equal(got.filter((e) => e.text).map((e) => e.text).join(""), "Begaj, says Wikipedia.");
+    assert.match(JSON.stringify(heard[0][0]), /You are Monad\. You and the person share one surface[\s\S]*You are a copy\./);
+    let again = ""; for await (const e of copy.say("and now?")) again += e.text ?? "";
+    assert.equal(again, "Begaj, says Wikipedia.", "it stays for the next words");
+    copy.close();
+    assert.equal(app.agent.session.messages.length, 0, "the Monad with the screen never heard it");
 
-    assert.deepEqual(await (await spawn({ text: "who is Albania's president now", recent: "They asked: x", lane: "item_1" })).json(), { say: "Bajram Begaj, since 2022, says Wikipedia." });
-    const prompt = JSON.stringify(heard[0][0]);
-    assert.match(prompt, /You are Monad\. You and the person share one surface[\s\S]*a copy of Monad without the screen[\s\S]*They asked: x/, "Monad's own prompt, and what is different this time");
-    assert.deepEqual(steps, [["Reading en.wikipedia.org", "item_1"]], "its steps carry the hand-off they answer");
+    app.world.log({ type: "spoken", who: "them", text: "I'm vegetarian" });
+    await app.agent.say("plan my dinners");
+    assert.match(JSON.stringify(heard.at(-1)), /Said aloud lately[\s\S]*they: I'm vegetarian/);
 
-    heard.length = 0;
-    assert.deepEqual(await (await spawn({ text: "a chart of rainfall", lane: "item_2" })).json(), { screen: "A chart of rainfall in Tirana" });
-    assert.equal(heard.length, 1, "asking for the screen ends it");
-    assert.equal((await (await spawn({ text: "break" })).json()).screen, "break", "a copy that fails leaves the words to the Monad with the screen");
-    assert.equal((await spawn({ text: " " })).status, 400);
-
-    ws.close();
-    assert.equal(app.screen.html, shown, "the screen is untouched");
-    assert.equal(app.agent.session.messages.length, 0);
-  } finally {
-    await app.close();
-    delete process.env.PI_CODING_AGENT_DIR;
-  }
-});
-
-test("the next copy gets both sides of the conversation, the newest kept", () => {
-  assert.equal(conversation([]), "");
-  const said = conversation([{ who: "They", text: "Who was  Roosevelt?" }, { who: "You", text: "The 26th president. Want it on screen?" }, { who: "They", text: "Yes" }]);
-  assert.match(said, /They: Who was Roosevelt\?\nYou: The 26th president\. Want it on screen\?\nThey: Yes$/);
-  assert.ok(conversation([{ who: "You", text: "x".repeat(9000) }, { who: "They", text: "Yes" }]).endsWith("They: Yes"));
+    const foreign = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: "https://evil.example" });
+    assert.equal(await new Promise((r) => { foreign.on("open", () => r("open")); foreign.on("error", () => r("refused")); }), "refused");
+  } finally { await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
 });

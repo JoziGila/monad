@@ -26,8 +26,10 @@
     "ws": "^8.18.0"
   },
   "optionalDependencies": {
+    "onnxruntime-node": "1.31.1",
     "pi-claude-bridge": "^0.13.3",
-    "playwright": "^1.63.0"
+    "playwright": "^1.63.0",
+    "sherpa-onnx-node": "2.0.4"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2"

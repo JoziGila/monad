@@ -47,7 +47,7 @@ async function main() {
   const port = Number(values.port || process.env.MONAD_PORT || 4747);
   const model = values.model || process.env.MONAD_MODEL;
   const thinking = values.thinking || process.env.MONAD_THINKING || "low";
-  const extensions = values.extension || [];
+  const extensions = (values.extension || []).map((e) => resolve(e));   // from where they typed it; pi would look inside world/
   const open = !values["no-open"] && process.stdout.isTTY;
   const dir = resolve(values.dir || process.env.MONAD_WORLD || join(repo, "world"));
   const keys = resolve(process.env.MONAD_KEYS || join(homedir(), ".monad", "keys"));

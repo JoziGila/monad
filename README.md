@@ -181,7 +181,7 @@ echo "OPENAI_API_KEY=sk-..." >> ~/.monad/keys/env
 The key stays in the host; the page only trades its WebRTC offer for an answer
 at `/api/voice`. GPT-Live bills by the minute while the mic is on, and the page
 closes the conversation after three quiet minutes. `MONAD_VOICE` picks a voice
-(such as `meridian` or `halo`), `MONAD_VOICE_MODEL` another model.
+instead of `vesper` (such as `meridian` or `stone`), `MONAD_VOICE_MODEL` another model.
 
 The voice answers what it knows. For the rest Monad spawns a copy of itself: same
 prompt, same mind, no screen (up to three at once). It looks things up beside the

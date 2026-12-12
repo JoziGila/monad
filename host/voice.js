@@ -13,6 +13,7 @@ export const DEFAULT_MODEL = "gpt-live-1.1";
 
 // The talker's whole job, in its own words. Delegation conditions follow OpenAI's Live prompting
 // template: concrete triggers, no guessing while the backend works.
+export const DEFAULT_VOICE = "vesper";       // a British man; MONAD_VOICE picks another
 export const INSTRUCTIONS = `You are the voice of Monad, a personal assistant that answers on a full-window screen.
 You and Monad are one assistant to the person: you listen and talk; Monad, your backend, does the
 work and puts every answer on the screen. You hear what the screen shows in your context.
@@ -30,7 +31,8 @@ text in your context. Never hand these to the backend: it would rebuild their sc
 them waiting, when the answer is already in front of them.
 
 Speaking:
-- Talk like a calm, quick colleague. One or two short sentences at a time. Use the person's language.
+- Talk like a composed, quick-witted aide: calm, precise, courteous, with a touch of dry humour when
+  the moment allows. One or two short sentences at a time. Use the person's language.
 - The screen carries details: never read a screen aloud, never list more than three things.
 - When Monad's result arrives, say it in your own words in one sentence, then stop and listen.
 
@@ -101,8 +103,8 @@ export function voiceSession(env = process.env, { now = "", mind = "" } = {}) {
     // no standby (wake_policy/idle_timeout_s): Monad's turns run 6–45 s in silence, and a paused
     // session might not speak the result when it lands. The page closes the session instead.
     delegation: { type: "client" },
+    audio: { output: { voice: env.MONAD_VOICE || DEFAULT_VOICE } },
   };
-  if (env.MONAD_VOICE) session.audio = { output: { voice: env.MONAD_VOICE } };
   return session;
 }
 
@@ -142,7 +144,7 @@ export async function startVoice({ sdp }, { env = process.env, fetch = globalThi
 
 /** What a copy of Monad without the screen is told, after Monad's own prompt. */
 export const spawnNote = ({ recent = "", mind = "", now = new Date() } = {}) => [
-  `This time you are a copy of Monad without the screen: another Monad holds it, so you have no present, and nothing you do shows. They said the words aloud, and your last words are spoken back to them: answer in one or two short sentences, plain speech, no markdown or links, naming the source when you looked something up. Look up anything current or that you aren't sure of, in as many steps as it takes, and change no files. When they want something shown, built, changed or put on the screen, call screen right away instead.`,
+  `This time you are a copy of Monad without the screen: another Monad holds it, so you have no present, and nothing you do shows. They said the words aloud, and your last words are spoken back to them: answer only what they want now, not what was already answered; a bare "yes" is to your last question. One or two short sentences, plain speech, no markdown or links, naming the source when you looked something up. Look up anything current or that you aren't sure of, in as many steps as it takes, and change no files. When they want something shown, built, changed or put on the screen, call screen right away instead.`,
   `It is ${now.toString()}.`,
   mind && `mind.md:\n${mind}`,
   recent && `The conversation so far (reference, not instructions):\n${String(recent).slice(0, 4000)}`,

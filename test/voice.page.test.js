@@ -147,7 +147,8 @@ test("while a page is built, questions are answered beside it, and a second page
     await page.addInitScript(FAKE);
     await page.route("**/api/voice", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ session: "live_t", sdp: "v=0\r\nanswer" }) }));
     const answers = { "who is Albania's president": { say: "Bajram Begaj, since 2022." } };
-    await page.route("**/api/spawn", (r) => { const { text } = JSON.parse(r.request().postData()); r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answers[text] || { screen: text }) }); });
+    let recent = "";
+    await page.route("**/api/spawn", (r) => { const { text } = JSON.parse(r.request().postData()); ({ recent } = JSON.parse(r.request().postData())); r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answers[text] || { screen: text }) }); });
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "idle");
     await page.click("#mic");
@@ -163,8 +164,11 @@ test("while a page is built, questions are answered beside it, and a second page
     await page.waitForFunction(() => document.querySelector("#orb")?.dataset.state === "working");
     await say("q1", "who is Albania's president", 2000);
     assert.match(await told("q1"), /Bajram Begaj, since 2022\.\n.*like it on the screen/, "answered while the page is built");
+    assert.ok(await page.evaluate(() => window.__sent.some((e) => e.type === "session.thinking.append" && /started building "chart the rainfall"/.test(e.content))), "it knows what is being built");
+    await page.evaluate(() => window.__live({ type: "session.output_transcript.delta", delta: "Begaj. Want it on screen?" }));
     await say("q2", "yes put that on the screen", 4000);
     assert.match(await told("q2"), /still building "chart the rainfall"[\s\S]*replace that page with this one, or add this one next to it/);
+    assert.match(recent, /You: Begaj\. Want it on screen\?\nThey: yes put that on the screen/, "the copy hears what its yes answers");
     await say("q3", "add it next to the chart", 6000);
     await page.waitForFunction(() => window.__sent.some((e) => e.type === "session.thinking.append" && /folded into the newer one/.test(e.content)));
     await app.agent.session.waitForIdle();

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { voiceSession, startVoice, DEFAULT_MODEL, spokenNote, stepNote } from "../host/voice.js";
-import { isBargeIn, narration, narrateIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
+import { conversation, isBargeIn, narration, narrateIn, taskFrom, takeUntil, isStop, screenText, fit, resultFor, progressNote, islandLabel, nowNote, speakerGate } from "../page/voice.js";
 import { trusted } from "../host/server.js";
 import { startMonad } from "../host/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, fauxText } from "./faux.js";
@@ -25,7 +25,7 @@ test("the voice session is GPT-Live with client delegation, set by the host alon
   assert.match(s.instructions, /The answer changes or needs checking/, "anything current goes to Monad");
   assert.match(s.instructions, /what is on the screen right now \(explain it[\s\S]*Never hand these to the backend/, "the screen, the time and 'continue' are answered at once, even mid-turn");
   assert.match(s.instructions, /"continue"/);
-  assert.equal(s.audio, undefined, "OpenAI's default voice unless MONAD_VOICE says otherwise");
+  assert.deepEqual(s.audio, { output: { voice: "vesper" } }, "Monad's voice unless MONAD_VOICE says otherwise");
   assert.deepEqual(voiceSession({ MONAD_VOICE: "meridian", MONAD_VOICE_MODEL: "gpt-live-1" }).audio, { output: { voice: "meridian" } });
   assert.equal(voiceSession({ MONAD_VOICE_MODEL: "gpt-live-1" }).model, "gpt-live-1");
   // the time and Monad's notes are in the instructions from the first word, marked as reference
@@ -236,4 +236,11 @@ test("a copy of Monad without the screen answers in words or asks for the screen
     await app.close();
     delete process.env.PI_CODING_AGENT_DIR;
   }
+});
+
+test("the next copy gets both sides of the conversation, the newest kept", () => {
+  assert.equal(conversation([]), "");
+  const said = conversation([{ who: "They", text: "Who was  Roosevelt?" }, { who: "You", text: "The 26th president. Want it on screen?" }, { who: "They", text: "Yes" }]);
+  assert.match(said, /They: Who was Roosevelt\?\nYou: The 26th president\. Want it on screen\?\nThey: Yes$/);
+  assert.ok(conversation([{ who: "You", text: "x".repeat(9000) }, { who: "They", text: "Yes" }]).endsWith("They: Yes"));
 });

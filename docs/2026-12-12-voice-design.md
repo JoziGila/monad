@@ -75,6 +75,23 @@ From the `voice-local` branch, with a computer voice as the speaker:
 - Parakeet took 356 ms per turn on Apple's GPU runtime. Its speed in Node is unknown.
 - Phonon's first sound came after 13 ms, but it runs only through a Python package. Kokoro took 1.3 s.
 
+**Step 1, Claude kept alive through pi: proven** on a local copy of the bridge, with `read` and
+`bash` loaded, first clause ready to speak:
+
+| | Haiku 5.5 | Sonnet 5.5 |
+|---|---|---|
+| The bridge as it is | 2.85 s | 2.5 s |
+| Process rests between turns | 1.1–1.2 s | 1.2 s |
+| …and the person's Claude Code hooks stay out | **0.78 s** | **0.96 s** |
+
+- **Resting** takes about 85 lines in the bridge. It keeps the process after an answer and gives it the
+  next words when the bridge's own history check says nothing else changed; otherwise it starts
+  fresh, as now. A cut-off stops the answer, not the process: the next reply came after 0.83 s, and
+  Claude knew it had been cut off.
+- **Hooks:** the bridge loads the person's `~/.claude` settings, so their plugins' hooks run on every
+  Monad turn. Here that costs about 0.35 s a turn, and plugin messages meant for Claude Code land in
+  Monad's context. Typed turns are affected today. The fix is one setting, `disableAllHooks`.
+
 **Step 1, voices and words, in Node on the same Mac:**
 
 | | Result |
@@ -271,12 +288,12 @@ Monad's side holds only what was actually heard. Then:
 | Pause noticed | 200 ms | setting |
 | Finished? | 30 ms | measured in Python |
 | Words | 85–260 ms | measured in Node, for 1–4 s of speech |
-| First clause from Claude | 680–870 ms | measured, process kept alive |
+| First clause from Claude | 780–960 ms | measured through pi, resting, no hooks |
 | First sound | 57 ms | measured in Node |
 | Playing it | about 50 ms | assumption |
-| **Total** | **1.1–1.3 s** | goal: 1.2 s typical |
+| **Total** | **1.2–1.55 s** | goal: 1.2 s typical |
 
-That holds only if Claude can be kept alive through pi (open question 1). If needed, one lever comes first: send the words
+That needs both bridge changes above (open question 1). If needed, one lever comes first: send the words
 to Claude at the first pause, before "finished" is certain. 5.1 already makes that safe. It costs
 extra turns on the plan, so it waits until the log shows it's needed.
 
@@ -387,8 +404,9 @@ step 4.
 ## 13. Open questions
 
 1. **Where does "Claude kept alive" live?** Recommended: in `pi-claude-bridge`, offered to its
-   author, because every Monad turn gets faster and Monad gains no code. It is someone else's
-   project, so we prove it on a local copy first, and opening anything there waits for Albi's yes.
+   author, because every Monad turn gets faster and Monad gains no code. It now works on a local copy,
+   which is a proof, not a finished change: it still needs tool turns, compaction, restarts and the
+   bridge's own tests checked. Opening anything there waits for Albi's yes.
    The fallback, Monad running Claude Code directly for voice, is a second way to run a mind. It is
    what this project says no to (one mind, one way to run it), so it needs a fresh decision.
 2. **Do we need the "finished?" model at all?** We agreed on two small ears plus Claude. The numbers

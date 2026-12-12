@@ -1,0 +1,142 @@
+/* Monad base: plain HTML looks right before any class is added, and every Tailwind or
+   Basecoat class still wins (this sits in the base layer). Plus the few behaviours the
+   page runtime relies on: change marks, entrances, focus, depth on tap, and fitting any size. */
+
+@layer base {
+  @scope (#stage, #zoom, #ghost, #proof) {
+    :scope {
+      font-family: var(--font-sans);
+      font-size: clamp(14px, 0.9cqmin + 6px, 20px);   /* type follows the stage, phone to wall */
+      line-height: 1.5;
+      color: var(--foreground);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    *, ::before, ::after { border-color: var(--border); }   /* shadcn's default: hairlines, never currentColor */
+
+    h1 { font-size: 2.75em; font-weight: 600; letter-spacing: -0.045em; line-height: 1.05; text-wrap: balance; }
+    h2 { font-size: 1.875em; font-weight: 600; letter-spacing: -0.035em; line-height: 1.12; text-wrap: balance; }
+    h3 { font-size: 1.125em; font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; }
+    h4 { font-size: 0.875em; font-weight: 600; }
+    p { max-width: 64ch; text-wrap: pretty; color: color-mix(in oklab, var(--foreground) 84%, var(--muted-foreground)); }
+    small, figcaption { font-size: 0.875em; color: var(--muted-foreground); }
+    strong, b { font-weight: 600; color: var(--foreground); }
+    a:not([class]) { color: var(--foreground); text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+    a:not([class]):hover { text-decoration-color: var(--foreground); }
+    code, kbd { font-family: var(--font-mono); font-size: 0.875em; }
+    :not(pre) > code { background: var(--muted); border-radius: 6px; padding: 0.1em 0.35em; }
+    pre { font-family: var(--font-mono); font-size: 0.8125em; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1em; overflow: hidden; }
+    hr { border: 0; border-top: 1px solid var(--border); width: 100%; }
+    ul:not([class]), ol:not([class]) { padding-left: 1.2em; display: grid; gap: 0.4em; }
+    ul:not([class]) { list-style: disc; } ol:not([class]) { list-style: decimal; }
+    li::marker { color: var(--muted-foreground); }
+    mark { background: color-mix(in oklab, var(--warning) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 0.15em; }
+    blockquote { border-left: 2px solid var(--border); padding-left: 1em; color: var(--muted-foreground); }
+    img { border-radius: var(--radius); }
+
+    /* an article is a card, an aside a quiet panel */
+    article:not([class*="card"]) {
+      background: var(--card); border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px);
+      padding: 1.5em; display: flex; flex-direction: column; gap: 0.75em; min-width: 0;
+    }
+    article > header:not([class]) { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75em; }
+    aside:not([class]) { background: var(--muted); border-radius: var(--radius); padding: 1em 1.25em; display: flex; flex-direction: column; gap: 0.5em; }
+
+    /* bare controls look like shadcn's outline button and input */
+    button:not([class], [role="tab"]) {
+      font: inherit; font-size: 0.875em; font-weight: 500; height: 2.25rem; padding: 0 1rem;
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+      border-radius: calc(var(--radius) - 2px); border: 1px solid var(--input); background: var(--background);
+      color: var(--foreground); cursor: pointer; transition: background var(--dur-1), border-color var(--dur-1);
+    }
+    button:not([class], [role="tab"]):hover { background: var(--accent); }
+    :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not([class]) {
+      font: inherit; font-size: 0.875em; height: 2.25rem; padding: 0 0.75rem; min-width: 0;
+      border-radius: calc(var(--radius) - 2px); border: 1px solid var(--input); background: transparent; color: var(--foreground);
+    }
+    textarea:not([class]) { height: auto; padding: 0.5rem 0.75rem; }
+    :is(input, select, textarea):not([class]):focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 40%, transparent); }
+    label:not([class]) { display: grid; gap: 0.4em; font-size: 0.875em; font-weight: 500; }
+
+    table:not([class]) { width: 100%; border-collapse: collapse; font-size: 0.875em; font-variant-numeric: tabular-nums; }
+    table:not([class]) th { text-align: left; font-weight: 500; color: var(--muted-foreground); padding: 0 0.75em 0.6em; border-bottom: 1px solid var(--border); }
+    table:not([class]) td { padding: 0.7em 0.75em; border-bottom: 1px solid var(--border); }
+    table:not([class]) :is(th, td):first-child { padding-left: 0; }
+    table:not([class]) :is(th, td):last-child { padding-right: 0; }
+    :is(td, th).num { text-align: right; }
+    tr[data-action] { cursor: pointer; }
+    tr[data-action]:hover td { background: var(--accent); }
+
+    dl:not([class]) { display: grid; grid-template-columns: auto 1fr; gap: 0.4em 1.25em; font-size: 0.875em; }
+    dt { color: var(--muted-foreground); }
+    dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+    details:not([class]) > summary { cursor: pointer; font-weight: 500; }
+
+    /* a part that takes the room left in its column (on the stage, or in any flex column) */
+    .fill { flex: 1 1 auto; min-height: 0; }
+
+    /* tappable surfaces */
+    :is(article, .card, .item)[data-action] { cursor: pointer; transition: border-color var(--dur-1), background var(--dur-1); }
+    :is(article, .card)[data-action]:hover { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
+    [aria-busy="true"] { pointer-events: none; opacity: 0.6; transition: opacity var(--dur-2); }
+
+    /* the one thing to look at */
+    .focus { border-color: color-mix(in oklab, var(--foreground) 32%, transparent) !important; box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent), 0 16px 48px -24px color-mix(in oklab, var(--foreground) 22%, transparent); }
+
+    /* depth without a round trip: .detail shows when the card is opened */
+    :is([data-zoom], :has(> .detail)) { cursor: zoom-in; }
+    .detail { display: none; }
+    .zoomed .detail { display: flex; flex-direction: column; gap: 0.75em; }
+    .zoomed .glance { display: none; }
+
+    /* any size: on a phone-sized stage, plain grids become one column; a grid that already
+       says how it adapts (an @container variant like @3xl:grid-cols-2) is left alone */
+    @container stage (max-width: 40rem) {
+      .grid:not([class*="@"]) { grid-template-columns: minmax(0, 1fr) !important; }
+      :is(.flex, [class*="flex-row"]):not(.flex-col, [class*="@"], .btn, .badge, .item, .kbd) { flex-wrap: wrap; }
+    }
+  }
+}
+
+/* Cards line up whatever goes in them: every part of a .card (not only section and div) sits on
+   the header's inset, and a header's trailing badge, time or button sits at the top right even
+   without .card-action. In the components layer, after Basecoat, so utilities still win. */
+@layer components {
+  /* never squeezed by a full column: a card that doesn't fit overflows, which present reports,
+     instead of clipping its own last lines */
+  .card { --inset: calc(var(--spacing) * 6); flex-shrink: 0; }
+  .card[data-size="sm"] { --inset: calc(var(--spacing) * 4); }
+  /* a card given its own padding (p-4, px-5) is already inset: its parts must not add more */
+  .card:is([class^="p-"], [class*=" p-"], [class^="px-"], [class*=" px-"]) { --inset: 0px; gap: calc(var(--spacing) * 2); }
+  .card[class*="space-y-"] { gap: 0; }   /* space-y already spaces the parts; a gap would double it */
+  .card > :where(:not(img, hr, header, footer, table, .badge, .btn)) { padding-inline: var(--inset); }
+  .card > :is(.badge, .btn) { margin-inline: var(--inset); align-self: start; }
+  .card > header:not(:has(> .card-action)):has(> :is(span, small, time, .badge, .btn, button, a, menu):last-child:not(:first-child)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .card > header:not(:has(> .card-action)) > :is(span, small, time, .badge, .btn, button, a, menu):last-child:not(:first-child) {
+    grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; white-space: nowrap;
+  }
+  .card > :is(ul, ol):not([class]) { padding-left: calc(var(--inset) + 1.2em); }
+  .card > table :is(th, td):first-child { padding-left: var(--inset); }
+  .card > table :is(th, td):last-child { padding-right: var(--inset); }
+  .card > :is(header, footer) :is(p, h2, h3) { max-width: none; }
+
+  /* titles inside shadcn pieces keep the piece's size, not the page's heading scale */
+  :is(.alert, .item, .empty, .dialog, .popover) :is(h2, h3, h4) { font-size: inherit; letter-spacing: normal; line-height: inherit; }
+  .alert > :is(h2, h3, h4) { font-weight: 500; }
+
+  /* <m-icon> sits where shadcn puts an svg: in buttons, badges, alerts, items and empty states */
+  :is(.btn, .item > figure) m-icon:not([class*="size-"]) { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); vertical-align: 0; }
+  .badge > m-icon { width: calc(var(--spacing) * 3); height: calc(var(--spacing) * 3); }
+  .alert:has(> m-icon) { grid-template-columns: auto 1fr; column-gap: calc(var(--spacing) * 2.5); }
+  .alert > m-icon { grid-row: span 2; translate: 0 calc(var(--spacing) * 0.5); }
+  .alert > m-icon:not([class*="size-"]) { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); }
+  .alert > m-icon ~ :is(h2, h3, h4, h5, h6, strong, [data-title]) { grid-column-start: 2; }
+  .empty figure:has(> m-icon:only-child) {
+    display: flex; width: calc(var(--spacing) * 10); height: calc(var(--spacing) * 10); flex-shrink: 0; align-items: center;
+    justify-content: center; border-radius: var(--radius-lg); background-color: var(--muted); color: var(--foreground);
+  }
+  .empty figure > m-icon:only-child:not([class*="size-"]) { width: calc(var(--spacing) * 6); height: calc(var(--spacing) * 6); }
+}

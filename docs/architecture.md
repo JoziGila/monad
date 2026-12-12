@@ -1,96 +1,38 @@
 # Architecture
 
-Monad is three small parts around a stock pi agent. The agent has one verb of its own,
-`present`. Text is thought; present is speech.
+Monad is two cleanly separated halves around a stock `pi` agent:
 
-## Parts
+- **`src/` + `checks/`** — the engine (repo `.git`, self-updated via `promote`).
+- **`world/`** — the living space (gitignored, its own plain `.git` repo): `ui/`, `mind.md`, `bin/`, `log/`.
 
-1. **Host** (`host/`). One Node process.
-   - `monad.js` is the CLI and wires everything together.
-   - `agent.js` embeds the pi SDK with the world folder as `cwd`, plus one small extension:
-     - **present.** `screen/view.html` is the agent's private draft. `present` shows it to the person whole, waits for their browser to report how it rendered, and returns what they now see: a picture of their screen, drawn by their own page from what it shows at that moment, plus anything cut off or broken. Each present is a git commit, a log line and a pi custom entry, so the history, scrubbing and pi's tree all line up. It can also ask to be woken later (a countdown, a recheck, a promised nudge), and that survives restarts.
-     - **Thought.** Plain text is the agent's inner voice. It stays in its context and goes to the log, and never reaches the screen. Nothing is forced or blocked. If a turn ends without a present, the agent is nudged once ("Nothing reached them this turn; your words are private…").
-     - **Run setup.** Every run starts with the stage size and theme, the time, `mind.md` (with its age), the recent story, and the pieces listed as pi skills from `ui/` and `screen/local/`.
-     - **Context.** Old drafts of the screen and all but the latest picture shrink to stubs, and only the last few exchanges stay verbatim. Compaction keeps `mind.md` and the recent story instead of a model-written summary.
-   - `connect.js` is the in-page sign-in. It drives pi's own `ModelRuntime.login`, so OAuth device codes, paste-back URLs and API keys all render as screens.
-   - `claude-code.js` signs in to a Claude plan through Claude Code's own `auth login`, for pi-claude-bridge.
-   - `screen.js` holds what the person sees (the last presented version plus live data) and fans it out to pages.
-   - `world.js` keeps the log and the world's life (screen/, mind.md) versioned in `.monad/history`, a git of its own, so a screen commit never sweeps up a half-made code change. The clone's own git versions Monad's code.
-   - `handover.js` checks a commit with the running version's `checks/` and, if it passes, hands over at the end of the turn (see `boot.js`).
-   - The person's page is the one they touched last; its render reports count, and it draws the picture `present` returns ([modern-screenshot](https://github.com/qq15725/modern-screenshot), MIT), so a random or timed script can't show the agent anything else.
-   - `server.js` serves the page, `ui/` and the world's `screen/`, the fonts and the vendor files over HTTP and a single WebSocket.
-2. **Page** (`page/`). A fixed stage with `overflow: hidden`, plus a dock (orb, caption, composer).
-   - `monad.js` morphs each presented view with Idiomorph, so focus, values and scroll survive.
-   - Each present lands as one view transition scoped to the stage: elements with an id move and
-     resize into place, new ones fade in, removed ones fade out. The dock stays live.
-   - It marks what changed and tweens `data-bind` numbers.
-   - It runs the agent's scripts.
-   - It reports overflow and errors back to the host.
-   - It follows the system's light or dark mode.
-   - `Alt T` shows the agent's inner voice faintly at the edge. It is off by default.
-3. **World**: the clone itself. Monad's code plus the agent's life, which stays on the machine. See the README for its layout.
+Text is private thought. `present` is speech.
 
-## The loop
+## Engine (`src/`)
 
-1. You type. The host logs it and prompts the agent (or steers it, if it is mid-turn).
-2. The agent thinks, reads, runs things and drafts `screen/view.html`. You see the orb working; nothing on the stage moves yet.
-3. It calls `present`. Your page morphs to the new version, reports how it rendered, and the agent gets back a picture of what you see plus any problems.
-4. If it isn't right, the agent edits and presents again. When it stops calling tools, the turn is over.
-5. You tap something with `data-action`, submit a form, or a script calls `monad.send()`. The host logs a `ui_event` and wakes the agent. With `data-deliver="later"`, the event waits for your next message instead.
+- **`boot.js`** — runs the `live` tag inside `.monad/gen/<sha>`, verifies promoted commits with the running version's `checks/`, hands over on exit code `75`, promotes `live` after 5 quiet minutes (pruning older generations), and rolls back on crash with a one-shot note in `world/.state/last-crash.json`.
+- **`monad.js`** — CLI and runtime wiring: opens `world/`, starts `screen`, `agent`, `auth`, HTTP/WS `server`, and a native `fs.watch` on `world/ui/`.
+- **`agent.js`** — embeds the `pi` SDK with `cwd = world/`, adds one custom tool `present({ file?, html?, at?, wake_in_minutes?, why? })`, appends `[meter]` (including `% cached` when reported), handles scheduled `wake` timers, and nudges once if a turn ends without presenting or leaves a screen cut off.
+- **`context.js`** — **Warm Episode + Screen Rebase**: strictly append-only while the KV cache is warm (`idle < 5m` and `context < 50%`), rebasing on cold boundaries to 1-line immutable records + `mind.md` + active `ui/<file>`.
+- **`screen.js`** — tracks the active page in `world/ui/`, streams partial `present` HTML at 30ms ticks, and completes each `present` in **one** WebSocket round-trip (`view` → `render` with DOM checks and screenshot).
+- **`server.js`** — localhost-only HTTP/WS server with `Host` + `Origin` checks, serving `/page/*`, `/ui/*`, `/components/*`, `/icons/*.svg`, `/vendor/*`, `/fonts/*`, and one API route (`/api/promote`).
+- **`world.js`** — initializes `world/` from `src/seed/` on first boot and versions `ui/`, `mind.md`, and `bin/` with plain git (`world/.git`). Screen history (`Alt ←/→`) and restart restore read directly from `git log`.
+- **`auth.js`** — in-page OAuth, API-key, and Claude Code sign-in reusing the same screen overlay + `data-action="monad.*"` protocol.
+- **`page/`** — zero-bundler browser runtime: `monad.js` (WS, Idiomorph + `keepLive`, `whole()` streaming, events, `monad` SDK), `zoom.js` (local `#zoom` depth), `report.js` (viewport, overflow, DOM control checks, `modern-screenshot`), and default `theme.css` / `base.css` / `monad.css`.
 
-`screen/data.json` is live, not drafted. Values change on screen as soon as the file does, so a background script can keep numbers moving between turns.
+## Living World (`world/`)
 
-## Depth without a round trip
-
-Any element with `data-zoom`, or with a `.detail` child, opens in place as a
-larger card when tapped. The agent is not called. The page tells it quietly
-(`zoom`, delivered later), and the composer offers "Ask about this", so a
-question you type there is about that card.
-
-## Time
-
-Every presented screen is a commit. `Alt ←` and `Alt →` scrub through them, and
-the page dims while it shows a past screen. `Esc` returns to the live one.
-`bin/screen history` lists the versions for the agent.
-
-## Context
-
-pi's session file holds the full history; `log/session.jsonl` links to it. The
-model only sees the last few exchanges, plus `mind.md`, which the agent keeps up
-to date itself. So long sessions stay cheap, and the agent's picture of you is a
-file you can read and edit.
-
-## Why not force tool calls
-
-Providers can require a tool call on every step (`tool_choice: required`), and
-an earlier version did, with a `done` tool to end the turn. It was dropped:
-Anthropic refuses forced tool use while extended thinking is on, and a `done`
-call costs an extra round trip every turn. With `present` as the only path to
-the person, stray text is harmless. It becomes thought.
-
-## Changing windows
-
-A screen fits any size by itself, so resizing costs no turn. The stage is a CSS
-size container: Tailwind's `@container` variants and `cq` units follow it, type
-is fluid (`clamp` on `cqmin`), and on a phone-sized stage plain grids fall into
-one column and rows wrap. The prompt says once, as a fact, that the screen can
-be any size and can change mid-conversation.
-
-The page reports its size and theme, and `present` tells the agent what kind of
-screen it landed on (phone, tablet or desktop, with the stage size). The idle
-agent is woken only when the kind changes, after the window settles, and is
-told the screen has already reflowed, so it recomposes only if that kind of
-screen deserves a different layout.
+- **`ui/`** — the agent's single UI folder: HTML fragments (`home.html`, `flights.html`, …), JSON data files, optional `theme.css`, and web components in `ui/components/`. Pages read their own data via `fetch('/ui/...')` and listen for live file changes via `monad.on("change", path => ...)`.
+- **`mind.md`** — concise agent-maintained working memory.
+- **`bin/`** — reusable scripts written by the agent (ahead of `src/bin/` on `PATH`).
+- **`log/`** — `session.jsonl` (symlink to `pi`'s transcript) and `web/` (cached page reads from `bin/web`).
 
 ## Stack
 
 | Part | Choice |
 | --- | --- |
-| Agent | pi coding agent SDK 1.9: tools `read`, `bash`, `edit`, `write`, `present` |
-| Models | anything pi supports; sign-in on the page via pi's providers, Claude plans via pi-claude-bridge |
-| Look | shadcn/ui as plain HTML ([Basecoat](https://basecoatui.com), MIT), `@tailwindcss/browser`, Geist, [Lucide](https://lucide.dev) icons (ISC) as `<m-icon>` |
-| Morph | Idiomorph inside a stage-scoped view transition |
-| Components | optional vanilla custom elements as pi skills, autoloaded from `ui/components/` or `screen/local/` |
-| Versions | screens: `.monad/history`, one commit per present; code: the clone's git, `live` tag |
-| Seeing | the person's own page pictures itself (modern-screenshot) |
-| Tests | pi's scripted faux model plus Playwright, `npm test` |
+| Agent | `pi` coding agent SDK 1.9 (`read`, `bash`, `edit`, `write`, `codemode`, `present`) |
+| Look | Basecoat (shadcn/ui in plain HTML), `@tailwindcss/browser`, Geist, Lucide (`<m-icon>`) |
+| Morph | Idiomorph with WAAPI entrances, FLIP glides, and `keepLive` DOM preservation |
+| State & Versions | `world/.git` (screens & mind) · repo `.git` + `live` tag (engine) |
+| Seeing | Active browser tab screenshots itself (`modern-screenshot`) |
+| Tests | `pi` scripted faux model + Playwright (`npm test`) |

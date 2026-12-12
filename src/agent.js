@@ -1,8 +1,9 @@
 // The agent: a stock pi session living in world/, plus one verb of its own: `present`.
-// Text is private thought; `present` is speech. Each turn sees the prompt, one state note
-// (now, mind.md, the page they see, their asks so far) and this turn, nothing older (context.js).
+// Text is private thought; `present` is speech. Context uses Warm Episode + Screen Rebase:
+// strictly append-only while the KV cache is warm, rebasing to the live screen + mind.md on
+// cold boundaries (TTL expiry or context watermark).
 
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
@@ -10,7 +11,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, resolveScreenFile, sizeClass } from "./screen.js";
-import { clock, meterLine, thisTurn, thread } from "./context.js";
+import {
+  clock, exchangesSince, meterLine, projectContext,
+  recentAsks, shouldRebase, storyLines,
+} from "./context.js";
 
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const BRIDGED = "claude-bridge", PREFIX = "mcp__custom-tools__";
@@ -23,7 +27,8 @@ export async function createAgent({
 }) {
   const prompt = () => read(join(src, "..", "AGENTS.md"));
 
-  // skills live inside world/ui/ (components + shadcn guide); the list changes only when a piece is added
+  // skills live inside world/ui/ (components + shadcn guide); cached while warm so prompt prefix stays stable
+  let cachedSkills = null;
   const loadSkills = () => {
     const dir = world.path("ui");
     if (!existsSync(dir)) return "";
@@ -31,6 +36,11 @@ export async function createAgent({
     return formatSkillsForPrompt(found, "read").trim();
   };
 
+  let lastMind;
+  let lastCallAt = 0;
+  let lastContext = 0;
+  let rebaseAt = 0;
+  let rebaseSnapshot = "";
   let mcpTrouble = "";
 
   const hearMcp = (ctx) => {
@@ -41,8 +51,18 @@ export async function createAgent({
     };
   };
 
-  // the state note that opens every turn: all the next turn knows besides the prompt and this turn
-  const now = () => {
+  const buildSnapshot = () => {
+    const pages = world.pages();
+    const mind = read(world.path("mind.md")) || "(empty: write mind.md)";
+    const active = screen.html || read(world.path("ui", screen.file));
+    return [
+      `Rebased to current world state. Pages in ui/: ${pages.join(", ") || "(none)"}.`,
+      `Active screen v${screen.version} (ui/${screen.file}):\n${active}`,
+      `Your mind.md:\n${mind}`,
+    ].join("\n\n");
+  };
+
+  const now = (rebased) => {
     const { width, height, scheme = "dark" } = screen.viewport;
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -58,12 +78,24 @@ export async function createAgent({
     if (mcpTrouble) {
       lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; say so on the screen and leave their figures off.`);
     }
-    lines.push(`Your mind.md:\n${read(world.path("mind.md")) || "(empty: write mind.md)"}`);
-    const page = screen.html || read(world.path("ui", screen.file));
-    lines.push(`ui/${screen.file} as they see it now (v${screen.version}):\n${page || "(empty)"}`);
-    const asks = thread(session?.messages ?? []);
-    if (asks.length) {
-      lines.push(`What they asked and tapped so far, oldest first, with the screen each led to (all still in force unless changed or dropped):\n${asks.join("\n")}`);
+    const messages = session?.messages ?? [];
+    const asks = recentAsks(messages);
+    if (asks.length > 1) {
+      lines.push(`What they asked so far, oldest first (still in force unless changed or dropped):\n${asks.join("\n")}`);
+    }
+    const text = read(world.path("mind.md"));
+    if (rebased) {
+      lastMind = text;
+    } else if (text !== lastMind) {
+      lastMind = text;
+      lines.push(`Your mind.md:\n${text || "(empty: write mind.md)"}`);
+    } else {
+      let since = 0, t = 0;
+      try {
+        t = statSync(world.path("mind.md")).mtimeMs;
+        since = exchangesSince(messages, t);
+      } catch {}
+      lines.push(`mind.md is as above, last changed ${clock(t)}, ${since} exchange${since === 1 ? "" : "s"} ago.`);
     }
     return lines.join("\n\n");
   };
@@ -83,9 +115,6 @@ export async function createAgent({
   if (!(process.env.NODE_PATH || "").split(delimiter).includes(modules)) {
     process.env.NODE_PATH = [modules, process.env.NODE_PATH].filter(Boolean).join(delimiter);
   }
-  // Only the prompt outlives a turn, so a 5-minute cache costs less than a 1-hour one even when
-  // every turn follows a pause. Claude Code, behind the bridge, reads this; pi's own default is 5m.
-  process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ??= "5m";
 
   let session;
   let wake = null, wakeTimer = null;
@@ -95,12 +124,23 @@ export async function createAgent({
 
     pi.on("before_agent_start", (e) => {
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
+      const messages = session?.messages ?? [];
+      const cold = shouldRebase({
+        lastCallAt,
+        contextTokens: lastContext,
+        contextWindow: session?.model?.contextWindow,
+      });
+      if (cold && messages.length > rebaseAt) {
+        rebaseAt = messages.length;
+        rebaseSnapshot = buildSnapshot();
+        cachedSkills = null;          // safe to refresh skills when cache is cold
+      }
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
         sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       }
-      sections.skills = loadSkills();
-      return { message: { customType: "monad_now", content: now(), display: false } };
+      sections.skills = (cachedSkills ??= loadSkills());
+      return { message: { customType: "monad_now", content: now(cold), display: false } };
     });
 
     // speech: the one way anything reaches the person
@@ -229,6 +269,7 @@ export async function createAgent({
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
+      lastCallAt = Date.now();
       cycle.steps.push(Math.round((m.durationMs ?? 0) / 100) / 10);
       cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
       cycle.tools += cycle.waiting;
@@ -240,6 +281,7 @@ export async function createAgent({
         cycle.read += u.cacheRead || 0;
         cycle.cached += u.cacheWrite || 0;
         cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
+        lastContext = cycle.context;
       }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) onThought(text);
@@ -272,7 +314,17 @@ export async function createAgent({
       onState("idle", wake);
     });
 
-    pi.on("context", (e) => ({ messages: thisTurn(e.messages) }));
+    pi.on("session_before_compact", (e) => ({
+      compaction: {
+        summary: `Your working memory (mind.md):\n\n${read(world.path("mind.md")) || "(empty)"}\n\nRecent story:\n${storyLines(session?.messages ?? []).join("\n")}`,
+        firstKeptEntryId: e.preparation.firstKeptEntryId,
+        tokensBefore: e.preparation.tokensBefore,
+      },
+    }));
+
+    pi.on("context", (e) => ({
+      messages: projectContext(e.messages, { rebaseAt, snapshot: rebaseSnapshot }),
+    }));
   };
 
   const agentDir = getAgentDir();
@@ -384,6 +436,8 @@ export async function createAgent({
 
     get wake() { return wake; },
     wakeNow() { fireWake(); },
+    /** Force a cold-boundary rebase on the next turn (useful for tests). */
+    forceRebase() { lastCallAt = 1; },
     stop() { return session.abort(); },
     async dispose() {
       clearTimeout(wakeTimer);

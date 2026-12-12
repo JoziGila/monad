@@ -119,10 +119,9 @@ accordingly. Scripts it saves in `bin/` stay, so it gets faster over time.
   changes and forms reach the agent as events. Pages read their own JSON from
   `/ui/` and listen for live file changes via `monad.on("change", ...)`. Cards
   open in place for detail.
-- **Remember, cheaply.** Each turn the model sees the prompt, one note (`mind.md`,
-  the page you see, everything you've asked so far) and that turn, nothing older.
-  The screen and your own words carry the answer, so only the prompt is cached
-  across turns and a turn costs the same after a pause as straight after the last.
+- **Remember, cheaply.** Context is strictly append-only while the KV cache is
+  warm, and rebases to `mind.md` + 1-line records + the active screen on cold
+  boundaries (TTL expiry or context watermark).
 - **Rewind.** Every presented screen is a commit in `world/.git`. `Alt ←` and
   `Alt →` scrub through them.
 - **Reach the world.** `bin/web` searches, reads many pages at once and browses
@@ -181,6 +180,8 @@ tools instead.
 | `--no-open` | | don't open a browser |
 
 `MONAD_KEYS` moves the keys folder. `MONAD_WORLD` moves `world/`.
+`MONAD_CACHE_TTL_MS` (default 5 min) and `MONAD_WATERMARK` (default 0.5) tune
+when the context rebases on cold boundaries.
 
 | Key | |
 | --- | --- |

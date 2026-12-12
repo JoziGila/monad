@@ -1,36 +1,75 @@
-// Context: rebuilt from state every turn. The model sees the byte-stable prompt, then one state
-// note (now, mind.md, the page they see, their asks so far), then this turn, appended step by
-// step and never edited. Earlier turns stay in pi's session file; the screen, mind.md and their
-// own words carry everything the next turn needs, so only the prompt is cached across turns.
+// Context projection: Warm Episode + Screen Rebase.
+// While the KV cache is warm (idle < TTL and context < watermark), history is strictly append-only
+// for ~95%+ prompt-cache hits. On a cold boundary (idle >= TTL or context >= watermark), earlier
+// exchanges fold into immutable 1-line records and the active screen + mind.md become the fresh base.
 
 const STARTS = new Set(["ui_event", "monad_wake", "monad_window"]);
-const starts = (m) => m.role === "user" || (m.role === "custom" && STARTS.has(m.customType));
 
-/** What goes to the model: system updates so far, this run's state note, then this run from its first message on. */
-export function thisTurn(messages) {
-  const at = messages.findLastIndex((m) => m.customType === "monad_now");
-  if (at < 0) return messages;
-  const start = messages.findLastIndex((m, i) => i < at && (m.role === "assistant" || m.role === "toolResult")) + 1;
-  return [
-    ...messages.slice(0, start).filter((m) => m.role === "system"),
-    messages[at],
-    ...messages.slice(start).filter((_, i) => start + i !== at),
-  ];
+export const CACHE_TTL_MS = Number(process.env.MONAD_CACHE_TTL_MS ?? 5 * 60_000);
+export const WATERMARK = Number(process.env.MONAD_WATERMARK ?? 0.5);
+
+export function exchangeStarts(messages) {
+  const out = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "user" || (m.role === "custom" && STARTS.has(m.customType))) out.push(i);
+  }
+  return out;
 }
 
-/** Their asks and taps so far, oldest first, one line each with the screen it led to. */
-export function thread(messages, limit = 30) {
-  const at = messages.flatMap((m, i) => (starts(m) ? [i] : []));
-  const lines = [];
-  at.forEach((start, j) => {
-    const m = messages[start];
-    if (m.role !== "user" && m.customType !== "ui_event") return;
-    const shown = messages.slice(start, at[j + 1] ?? messages.length)
-      .findLast((r) => r.role === "toolResult" && r.toolName === "present" && r.details?.v);
-    const led = shown ? `v${shown.details.v} ${shown.details.file ?? ""}`.trim() : "nothing shown";
-    lines.push(`${clock(m.timestamp)} ${m.role === "user" ? `they said "${oneLine(textOf(m), 500)}"` : tapped(m.details)} → ${led}`);
+/** Decide whether the current turn crosses a cold boundary where rebasing is free or needed. */
+export function shouldRebase({ lastCallAt, contextTokens, contextWindow, now = Date.now(), ttlMs = CACHE_TTL_MS, watermark = WATERMARK }) {
+  if (!lastCallAt) return false;
+  if (now - lastCallAt >= ttlMs) return true;
+  if (contextWindow && contextTokens >= contextWindow * watermark) return true;
+  return false;
+}
+
+/** Fold exchanges before `rebaseAt` into immutable 1-line records, keep everything from `rebaseAt` strictly append-only. */
+export function projectContext(messages, { rebaseAt = 0, snapshot = "" } = {}) {
+  if (rebaseAt <= 0) return nowFirst(messages);
+  const at = exchangeStarts(messages);
+  const split = at.findIndex((idx) => idx >= rebaseAt);
+  const count = split < 0 ? at.length : split;
+  if (count === 0) return nowFirst(messages);
+
+  const records = at.slice(0, count).map((start, j) => {
+    const end = at[j + 1] ?? rebaseAt;
+    const seg = messages.slice(start, end);
+    const first = seg[0];
+    const shown = seg
+      .filter((m) => m.role === "toolResult" && m.toolName === "present" && m.details?.v)
+      .map((m) => `v${m.details.v}${m.details.file ? ` (${m.details.file})` : ""}`);
+    const tools = seg.filter((m) => m.role === "toolResult" && m.toolName !== "present").length;
+    const mind = seg.some((m) => m.role === "assistant" && m.content?.some((c) => c.type === "toolCall" && /(^|\/)mind\.md$/.test(c.arguments?.path || "")));
+    const said = textOf(first).replace(/\s+/g, " ").slice(0, 300);
+    const body =
+      `Earlier, ${clock(first.timestamp)}: ${first.role === "user" ? `they said "${said}"` : said} → ` +
+      `${shown.length ? `you showed ${shown.join(", ")}` : "nothing shown"}` +
+      `${tools ? `, ${tools} tool call${tools === 1 ? "" : "s"}` : ""}${mind ? ", mind.md changed" : ""}.`;
+    return { role: "custom", customType: "monad_record", content: body, display: false, timestamp: first.timestamp };
   });
-  return lines.slice(-limit);
+
+  const base = snapshot
+    ? [{ role: "custom", customType: "monad_rebase", content: snapshot, display: false, timestamp: messages[rebaseAt]?.timestamp ?? Date.now() }]
+    : [];
+  const head = messages.slice(0, at[0] ?? 0);
+  const tail = messages.slice(at[count] ?? messages.length);
+  return nowFirst([...head, ...records, ...base, ...tail]);
+}
+
+/** Each run's note of now goes just before what began it, so their words stay last. */
+export function nowFirst(messages) {
+  const story = [];
+  for (const m of messages) {
+    if (m.customType === "monad_now") {
+      const idx = story.findLastIndex((x) => x.role === "user" || STARTS.has(x.customType));
+      story.splice(idx < 0 ? story.length : idx, 0, m);
+    } else {
+      story.push(m);
+    }
+  }
+  return story;
 }
 
 /** One line of what this turn has cost so far (including cache hit rate when reported). */
@@ -42,15 +81,30 @@ export function meterLine({ started, steps, context, wrote, cost, fresh, read, c
   return `[meter] ${s}s into this turn, step ${steps.length}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cachePart}, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
-const tapped = ({ action, label, values } = {}) => {
-  const set = values && Object.keys(values).length ? ` ${oneLine(JSON.stringify(values), 200)}` : "";
-  return `tapped "${oneLine(label || action || "?", 80)}"${label && action ? ` (${action})` : ""}${set}`;
-};
+/** Recent user asks extracted directly from pi's session messages (no shadow log needed). */
+export function recentAsks(messages, limit = 12) {
+  return messages
+    .filter((m) => m.role === "user")
+    .map((m) => textOf(m).trim().replace(/\s+/g, " "))
+    .filter(Boolean)
+    .slice(-limit)
+    .map((t) => `- ${t.slice(0, 200)}`);
+}
 
-const oneLine = (text, max) => {
-  const t = text.replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max)}…` : t;
-};
+/** Count user exchanges/taps since a given timestamp, straight from pi's session messages. */
+export function exchangesSince(messages, sinceMs) {
+  return messages.filter((m) => (m.role === "user" || (m.role === "custom" && m.customType === "ui_event")) && (m.timestamp || 0) > sinceMs).length;
+}
+
+/** Recent story lines for pi compaction fallback, from session messages. */
+export function storyLines(messages, limit = 20) {
+  return exchangeStarts(messages).slice(-limit).map((i) => {
+    const m = messages[i];
+    const t = clock(m.timestamp || Date.now());
+    const text = textOf(m).replace(/\s+/g, " ").slice(0, 180);
+    return m.role === "user" ? `${t} they said: ${text}` : `${t} ${text}`;
+  });
+}
 
 export const textOf = (m) =>
   typeof m?.content === "string" ? m.content : (m?.content || []).filter((c) => c.type === "text").map((c) => c.text).join(" ");

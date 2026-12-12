@@ -2,11 +2,10 @@
 // tracks which page is live. Streaming sends partial HTML while the model writes; `present`
 // settles it in one round-trip (morph → report + optional screenshot from the active tab).
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { normalize } from "node:path";
 import { iconProblems } from "./icons.js";
-
-const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+import { VOID, tagEnd } from "./page/html.js";
 
 /** Resolve a requested screen filename inside world/ui/, rejecting traversal. */
 export function resolveScreenFile(name) {
@@ -23,87 +22,74 @@ export function createScreen(world) {
   const pages = new Set();
   // the person's page: the one they last touched, else the newest
   const theirs = () => [...pages].reduce((best, p) => (!best || (p.active ?? p.joined) >= (best.active ?? best.joined) ? p : best), null);
-  let html = "", file = "home.html", v = 0;
+  const readUi = (f) => { try { return readFileSync(world.path("ui", f), "utf8"); } catch { return ""; } };
+  // pick up at the last committed screen version in world/.git
+  const last = world.screens().at(-1);
+  let v = last?.v ?? 1, file = last?.file ?? "home.html";
+  let html = (last && world.fileAt(last.commit, file)) || readUi(file);
   let viewport = { width: 1280, height: 640, window: [1440, 900], scheme: "dark" };
-  const reports = new Map();          // version -> { promise, resolve }
+  let waiting = null;                 // the present awaiting its render report: { v, resolve }
   let lastReport = { v: 0, problems: [] };
   let overlay = null;
   let shownClass = null;
   const streams = new Map();          // present call id -> { at, sent, html, timer }
-  const asks = new Map();             // ask id -> resolve
+  const proofs = new Map();           // proof id -> resolve
   let seq = 0;
 
-  const readUi = (f) => { try { return readFileSync(world.path("ui", f), "utf8"); } catch { return ""; } };
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const p of pages) p.send(s); };
   const current = () => (overlay ? { type: "view", v: -2, html: overlay } : { type: "view", v, file, html });
-
-  function slot(version) {
-    if (!reports.has(version)) {
-      let resolve;
-      const promise = new Promise((r) => (resolve = r));
-      reports.set(version, { promise, resolve });
-      if (reports.size > 50) reports.delete(reports.keys().next().value);
-    }
-    return reports.get(version);
-  }
+  // a page's stage size; the person's own page sets the screen's
+  const see = (vp, page) => {
+    if (!vp) return;
+    page.viewport = vp;
+    if (page === theirs()) viewport = vp;
+  };
 
   return {
-    /** On start: pick up at the last committed screen version from world/.git. */
-    restore() {
-      const last = world.screens().at(-1);
-      v = last?.v ?? 1;
-      file = last?.file ?? "home.html";
-      html = (last?.commit && world.fileAt(last.commit, file)) || readUi(file);
-      shownClass = null;
-      slot(v);
-    },
-
-    /** Show `targetFile` directly: sends one `view` (with `look`/`check` flags on the active tab) and waits for one `render` reply. */
+    /** Show `targetFile` directly: sends one `view` (with `look`/`checkControls` flags on the active tab) and waits for one `render` reply. */
     async present({ stream, file: targetFile = file, look = false, checkControls = true } = {}) {
       file = targetFile;
       html = readUi(file);
       v += 1;
       const version = v;
       shownClass = sizeClass(viewport);
-      slot(version);
       if (stream) this.settleStream(stream, false);
 
       const own = iconProblems(html);
-      if (!overlay && pages.size) {
-        const active = theirs();
-        const plain = JSON.stringify({ type: "view", v: version, file, html, stream });
-        for (const p of pages) {
-          p.send(p === active
-            ? JSON.stringify({ type: "view", v: version, file, html, stream, look, checkControls })
-            : plain);
-        }
+      if (overlay || !pages.size) return { v: version, problems: own, unseen: true, image: null };
+      const active = theirs();
+      const plain = JSON.stringify({ type: "view", v: version, file, html, stream });
+      for (const p of pages) {
+        p.send(p === active
+          ? JSON.stringify({ type: "view", v: version, file, html, stream, look, checkControls })
+          : plain);
       }
-      if (!pages.size) return { v: version, problems: own, unseen: true, image: null };
-      const timeout = new Promise((r) => setTimeout(() => r({ v: version, problems: [], image: null }), look ? 7000 : 3000));
-      const report = await Promise.race([slot(version).promise, timeout]);
+      const report = await new Promise((resolve) => {
+        waiting = { v: version, resolve };
+        setTimeout(() => resolve({ v: version, problems: [], image: null }), look ? 7000 : 3000);
+      });
       return { ...report, problems: [...own, ...(report.problems || [])] };
     },
 
-    /** Ask the person's own page something and wait for its answer, or `none` if there is no
-     *  page or it can't say in time. proof: lay a would-be screen out, unseen: what would be cut off. */
-    ask(type, extra, none, ms) {
+    /** Lay a would-be screen out, unseen, on the person's own page: the problems it finds, or []
+     *  if there is no page or it can't say in time. */
+    proof(html) {
       const page = theirs();
-      if (!page || overlay) return Promise.resolve(none);
+      if (!page || overlay) return Promise.resolve([]);
       const id = ++seq;
-      page.send(JSON.stringify({ type, id, ...extra }));
+      page.send(JSON.stringify({ type: "proof", id, html }));
       return new Promise((resolve) => {
-        asks.set(id, resolve);
-        setTimeout(() => { asks.delete(id); resolve(none); }, ms);
+        proofs.set(id, resolve);
+        setTimeout(() => { proofs.delete(id); resolve([]); }, 3000);
       });
     },
-    proof(html) { return this.ask("proof", { html }, [], 3000); },
-    answered({ id, answer }) { asks.get(id)?.(answer); asks.delete(id); },
+    answered({ id, answer }) { proofs.get(id)?.(answer); proofs.delete(id); },
 
     /** A present is still being written: stream its HTML so far, throttled to ~30fps. */
     stream(id, at, text) {
       if (overlay || typeof text !== "string") return;
       const s = streams.get(id) ?? { sent: "", timer: null };
-      streams.set(id, Object.assign(s, { at: typeof at === "string" ? at : null, html: text }));
+      streams.set(id, Object.assign(s, { at, html: text }));
       s.timer ??= setTimeout(() => {
         s.timer = null;
         if (!streams.has(id) || s.html === s.sent) return;
@@ -129,31 +115,24 @@ export function createScreen(world) {
     get viewport() { return viewport; },
     get lastReport() { return lastReport; },
     get html() { return html; },
-    hasFile(f) { return existsSync(world.path("ui", f)); },
     broadcast,
     current,
 
-    attach(page) {
+    attach(page, vp) {
       page.joined = Date.now();
       pages.add(page);
+      see(vp, page);
       page.send(JSON.stringify(current()));
       return () => pages.delete(page);
     },
 
     /** A page reported how a version rendered (or viewport resized); only the active tab counts. */
     rendered(report, page) {
-      if (report.viewport) page.viewport = report.viewport;
+      see(report.viewport, page);
       if (page !== theirs()) return;
-      if (report.viewport) viewport = report.viewport;
       shownClass ??= sizeClass(viewport);
       lastReport = report;
-      if (report.v === v) slot(v).resolve(report);
-    },
-
-    setViewport(vp, page) {
-      if (!vp) return;
-      page.viewport = vp;
-      if (page === theirs()) viewport = vp;
+      if (report.v === waiting?.v) waiting.resolve(report);
     },
 
     touched(page) {
@@ -171,19 +150,8 @@ export function createScreen(world) {
 
 /** The kind of screen, which can call for a different composition: phone, tablet or desktop. */
 export function sizeClass(viewport) {
-  const w = viewport?.window?.[0] ?? viewport?.width ?? 1440;
+  const w = viewport.window[0];
   return w < 640 ? "phone" : w < 1024 ? "tablet" : "desktop";
-}
-
-function tagEnd(s, from) {
-  let q = null;
-  for (let i = from + 1; i < s.length; i++) {
-    const c = s[i];
-    if (q) { if (c === q) q = null; }
-    else if (c === '"' || c === "'") q = c;
-    else if (c === ">") return i;
-  }
-  return -1;
 }
 
 /** Replace what is inside the element with the given id, keeping the element itself. */

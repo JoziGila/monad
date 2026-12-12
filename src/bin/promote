@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// promote "why": commit changes to Monad's engine repo (src/, checks/) and ask the
-// running host to verify and take them over. world/ is gitignored and never enters an engine commit.
+// promote "why": commit changes to Monad's engine repo (src/, checks/) and ask the running
+// Monad to verify and take them over. world/ is gitignored and never enters an engine commit.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const hostInfo = JSON.parse(readFileSync(join(process.cwd(), ".state", "host.json"), "utf8"));
-const repo = hostInfo.repo || join(import.meta.dirname, "..", "..");
+const { url, repo } = JSON.parse(readFileSync(join(process.cwd(), ".state", "server.json"), "utf8"));
 const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
 const why = process.argv.slice(2).join(" ").trim();
 if (git("status", "--porcelain")) {
@@ -16,10 +15,8 @@ if (git("status", "--porcelain")) {
 }
 const sha = git("rev-parse", "HEAD");
 console.log(`checking ${sha.slice(0, 7)}…`);
-fetch(`${hostInfo.url}/api/promote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sha }) })
-  .then((r) => r.json())
-  .then((out) => {
-    if (out.error) { console.error(out.error); process.exit(1); }
-    console.log(out.ok ? out.note : `Not taken: the checks failed.\n${out.why}`);
-    process.exit(out.ok ? 0 : 1);
-  });
+const out = await fetch(`${url}/api/promote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sha }) })
+  .then((r) => r.json());
+if (out.error) { console.error(out.error); process.exit(1); }
+console.log(out.ok ? out.note : `Not taken: the checks failed.\n${out.why}`);
+process.exit(out.ok ? 0 : 1);

@@ -2,7 +2,7 @@
 
 const SPILL = 6;   // a few px into dock margin isn't a real cut
 
-export function viewportOf(stage) {
+function viewportOf(stage) {
   const cs = getComputedStyle(stage), r = stage.getBoundingClientRect();
   return {
     width: Math.round(r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
@@ -64,10 +64,10 @@ export function overflow(stage) {
 }
 
 /** Check real DOM for missing interactive controls or buttons wired to nothing. */
-export function controlProblems(stage) {
+function controlProblems(stage) {
   const wired = !!stage.querySelector("[data-action], input, form, summary");
   const scripts = [...stage.querySelectorAll("script")].map((s) => s.textContent).join("\n");
-  const scripted = /\b(addEventListener|monad\.send)\b/.test(scripts);
+  const scripted = /\baddEventListener\b/.test(scripts);
   const buttons = [...stage.querySelectorAll("button")];
   const idle = scripted
     ? 0
@@ -80,7 +80,7 @@ export function controlProblems(stage) {
   ];
 }
 
-export function createReporter({ stage, problems, send, ready, getVersion, reduced }) {
+export function createReporter({ stage, problems, send, loaded, getVersion, reduced }) {
   let settleTimer, shooter;
 
   async function capture() {
@@ -104,7 +104,7 @@ export function createReporter({ stage, problems, send, ready, getVersion, reduc
   async function report(v = getVersion(), { look = false, checkControls = false } = {}) {
     const found = [...new Set(problems.splice(0))];
     found.push(...overflow(stage));
-    for (const i of stage.querySelectorAll("img")) {
+    for (const i of stage.querySelectorAll("img[src]")) {
       if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
     }
     if (checkControls) found.push(...controlProblems(stage));
@@ -114,9 +114,7 @@ export function createReporter({ stage, problems, send, ready, getVersion, reduc
 
   async function settle(v, opts = {}) {
     clearTimeout(settleTimer);
-    const images = [...stage.querySelectorAll("img")].map((i) => i.decode().catch(() => {}));
-    await Promise.race([Promise.all([document.fonts.ready, ready(), ...images]), new Promise((r) => setTimeout(r, images.length ? 3000 : 800))]);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await loaded(stage, stage.querySelector("img") ? 3000 : 800);
     settleTimer = setTimeout(() => report(v, opts), reduced ? 0 : 60);
   }
 

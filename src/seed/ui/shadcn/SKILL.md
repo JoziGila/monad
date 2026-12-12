@@ -1,6 +1,6 @@
 ---
 name: shadcn-html
-description: "Reference for rarely used shadcn/Basecoat markup (item, alert, tabs, dialog, empty, tooltip, sidebar) and two print-style example screens. Skip it for plain cards, buttons, tables and text."
+description: "Reference for rarely used shadcn/Basecoat markup (item, alert, dialog, empty, tooltip) and two print-style example screens. Skip it for plain cards, buttons, tables and text."
 ---
 
 # Two screens set like print
@@ -80,16 +80,6 @@ Variants are attributes: `data-variant`, `data-size`.
   <thead><tr><th>Flight</th><th class="text-right">Price</th></tr></thead>
   <tbody><tr><td>UA 88</td><td class="text-right">€412</td></tr></tbody>
 </table></div>
-
-<!-- tabs (switching is local; it never wakes you) -->
-<div class="tabs" id="t">
-  <nav role="tablist" aria-orientation="horizontal">
-    <button type="button" role="tab" id="t-1" aria-controls="t-p1" aria-selected="true" tabindex="0">Plan</button>
-    <button type="button" role="tab" id="t-2" aria-controls="t-p2" aria-selected="false" tabindex="-1">Costs</button>
-  </nav>
-  <div role="tabpanel" id="t-p1" aria-labelledby="t-1">…</div>
-  <div role="tabpanel" id="t-p2" aria-labelledby="t-2" hidden>…</div>
-</div>
 
 <!-- empty state -->
 <div class="empty"><header><figure><m-icon name="sun"></m-icon></figure><h2>Nothing due</h2><p>Your afternoon is free.</p></header></div>

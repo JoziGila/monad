@@ -9,20 +9,20 @@ const lucide = () => (set ??= require("@iconify-json/lucide/icons.json"));
 
 function resolve(name) {
   const { icons, aliases = {} } = lucide();
-  for (let n = name, hops = 0; n && hops < 4; n = aliases[n]?.parent, hops++) if (icons[n]) return icons[n];
+  for (let n = name, hops = 0; n && hops < 4; n = aliases[n]?.parent, hops++) if (Object.hasOwn(icons, n)) return icons[n];
   return null;
 }
 
 /** The icon as an SVG document, or null. Strokes follow currentColor. */
 export function iconSvg(name) {
-  const icon = /^[a-z0-9-]+$/.test(name) ? resolve(name) : null;
+  const icon = resolve(name);
   if (!icon) return null;
   const { width = 24, height = 24 } = lucide();
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${icon.width ?? width} ${icon.height ?? height}" aria-hidden="true">${icon.body}</svg>`;
 }
 
 /** Real names close to one that isn't: shared words first, then shared start. */
-export function nearbyIcons(name, n = 4) {
+export function nearbyIcons(name) {
   const { icons, aliases = {} } = lucide();
   const words = name.split("-").filter(Boolean);
   const score = (k) => {
@@ -33,11 +33,11 @@ export function nearbyIcons(name, n = 4) {
   };
   return [...Object.keys(icons), ...Object.keys(aliases)]
     .map((k) => [k, score(k)]).filter(([, s]) => s > 0.5)
-    .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
+    .sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
 }
 
 /** Problems for every <m-icon name="..."> in the html that names no icon. */
-export function iconProblems(html = "") {
+export function iconProblems(html) {
   const missing = new Set();
   for (const m of html.matchAll(/<m-icon\b[^>]*?\bname\s*=\s*["']([^"']*)["']/g)) if (!iconSvg(m[1])) missing.add(m[1]);
   return [...missing].map((name) => {

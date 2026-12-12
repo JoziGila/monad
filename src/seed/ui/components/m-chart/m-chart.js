@@ -18,7 +18,7 @@ function normalise(raw) {
   if (!raw) return null;
   if (Array.isArray(raw)) {
     if (raw.every((x) => typeof x === "number")) return { labels: raw.map((_, i) => String(i + 1)), series: [{ name: "", values: raw }] };
-    return { labels: raw.map((d) => String(d.label ?? d.x ?? "")), series: [{ name: "", values: raw.map((d) => +(d.value ?? d.y ?? 0)) }] };
+    return { labels: raw.map((d) => String(d.label ?? "")), series: [{ name: "", values: raw.map((d) => +(d.value ?? 0)) }] };
   }
   if (raw.series) {
     const n = Math.max(...raw.series.map((s) => s.values.length));
@@ -92,7 +92,7 @@ customElements.define("m-chart", class extends HTMLElement {
   parse() {
     if (this.pending !== undefined) { const p = this.pending; this.pending = undefined; this.bound = true; return normalise(p); }
     try { return normalise(JSON.parse(this.textContent.trim() || "null")); }
-    catch { console.warn("m-chart: content is not JSON"); return null; }
+    catch { reportError(new Error("<m-chart> content is not JSON")); return null; }
   }
 
   update(next, first = false) {
@@ -124,8 +124,8 @@ customElements.define("m-chart", class extends HTMLElement {
     const span = hi - lo;
     if (!bar) { hi += span * 0.08; if (lo !== 0) lo -= span * 0.08; }
     const endLabel = (s) => `${s.name ? s.name + "  " : ""}${format(s.values.at(-1), f)}`;
-    const right = spark ? 4 : bar ? 4 : Math.min(W * 0.3, Math.max(...d.series.map((s) => endLabel(s).length)) * 7.2 + 14);
-    const top = spark ? 3 : 18, bottom = spark ? 3 : 24, left = spark ? 2 : 2;
+    const right = spark || bar ? 4 : Math.min(W * 0.3, Math.max(...d.series.map((s) => endLabel(s).length)) * 7.2 + 14);
+    const top = spark ? 3 : 18, bottom = spark ? 3 : 24, left = 2;
     const n = d.labels.length, iw = W - left - right, ih = H - top - bottom;
     const x = (i) => left + (bar ? (i + 0.5) * (iw / n) : n === 1 ? iw / 2 : (i * iw) / (n - 1));
     const y = (v) => top + ih - ((v - lo) / (hi - lo)) * ih;
@@ -149,17 +149,18 @@ customElements.define("m-chart", class extends HTMLElement {
 
     if (bar) {
       const bw = Math.max(2, Math.min(48, (iw / n) * 0.62));
+      const easing = getComputedStyle(this).getPropertyValue("--ease-out").trim() || "ease";
       d.series[0].values.forEach((v, i) => {
         const on = hl !== null && (hl === String(i) || hl === d.labels[i]);
         const y0 = y(Math.max(0, lo)), y1 = y(v);
         const r = el("rect", { x: x(i) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y0 - y1)), rx: Math.min(6, bw / 3), fill: on ? "var(--primary)" : "var(--chart-2)", opacity: on || hl === null ? 1 : 0.55 });
-        if (animate) r.animate([{ transform: `translateY(${ih}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 700, delay: i * 35, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" });
+        if (animate) r.animate([{ transform: `translateY(${ih}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 700, delay: i * 35, easing, fill: "backwards" });
         svg.append(r);
         if (n <= 16 && iw / n > 30) svg.append(el("text", { x: x(i), y: Math.min(y0, y1) - 6, "text-anchor": "middle", class: on ? "end" : "" }, format(v, f)));
       });
     } else {
       d.series.forEach((s, si) => {
-        const color = si === 0 ? "var(--chart-1)" : `var(--chart-${Math.min(5, si + 1)})`;
+        const color = `var(--chart-${Math.min(5, si + 1)})`;
         const pts = s.values.map((v, i) => [x(i), y(v)]);
         const path = curve(pts);
         if ((type === "area" || spark) && si === 0) {

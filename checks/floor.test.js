@@ -31,7 +31,7 @@ test("the candidate starts, serves its page, speaks through present and hears a 
   try {
     const res = await fetch(app.url);
     assert.equal(res.status, 200);
-    assert.match(await res.text(), /<main id="stage"|id="stage"/);
+    assert.match(await res.text(), /id="stage"/);
     if (!browser) return;
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const errors = [];

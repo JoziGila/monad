@@ -1,15 +1,15 @@
 ---
 name: m-table
-description: <m-table> Wraps a <table> to sort it and cap visible rows. Optional; read before using it.
+description: <m-table> Wraps a <table> so a tap on a header sorts it.
 ---
 
 # m-table
 
-Wrap a plain `<table>` to make it sortable (click a header) and keep it inside the screen.
-Numeric columns align right by themselves.
+Wrap a plain `<table>` to make it sortable (tap a header). Sorting happens locally and never
+wakes you. Numeric columns align right by themselves. Rows with `data-action` are tappable.
 
 ```html
-<m-table rows="6">
+<m-table>
   <table>
     <thead><tr><th>Flight</th><th>Departs</th><th>Price</th></tr></thead>
     <tbody>
@@ -19,6 +19,3 @@ Numeric columns align right by themselves.
   </table>
 </m-table>
 ```
-
-- `rows`: show at most this many rows and a quiet "+ n more" line. The screen never scrolls.
-- Rows with `data-action` are tappable. Sorting happens locally and never wakes you.

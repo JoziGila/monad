@@ -63,7 +63,7 @@ function toText(html) {
 }
 
 // a page that is mostly an empty shell for JavaScript
-const needsJs = (html, text) => text.length < 400 || /enable javascript|requires javascript|javascript is (disabled|required)/i.test(text.slice(0, 2000));
+const needsJs = (text) => text.length < 400 || /enable javascript|requires javascript|javascript is (disabled|required)/i.test(text.slice(0, 2000));
 
 // ---- a real browser, opened once, only when needed --------------------------------------------
 let browserP;
@@ -96,7 +96,7 @@ async function fetchPage(url, js) {
   const body = await res.text();
   if (!/html/i.test(type)) return { url: res.url, title: "", text: body.trim(), status: res.status, type };
   const page = toText(body);
-  if (needsJs(body, page.text) || res.status === 403 || res.status === 429) {
+  if (needsJs(page.text) || res.status === 403 || res.status === 429) {
     try { const r = await render(url); const p2 = toText(r.html); if (p2.text.length > page.text.length) return { url: r.url, ...p2, via: "chromium" }; } catch {}
   }
   return { url: res.url, ...page, status: res.status };
@@ -111,7 +111,7 @@ function keep(page) {
 }
 
 async function read(urls, max, js) {
-  const pages = await Promise.all(urls.map((u) => fetchPage(u, js).then((p) => p, (e) => ({ url: u, error: e.cause?.code || e.message }))));
+  const pages = await Promise.all(urls.map((u) => fetchPage(u, js).catch((e) => ({ url: u, error: e.cause?.code || e.message }))));
   for (const p of pages) {
     if (p.error) { console.log(`## ${p.url}\nfailed: ${p.error}\n`); continue; }
     const file = keep(p);
@@ -122,7 +122,6 @@ async function read(urls, max, js) {
 }
 
 // ---- search ---------------------------------------------------------------------------------
-// keys come from the environment, which Monad fills from ~/.monad/keys/env
 async function search(q, n) {
   const env = process.env;
   const json = async (res) => { if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); return res.json(); };
@@ -157,7 +156,7 @@ async function search(q, n) {
     case "browse": {
       if (!rest[0]) { console.error("web browse <url>"); process.exit(1); }
       const url = /^https?:\/\//i.test(rest[0]) ? rest[0] : "https://" + rest[0];
-      const r = await render(url, { wait: flags.wait || 1500, shot: flags.shot });
+      const r = await render(url, { wait: flags.wait, shot: flags.shot });
       const p = { url: r.url, ...toText(r.html) };
       const file = keep(p);
       const max = Number(flags.max) || 6000;

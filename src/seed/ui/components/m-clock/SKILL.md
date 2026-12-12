@@ -1,6 +1,6 @@
 ---
 name: m-clock
-description: <m-clock> The time and date, large and quiet. Optional; read before using it.
+description: <m-clock> The time and date, large and quiet.
 ---
 
 # m-clock

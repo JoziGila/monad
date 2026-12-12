@@ -5,25 +5,26 @@
 //
 // The running version hands over to a new one by exiting with HANDOVER after writing its commit
 // to .monad/next. That commit becomes `live` after five quiet minutes; if it dies first, the
-// last live one runs again and records the crash. boot.js itself runs from the live commit too.
+// last live one runs again and leaves a note in .monad/crash.json. boot.js itself runs from the
+// live commit too.
 
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
-export const HANDOVER = 75;
-const QUIET = Number(process.env.MONAD_QUIET_MS || 5 * 60_000);
+const HANDOVER = 75;
+const QUIET = 5 * 60_000;
 const runAsync = promisify(execFile);
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 /** Check commit `sha` of the engine repo with the running version's checks/; if it passes, hand over when idle. */
 export async function promote({ repo, root, sha, whenIdle }) {
   let candidate;
   try {
     candidate = checkout(repo, sha, join(root, "node_modules"));
-    const { NODE_TEST_CONTEXT, ...env } = process.env;
     await runAsync(process.execPath, ["--test", "--test-reporter=dot", join(root, "checks", "*.test.js")],
-      { cwd: root, env: { ...env, MONAD_CANDIDATE: candidate }, timeout: 180_000, maxBuffer: 1 << 24 });
+      { cwd: root, env: { ...process.env, MONAD_CANDIDATE: candidate }, timeout: 180_000, maxBuffer: 1 << 24 });
   } catch (e) {
     const why = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() || e.message;
     return { ok: false, why: why.split("\n").slice(-40).join("\n") };
@@ -37,13 +38,12 @@ export async function promote({ repo, root, sha, whenIdle }) {
 }
 
 /** A commit checked out on its own in .monad/gen/<sha>, sharing packages when the lockfile matches. */
-export function checkout(repo, sha, packages) {
-  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+function checkout(repo, sha, packages) {
   const dir = join(repo, ".monad", "gen", sha);
   if (!existsSync(join(dir, "src"))) {
     rmSync(dir, { recursive: true, force: true });
-    git("worktree", "prune");
-    git("worktree", "add", "-q", "--detach", dir, sha);
+    git(repo, "worktree", "prune");
+    git(repo, "worktree", "add", "-q", "--detach", dir, sha);
   }
   if (!existsSync(join(dir, "node_modules"))) {
     const lock = (d) => { try { return readFileSync(join(d, "package-lock.json"), "utf8"); } catch { return null; } };
@@ -61,22 +61,21 @@ function pruneGenerations(repo, keep) {
     if (name === keep) continue;
     rmSync(join(gen, name), { recursive: true, force: true });
   }
-  try { execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "ignore" }); } catch {}
+  git(repo, "worktree", "prune");
 }
 
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   const repo = process.cwd();
-  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const tag = () => { try { return git("rev-parse", "live^{commit}"); } catch { return null; } };
-  if (!tag()) git("tag", "live", "HEAD");
+  const tag = () => { try { return git(repo, "rev-parse", "live^{commit}"); } catch { return null; } };
+  if (!tag()) git(repo, "tag", "live", "HEAD");
   mkdirSync(join(repo, ".monad"), { recursive: true });
   const self = join(repo, ".monad", "boot.js");
   if (import.meta.filename !== self) {                // run the live boot.js, not this one
-    writeFileSync(self, git("show", "live:src/boot.js"));
+    writeFileSync(self, git(repo, "show", "live:src/boot.js"));
     spawn(process.execPath, [self, ...process.argv.slice(2)], { stdio: "inherit" }).on("exit", (c) => process.exit(c ?? 1));
   } else {
     const packages = join(repo, "node_modules");
-    const crashFile = join(repo, "world", ".state", "last-crash.json");
+    const crashFile = join(repo, ".monad", "crash.json");
     let child;
     for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child?.kill(s));
     const run = (sha) => {
@@ -87,7 +86,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
       );
       const quiet = setTimeout(() => {
         if (sha !== tag()) {
-          git("tag", "-f", "live", sha);
+          git(repo, "tag", "-f", "live", sha);
           pruneGenerations(repo, sha);
         }
       }, QUIET);
@@ -95,8 +94,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
         clearTimeout(quiet);
         if (code === HANDOVER) return run(readFileSync(join(repo, ".monad", "next"), "utf8").trim());
         if (code === 0 || signal === "SIGINT" || signal === "SIGTERM") process.exit(0);
-        mkdirSync(dirname(crashFile), { recursive: true });
-        writeFileSync(crashFile, JSON.stringify({ at: new Date().toISOString(), sha: sha.slice(0, 7), code, signal, back: tag().slice(0, 7) }));
+        writeFileSync(crashFile, JSON.stringify({ sha: sha.slice(0, 7), code, signal, back: tag().slice(0, 7) }));
         setTimeout(() => run(tag()), sha === tag() ? 2000 : 0);
       });
     };

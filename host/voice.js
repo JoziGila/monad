@@ -72,11 +72,10 @@ export const plain = (html = "", most = 1200) => {
   return t.length > most ? `${t.slice(0, most)}…` : t;
 };
 
-/** What can be spoken of the text so far, and the rest: the first clause at once, then whole sentences. */
-export function speakable(text, first) {
-  const end = first ? /^[\s\S]{12,}?[.!?,;:…](?=\s)|^[\s\S]*?[.!?…](?=\s)/ : /^[\s\S]*?[.!?…]["')]?(?=\s)/;
-  const out = [];
-  for (let m; (m = end.exec(text)); first = false) { out.push(m[0].trim()); text = text.slice(m[0].length); if (first) break; }
+/** What can be spoken of the text so far, and the rest. Whole sentences: the mouth says half of one as if it ended there. */
+export function speakable(text) {
+  const end = /^[\s\S]*?[.!?…]["')]?(?=\s)/, out = [];
+  for (let m; (m = end.exec(text)); ) { out.push(m[0].trim()); text = text.slice(m[0].length); }
   return [out.filter(Boolean), text];
 }
 
@@ -218,7 +217,7 @@ export function converse({ spawn, builder, openSound, send, log, story, mind, na
         text += e.text;
         if (/^\s*\[[^\]]*$/.test(text)) continue;                              // maybe [waiting]
         if (/^\s*\[waiting\]/i.test(text)) { silent = true; text = text.replace(/^\s*\[waiting\]\s*/i, ""); }
-        const [ready, rest] = speakable(text, !r.parts.length);
+        const [ready, rest] = speakable(text);
         ready.forEach(speak); text = rest;
       }
       if (reply !== r) return;

@@ -3,6 +3,9 @@
 // Pocket TTS (Kyutai, CC-BY-4.0) on onnxruntime. It imitates one short clip, Monad's voice: VCTK
 // speaker 226 (CC-BY-4.0). Text is spoken, never run. Files: ~/.monad/voice/mouth.
 //
+// Every sentence is spoken as the one after OPENING, which nobody hears. Started from the clip alone,
+// each came out at another pitch, and short ones garbled their first word.
+//
 // onnxruntime runs one model at a time per thread. So the thinking (what the next 80 ms should be)
 // and the sounding (turning that into a wave) each have a thread, and work at once.
 
@@ -14,7 +17,9 @@ import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
 
 export const RATE = 24_000;
-const STEPS = 2, HEAT = 0.7, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
+const STEPS = 2, HEAT = 0.3, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
+const SOONEST = 6, RING = 3;                     // pieces before an end is believed; pieces after it, so the last word isn't cut
+const OPENING = "Good, I have that ready for you now.";
 
 const floats = (data, shape) => new ort.Tensor("float32", data, shape);
 const NO_SOUND = floats(new Float32Array(0), [1, 0, 32]), NO_TEXT = floats(new Float32Array(0), [1, 0, 1024]);
@@ -63,33 +68,45 @@ export async function createMouth(dir) {
   const me = clip(join(dir, "voice.wav"));
   const voice = await told(blank(talk.inputMetadata), (await listen.run({ audio: floats(me, [1, 1, me.length]) })).latents);
 
+  /** Goes on from `opening`, the pieces of OPENING. Without it, this is OPENING being made into `made`, the same every time. */
+  async function* speak(text, { signal, opening, made = [] }) {
+    const short = pieces(text, vocab, score).length < 6, ids = pieces(opening ? `${OPENING} ${text}` : text, vocab, score);
+    const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });
+    let state = await told(voice, embeddings), last = new Float32Array(32).fill(NaN), ending = Infinity;
+    if (opening) {
+      const heard = new Float32Array(opening.length * 32).fill(NaN);
+      opening.slice(0, -1).forEach((x, i) => heard.set(x, (i + 1) * 32));
+      state = carry(await talk.run({ sequence: floats(heard, [1, opening.length, 32]), text_embeddings: NO_TEXT, ...state }));
+      last = opening.at(-1);
+    }
+    // the next piece is thought out while the last one is turned into sound: two cores, twice the pace
+    let before = null;
+    for (let i = 0; i < LONGEST && !signal?.aborted; i++) {
+      const next = await talk.run({ sequence: floats(last, [1, 1, 32]), text_embeddings: NO_TEXT, ...state });
+      state = carry(next);
+      if (i >= SOONEST && next.eos_logit.data[0] > -4) ending = Math.min(ending, i + RING + (short ? 2 : 0));
+      if (i >= ending) break;
+      const x = Float32Array.from({ length: 32 }, () => (opening ? Math.sqrt(-2 * HEAT * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()) : 0));
+      for (let s = 0; s < STEPS; s++) {
+        const { flow_dir } = await refine.run({ c: next.conditioning, s: floats(Float32Array.of(s / STEPS), [1, 1]), t: floats(Float32Array.of((s + 1) / STEPS), [1, 1]), x: floats(x.slice(), [1, 32]) });
+        for (let k = 0; k < 32; k++) x[k] += flow_dir.data[k] / STEPS;
+      }
+      last = x; made.push(x);
+      const piece = sounder(x, i === 0);
+      piece.catch(() => {});
+      if (i === 0) yield await piece;                  // the first is wanted at once
+      else { if (before) yield await before; before = piece; }
+    }
+    if (before && !signal?.aborted) yield await before;
+  }
+
+  const opening = [];
+  for await (const _ of speak(OPENING, { made: opening }));      // it also warms the models: the first words are the slow ones
   return {
     /** Speech for `text`, in pieces of 80 ms, as soon as each is made. */
     async *say(text, { signal } = {}) {
       text = tidy(text);
-      if (!/[\p{L}\p{N}]/u.test(text)) return;
-      const ids = pieces(text, vocab, score);
-      const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });
-      let state = await told(voice, embeddings), last = new Float32Array(32).fill(NaN), ending = Infinity;
-      // the next piece is thought out while the last one is turned into sound: two cores, twice the pace
-      let before = null;
-      for (let i = 0; i < LONGEST && !signal?.aborted; i++) {
-        const next = await talk.run({ sequence: floats(last, [1, 1, 32]), text_embeddings: NO_TEXT, ...state });
-        state = carry(next);
-        if (next.eos_logit.data[0] > -4) ending = Math.min(ending, i + (ids.length < 6 ? 3 : 1));
-        if (i >= ending) break;
-        const x = Float32Array.from({ length: 32 }, () => Math.sqrt(-2 * HEAT * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()));
-        for (let s = 0; s < STEPS; s++) {
-          const { flow_dir } = await refine.run({ c: next.conditioning, s: floats(Float32Array.of(s / STEPS), [1, 1]), t: floats(Float32Array.of((s + 1) / STEPS), [1, 1]), x: floats(x.slice(), [1, 32]) });
-          for (let k = 0; k < 32; k++) x[k] += flow_dir.data[k] / STEPS;
-        }
-        last = x;
-        const piece = sounder(x, i === 0);
-        piece.catch(() => {});
-        if (i === 0) yield await piece;                  // the first is wanted at once
-        else { if (before) yield await before; before = piece; }
-      }
-      if (before && !signal?.aborted) yield await before;
+      if (/[\p{L}\p{N}]/u.test(text)) yield* speak(text, { signal, opening });
     },
   };
 }

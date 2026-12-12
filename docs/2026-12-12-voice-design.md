@@ -203,7 +203,17 @@ for await (const pcm of mouth.say(text, { signal })) …
 Pocket TTS (Kyutai, about 200 MB, CC-BY-4.0), English, on this machine. It makes 80 ms of sound at a
 time, and our loop passes each piece on as it is made. A voice is one short clip it imitates; Monad's
 comes from the VCTK dataset (CC-BY-4.0), speaker 226, chosen by Albi from seven; never a real person's without their consent.
-Text goes to the mouth at the first clause, then sentence by sentence.
+Text goes to the mouth sentence by sentence; half a sentence would be said as if it ended there.
+
+Every sentence is spoken as the one after a fixed opening line that nobody hears, with the variety at
+0.3 (its authors' own setting since September). Measured on 17 sentences, eight times each:
+
+| | Each sentence from the clip alone, 0.7 | After the opening, 0.3 |
+|---|---|---|
+| Cut off while still sounding | 72 of 136 | 0 of 128 |
+| Words Parakeet heard wrong | 12.3% | 1.7% |
+| How far the pitch wanders | 20.9 Hz | 8.8 Hz |
+| First sound | 25 ms | 52 ms |
 
 ### 4.4 Sound runs in its own process
 

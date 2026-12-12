@@ -40,7 +40,6 @@ if (process.argv[2] === "--sound") {
   try {
     const { createEars } = await import("./ears.js"), { createMouth } = await import("./mouth.js");
     const [ears, mouth] = await Promise.all([createEars({ dir, names, on: (ear) => tell({ ear }) }), createMouth(join(dir, "mouth"))]);
-    for await (const _ of mouth.say("Ready.")) break;            // the first words are the slow ones
     let line = Promise.resolve(), dropped = 0, speaking = null;
     const fail = (e) => { tell({ failed: e.message }); process.exit(1); };
     process.on("message", (m) => {

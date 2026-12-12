@@ -47,7 +47,7 @@ test("their words are answered aloud, and the story keeps what was heard", async
   const t = talk(async function* () { yield { text: "The 26th president, " }; yield { text: "from 1901 to 1909. Want him on the screen?" }; });
   t.say("Who was Theodore Roosevelt?");
   await until("the end of the reply", () => t.sent.some((m) => m.end));
-  assert.deepEqual(t.spoken, ["The 26th president,", "from 1901 to 1909.", "Want him on the screen?"], "the first clause goes out at once");
+  assert.deepEqual(t.spoken, ["The 26th president, from 1901 to 1909.", "Want him on the screen?"], "each sentence goes out whole, as soon as it is written");
   assert.match(t.told[0], /Who was Theodore Roosevelt\?$/);
   t.over();
   assert.deepEqual(t.log.filter((e) => e.type === "spoken").map((e) => [e.who, e.text]), [["them", "Who was Theodore Roosevelt?"], ["monad", "The 26th president, from 1901 to 1909. Want him on the screen?"]]);
@@ -153,10 +153,9 @@ test("what was heard, to the word; what can be spoken; a screen as words", () =>
   assert.deepEqual(heardOf(parts, 1000), { text: "First, the price.", all: false });
   assert.deepEqual(heardOf(parts, 2000), { text: "First, the price. Then the", all: false });
   assert.deepEqual(heardOf(parts.slice(0, 2), 3000), { text: "First, the price. Then the plan for spring.", all: true });
-  assert.deepEqual(speakable("Yes. And then", true), [["Yes."], "And then"].map((x, i) => (i ? ` ${x}` : x)));
-  assert.deepEqual(speakable("He was president, from", true)[0], ["He was president,"]);
-  assert.deepEqual(speakable("He was president, from", false)[0], []);
-  assert.equal(speakable("It is 3.5", false)[0].length, 0, "a decimal is not an end");
+  assert.deepEqual(speakable("Yes. And then"), [["Yes."], " And then"]);
+  assert.deepEqual(speakable("He was president, from")[0], [], "half a sentence would be said as if it ended there");
+  assert.equal(speakable("It is 3.5")[0].length, 0, "a decimal is not an end");
   assert.equal(plain("<main><style>a{}</style><h1>Rome &amp; back</h1><p>€38</p><script>x()</script></main>"), "Rome & back €38");
   assert.equal(playedOf([[1, 0.5], [1.5, 0.5]], 1.75), 750);
   assert.equal(playedOf([[1, 0.5]], 0.5), 0);

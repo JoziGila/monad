@@ -25,7 +25,7 @@ Voice is a copy of Monad that stays awake without the screen.
 | File | Job |
 |---|---|
 | `host/agent.js` | `spawn()`: makes a copy; the voice is one that stays, a lookup is a short one |
-| `host/voice.js` | the conversation: its note, three tools (`spawn`, `screen`, `stop`), cut-offs, news |
+| `host/voice.js` | the conversation: its note, four tools (`spawn`, `screen`, `look`, `stop`), cut-offs, news |
 | `host/sound.js` | a child process holding ears and mouth |
 | `host/ears.js` | sound to words and turns; the part made to be swapped whole |
 | `host/mouth.js` | words to sound, on two threads |

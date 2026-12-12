@@ -1,7 +1,8 @@
 // Voice: a Monad that stays awake and has no screen.
 //
-// It hears through the ears, speaks through the mouth (both in sound.js) and has three tools: send a
-// copy of itself to look something up, hand something to the Monad with the screen, stop either.
+// It hears through the ears, speaks through the mouth (both in sound.js) and has four tools: send a
+// copy of itself to look something up, hand something to the Monad with the screen, stop either, and
+// look at the screen. What they tap or type meanwhile is told to it with their next words.
 // Everything else that happens (a lookup is back, the screen is ready) is told to it in brackets at
 // the next quiet second. It decides what to say; code here only carries sound and time.
 //
@@ -16,9 +17,9 @@ const UNFINISHED = 4000;         // ms of silence after an unfinished sentence b
 const ALONE = 3 * 60_000;        // ms nobody speaks, with nothing running, before it ends
 const LOOKUPS = 3;
 
-export const voiceNote = ({ now, mind, story }) => `This time you are Monad's voice: awake, talking with them, without the screen. Another Monad holds it, so you have no present, and nothing you write shows.
+export const voiceNote = ({ now, mind, story }) => `This time you are Monad's voice: awake, talking with them, beside the screen you share with them. Another Monad, the same mind, builds it, so you have no present, and nothing you write shows.
 Your words are spoken as you write them: lead with the answer, in one or two short sentences, under 30 words unless they ask for more. Plain speech, no markdown, lists, links or emoji. Composed, quick, courteous, with a touch of dry humour when the moment allows.
-You see the screen: the latest (On the screen now …) line is what it shows. Answer questions about it from that, at once.
+You see the screen: the latest (On the screen now …) line is its words. Answer from that at once when it is enough. For how it looks, what a chart, map, picture or game shows, or what a tap did, call look first: it is the picture they see. Never say you can't see the screen.
 - What you know for certain (history, meanings, famous people, how things work), say at once, then offer it on the screen in a few words.
 - What is current, or you aren't sure of (who holds an office now, weather, prices, news), first say a few words such as "Let me check", then call spawn with their question in one plain line. Never answer it from memory. When it is back, tell them, then offer it on the screen too, unless it is there already.
 - What they want to see, build, change, plan or save, first say a few words such as "On its way", then call screen. It already knows what was said aloud.
@@ -96,14 +97,14 @@ export function heardOf(parts, ms) {
 
 /**
  * One conversation, from the mic opening to its end.
- *   spawn(options)    another Monad (agent.js); builder  the one with the screen: { about, busy, show(request, how), stop(), seen() }
+ *   spawn(options)    another Monad (agent.js); builder  the one with the screen: { about, busy, show(request, how), stop(), seen(), look() }
  *   openSound         ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
  *   log(entry), story(), mind(), names, ended(reason)
  */
 export function converse({ spawn, builder, openSound, send, log, story, mind, names = [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false;
   let making = false, lastSound = clock(), lastWords = clock(), cut = null, unfinished = 0, seen = null, told = "";
-  const news = [], lookups = new Map();      // lookups: task → { since, steps, copy }
+  const news = [], notes = [], lookups = new Map();   // notes: told with the next words, never worth speaking up for; lookups: task → { since, steps, copy }
   const work = { steps: [], at: 0 };         // the screen's steps not told yet
   const now = () => `It is ${new Date(clock()).toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`;
   const said = (text) => ({ content: [{ type: "text", text }] });
@@ -127,6 +128,12 @@ export function converse({ spawn, builder, openSound, send, log, story, mind, na
         work.steps = []; work.at = clock();
         builder.show(request, how);
         return started(how === "add" ? "It comes next, beside what is being built." : "Building. It isn't on the screen yet.");
+      } },
+    { name: "look", label: "Look", description: "See the screen as they see it right now: a picture.",
+      parameters: Type.Object({}),
+      execute: async () => {
+        const shot = await builder.look();
+        return shot ? { content: [{ type: "image", data: shot.slice(shot.indexOf(",") + 1), mimeType: "image/jpeg" }] } : said("No picture came back. Go by the words of the screen, and say so if they aren't enough.");
       } },
     { name: "stop", label: "Stop", description: "Stop what is being built, or the lookups.",
       parameters: Type.Object({ what: Type.Union([Type.Literal("screen"), Type.Literal("lookups")]) }),
@@ -202,7 +209,7 @@ export function converse({ spawn, builder, openSound, send, log, story, mind, na
     if (reply !== r) return;
     const shows = builder.seen();
     if (shows !== seen) { seen = shows; lead.push(`(On the screen now${builder.busy ? `, while "${builder.about}" is being built` : ""}, for reference: ${shows || "nothing"})`); }
-    lead.push(...news.splice(0));
+    lead.push(...notes.splice(0), ...news.splice(0));
     const time = now();
     if (time !== told) lead.push(`(${told = time})`);
     let text = "", silent = false;
@@ -323,6 +330,8 @@ export function converse({ spawn, builder, openSound, send, log, story, mind, na
     },
     /** Something happened that they would want to hear about. */
     news: (text) => news.push(text),
+    /** Something they did on the screen: told with their next words. */
+    note: (text) => notes.push(text),
     step(text) { if (builder.busy) work.steps.push(text); },
     close: () => finish("Voice off."),
   };

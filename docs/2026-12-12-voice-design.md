@@ -140,12 +140,13 @@ ends. There is no other difference.
 **Model.** On a Claude plan, Haiku or Sonnet, whichever Albi prefers in step 2. With any other
 sign-in, the mind they chose. Lookup copies always use the mind they chose.
 
-**Tools.** Three, and none can make it wait:
+**Tools.** Four. Only `look` takes a moment:
 
 | Tool | Does | Returns at once |
 |---|---|---|
 | `spawn({ task })` | A copy looks it up with `read` and `bash` | "Looking. You'll hear when it's back." |
 | `screen({ request, how? })` | Hands a page or a change to the Monad with the screen | "Building.", or "Busy building X. Ask: replace it, or add this next to it?" |
+| `look()` | The picture of the screen as they see it, the same one the builder gets | the picture |
 | `stop({ what })` | Stops the build or a lookup | "Stopped." |
 
 `how` is `replace` or `add`. `replace` stops the current build and starts this one; `add` waits for
@@ -305,7 +306,8 @@ Monad's side holds only what was actually heard. Then:
 
 - **The builder** already starts each run with "What they asked so far" from that log. Recent spoken
   lines join that note. "I'm vegetarian", said aloud, is there when "plan my dinners" is typed.
-- **The voice** gets in brackets whatever was typed, tapped or shown since its last turn.
+- **The voice** gets in brackets whatever was typed, tapped or shown since its last turn. A tap alone
+  never makes it speak up.
 - **A lookup** gets the recent story, as today.
 
 ## 6. Speed

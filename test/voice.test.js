@@ -18,7 +18,7 @@ const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.n
 /** A conversation in which the mind answers by `answer(words, tools)`: an array of { text } and { step }. */
 function talk(answer, { look = async () => "Bajram Begaj." } = {}) {
   const t = { told: [], spoken: [], sent: [], log: [], dropped: [], shown: [], closed: 0, stopped: 0 };
-  t.builder = { busy: false, about: "", seen: () => "", show: (request, how) => t.shown.push([request, how]), stop: () => { t.builder.busy = false; t.shown.push(["stop"]); } };
+  t.builder = { busy: false, about: "", seen: () => "", look: async () => t.shot, show: (request, how) => t.shown.push([request, how]), stop: () => { t.builder.busy = false; t.shown.push(["stop"]); } };
   const spawn = async ({ tools = [] }) => {
     const voice = tools.length > 0, act = Object.fromEntries(tools.map((x) => [x.name, (args) => x.execute("id", args).then((r) => r.content[0].text)]));
     return {
@@ -26,7 +26,7 @@ function talk(answer, { look = async () => "Bajram Begaj." } = {}) {
         if (/microphone is opening/.test(words)) return yield { text: "[waiting]" };
         if (!voice) return yield { text: await look(words) };
         t.told.push(words);
-        yield* answer(words, act);
+        yield* answer(words, act, () => tools.find((x) => x.name === "look").execute("id", {}).then((r) => r.content));
       },
       stop: () => t.stopped++, close: () => t.closed++,
     };
@@ -131,6 +131,25 @@ test("the screen: free, it builds; busy, it asks first and changes nothing; stop
   assert.match(got[1], /Not started: "Roosevelt" is being built\. Ask them/);
   assert.deepEqual(t.shown, [["Roosevelt", undefined], ["Albania", "add"], ["stop"]]);
   assert.deepEqual(got.slice(3), ["Stopped.", "Nothing was running."]);
+  t.talk.close();
+});
+
+test("it can look at the screen, and hears what they did there with their next words, not before", async () => {
+  const got = [];
+  const t = talk(async function* (words, act, see) { if (/look/.test(words)) got.push(await see()); yield { text: "Right. " }; });
+  t.talk.note('(They used "His career" on the screen.)');
+  await pause(300);
+  assert.equal(t.told.length, 0, "a tap alone doesn't make it speak up");
+  t.shot = "data:image/jpeg;base64,QUJD";
+  t.say("look at it");
+  await until("a picture", () => got.length);
+  assert.deepEqual(got[0], [{ type: "image", data: "QUJD", mimeType: "image/jpeg" }]);
+  assert.match(t.told[0], /\(They used "His career" on the screen\.\)[\s\S]*look at it$/);
+  t.shot = null;
+  await until("the end", () => t.sent.some((m) => m.end)); t.over();
+  t.say("look again");
+  await until("an answer", () => got.length === 2);
+  assert.match(got[1][0].text, /No picture came back/);
   t.talk.close();
 });
 

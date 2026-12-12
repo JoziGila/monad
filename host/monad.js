@@ -175,6 +175,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
     get busy() { return state === "working"; },
     get about() { return building || "the screen"; },
     seen,
+    look: () => screen.look(),
     stop() { next = []; shownAt = Infinity; agent.stop(); },
     show(request, how) {
       if (how === "add" && state === "working") return void next.push(`${request}\n(Add it beside what is on the screen: each its own card, opening large on tap; keep the others as they are.)`);
@@ -220,6 +221,7 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
         world.log({ type: "say", text, about });
         screen.broadcast({ type: "said", text });
+        voice?.talk.note(`(They typed to the Monad with the screen: "${text.slice(0, 400)}")`);
         const message = about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text;
         building = text;
         if (screen.overlaid || !(await connect.ready())) {
@@ -237,6 +239,8 @@ export async function startMonad({ dir, port = 4747, model, thinking, extensions
         if (!action) return;
         if (action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
         world.log({ type: "event", action, target, label, values, deliver: deliver === "later" ? "later" : undefined, v: msg.v });
+        if (deliver !== "later") building = String(label || action).slice(0, 120);
+        voice?.talk.note(`(They used "${String(label || action).slice(0, 120)}" on the screen${values && Object.keys(values).length ? `, with ${JSON.stringify(values).slice(0, 300)}` : ""}.)`);
         agent.event(msg);
         break;
       }

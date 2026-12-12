@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// promote "why": commit changes to Monad's engine repo (src/, checks/, AGENTS.md) and ask the
+// promote "why": commit changes to Monad's engine repo (src/, checks/) and ask the
 // running host to verify and take them over. world/ is gitignored and never enters an engine commit.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

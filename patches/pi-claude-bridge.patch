@@ -1,0 +1,160 @@
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -859,6 +859,7 @@
+  *  anything ends clean — so assert it where the real sessions are, and let
+  *  diag/audit-warnings.mjs scan for it. */
+ function closeSessionQueries(piSessionId: string): void {
++	resting.get(piSessionId)?.close();
+ 	for (const c of [...activeQueryContexts]) {
+ 		if (c.piSessionId !== piSessionId) continue;
+ 		debug(
+@@ -1551,7 +1552,9 @@
+ 			resultError = resultErrorText(message);
+ 			// A result ends a turn, not necessarily the query: steers not yet replayed
+ 			// can still start a later turn.
+-			if (resultError !== undefined || queryCtx.pendingSteerUuids.size === 0) queryCtx.promptStream?.end();
++			if (queryCtx.cutOff) { queryCtx.cutOff.resolve(); queryCtx.cutOff = null; continue; }
++			const rests = resultError === undefined && queryCtx.currentPiStream && queryCtx.rest;
++			if (resultError !== undefined || (queryCtx.pendingSteerUuids.size === 0 && !rests)) queryCtx.promptStream?.end();
+ 			if (resultError !== undefined) {
+ 				// Consume the rejection alongside the failure it caused, so a later
+ 				// unrelated failure on this query doesn't inherit the label.
+@@ -1616,6 +1619,7 @@
+ 			capturedSessionId = message.session_id;
+ 			traceEvent("query-init", { queryId: traceQueryId, ccSession: capturedSessionId, claudeCodeVersion: message.claude_code_version });
+ 		}
++		if (queryCtx.cutOff) continue;          // what is still arriving of an answer they cut off
+ 		if (!queryCtx.currentPiStream || !queryCtx.turnOutput) continue;
+ 
+ 		switch (message.type) {
+@@ -1634,6 +1638,7 @@
+ 				if (resultError === undefined && !queryCtx.turnSawStreamEvent && !queryCtx.turnStarted && message.subtype === "success") {
+ 					pushTextBlock(queryCtx, message.result || "");
+ 				}
++				if (resultError === undefined && queryCtx.pendingSteerUuids.size === 0) queryCtx.rest?.();
+ 				break;
+ 			}
+ 			case "system":
+@@ -1793,6 +1798,14 @@
+ 	debug("provider: discarded parked query; its recorded prefix remains available for a fork");
+ }
+ 
++/** Queries whose turn is done but whose process stays, one per pi session. */
++interface Resting { wake: (stream: AssistantMessageEventStream, model: Model<any>, context: Context, options?: SimpleStreamOptions) => boolean; close: () => void }
++const resting = new Map<string, Resting>();
++const REST_MS = 5 * 60_000;
++const restKey = (model: Model<any>, context: Context, options?: SimpleStreamOptions) => createHash("sha256").update(JSON.stringify([
++	claudeCodeModelId(model, longContextSettings), context.systemPrompt ?? "", resolveMcpTools(context).mcpTools,
++	effortForReasoning(model, options?.reasoning) ?? null, thinkingForReasoning(model, options?.reasoning) ?? null])).digest("hex");
++
+ /** Provider entry point. Pi calls this for each new prompt and each tool result.
+  *  Two cases: tool result delivery (active query) or fresh query. */
+ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream {
+@@ -1924,6 +1937,15 @@
+ 		return stream;
+ 	}
+ 
++	// The last query of this session may be resting: alive, its turn done. When nothing but their
++	// new words has changed, it takes them now; otherwise it closes and a fresh query starts.
++	const rested = options?.sessionId ? resting.get(options.sessionId) : undefined;
++	if (rested) {
++		resting.delete(options!.sessionId!);
++		if (rested.wake(stream, model, context, options)) return stream;
++		rested.close();
++	}
++
+ 	// A fresh request replaces a parked query of this same pi session. Its
+ 	// synchronous progress commit happens before sync takes a state identity.
+ 	try {
+@@ -2110,6 +2132,7 @@
+ 			settings: {
+ 				...claudeCodeSettings(providerSettings),
+ 				claudeMdExcludes: CLAUDE_MD_EXCLUDES,
++				disableAllHooks: true,
+ 				includeGitInstructions: false,
+ 				// A user's output style is persona text written for standalone Claude Code; pi owns the persona here.
+ 				outputStyle: "default",
+@@ -2200,8 +2223,59 @@
+ 			childProcess.close();
+ 		};
+ 		queryCtx.stopProcess = requestAbort;
++		const key = restKey(model, context, options);
++		const rest = (ready?: Promise<void>) => {
++			if (piSessionId == null) return;
++			options?.signal?.removeEventListener("abort", onAbort);
++			unbindRunSignal();
++			activeQueryContexts.delete(queryCtx);
++			finalizeCurrentStream(queryCtx);
++			const close = () => {
++				clearTimeout(timer);
++				if (resting.get(piSessionId) === entry) resting.delete(piSessionId);
++				commitRecording(!queryCtx.sawResult);
++				if (ready) requestAbort(); else promptStream.end();
++			};
++			const timer = setTimeout(close, REST_MS); timer.unref();
++			const entry: Resting = { close, wake: (next, nextModel, nextContext, nextOptions) => {
++				const messages = nonSystemMessages(nextContext.messages), start = turnStart(messages);
++				if (restKey(nextModel, nextContext, nextOptions) !== key) return false;
++				if (recording.divergence(messages) !== undefined) return false;
++				// Only their new words may follow what it already has; after a cut-off, also the reply it was cut in.
++				const had = recording.length, tail = messages.slice(had, start);
++				if (messages.at(-1)?.role !== "user" || start < had || tail.some((m) => m.role !== "assistant") || (tail.length && !ready)) return false;
++				const blocks = extractUserPromptBlocks(nextContext.messages) ?? [{ type: "text" as const, text: extractUserPrompt(nextContext.messages) ?? "" }];
++				clearTimeout(timer);
++				for (const m of tail) recording.assistant(digestMessage(m), [], randomUUID(), true, true);
++				queryCtx.resetTurnState(nextModel);
++				queryCtx.turnToolCallIds = [];
++				queryCtx.sawResult = false;
++				claimCurrentPiStream(next, "rested", queryCtx, nextOptions);
++				activeQueryContexts.add(queryCtx);
++				bindRunSignal(nextOptions?.signal, next);
++				const uuid = randomUUID();
++				recording.users(messages, start, uuid, false, false);
++				queryCtx.turnOpener = uuid;
++				void (ready ?? Promise.resolve()).then(() => promptStream.push({ ...userMessage(blocks), uuid }))
++					.catch((error) => debug("provider: prompt to a resting query rejected:", error));
++				return true;
++			} };
++			resting.set(piSessionId, entry);
++		};
++		queryCtx.rest = rest;
+ 		const onAbort = () => {
+ 			if (wasAborted || queryCtx.discarded) return;
++			// Cut off mid-answer: stop the answer, keep the process.
++			if (piSessionId != null && queryCtx.currentPiStream && queryCtx.turnOutput && !queryCtx.pendingToolCalls.size && !queryCtx.cutOff) {
++				let resolve!: () => void;
++				const ready = new Promise<void>((r) => { resolve = r; });
++				queryCtx.cutOff = { resolve };
++				queryCtx.turnOutput.stopReason = "aborted";
++				queryCtx.turnOutput.errorMessage ??= "Operation aborted";
++				endCurrentPiStream(queryCtx, { type: "error", reason: "aborted", error: queryCtx.turnOutput });
++				void sdkQuery.interrupt().catch(() => {});
++				return rest(ready);
++			}
+ 			wasAborted = true;
+ 			// The final snapshot for an aborted query; a failed commit still tears it
+ 			// down, then surfaces.
+--- a/src/query-state.ts
++++ b/src/query-state.ts
+@@ -56,6 +56,10 @@
+ 	turnAssistantIds: string[] = [];
+ 	/** Synchronous progress capture before killing/discarding this query. */
+ 	commitRecording: ((dirty: boolean) => void) | null = null;
++	/** Ends the turn but keeps the process for the next one. */
++	rest: ((ready?: Promise<void>) => void) | null = null;
++	/** Set from a cut-off until Claude Code reports that the turn stopped. */
++	cutOff: { resolve: () => void } | null = null;
+ 	stopProcess: (() => void) | null = null;
+ 	/** Abandoned after a history rewrite or fatal tool rejection. Its completion
+ 	 *  must not touch the session state or pi stream. A rewrite's replacement query
+--- a/src/session-sync.ts
++++ b/src/session-sync.ts
+@@ -143,6 +143,8 @@
+ 		this.duplicated = true;
+ 		for (let i = first; i < this.recorded.cuttable.length; i++) this.recorded.cuttable[i] = false;
+ 	}
++	/** How many of pi's messages this recording covers, pending ones included. */
++	get length(): number { return this.nextIndex; }
+ 	get hasProgress(): boolean { return this.progress > 0; }
+ 	get hasGaps(): boolean { return this.duplicated || this.nextIndex > this.recorded.digests.length; }
+ 	gap(): void { this.nextIndex++; }

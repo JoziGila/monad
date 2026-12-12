@@ -25,7 +25,7 @@ export async function createAgent({
   world, screen, src, model: modelSpec, thinking, modelRuntime, extensions = [],
   onState, onNotice, onThought = () => {}, onNeedsAuth = () => {},
 }) {
-  const prompt = () => read(join(src, "..", "AGENTS.md"));
+  const prompt = () => read(join(src, "prompt.md"));
 
   // skills live inside world/ui/ (components + shadcn guide); cached while warm so prompt prefix stays stable
   let cachedSkills = null;

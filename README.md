@@ -80,8 +80,8 @@ Plain text never reaches you (`Alt T` shows it, faintly).
 
 ```
 monad/
-  AGENTS.md        the prompt
   src/             Monad's engine (boot, host, agent, context, page runtime, seed)
+    prompt.md      the agent's prompt
   checks/          the floor every promoted commit must pass
   world/           the agent's living space (gitignored, its own plain git repo)
     ui/            living pages, data files, components, theme overrides

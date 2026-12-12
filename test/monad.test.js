@@ -86,6 +86,7 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
     await new Promise((r) => setTimeout(r, 300));
     await mcp.agent.session.waitForIdle();
     const prompt = mcp.agent.session.agent.state.systemPrompt;
+    assert.match(prompt, /^You are Monad\./);
     assert.match(prompt, /mcp__notes \(codemode\)/);
     const result = mcp.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "codemode");
     const text = result.content.map((c) => c.text).join("");

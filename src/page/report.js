@@ -91,7 +91,7 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
       const data = await domToJpeg(document.body, {
         width: innerWidth, height: innerHeight, scale: 1, quality: 0.8,
         backgroundColor: getComputedStyle(document.body).backgroundColor,
-        filter: (n) => !["dock", "thought", "ghost"].includes(n.id),
+        filter: (n) => !["dock", "thought", "ghost", "aura"].includes(n.id),
       });
       return typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null;
     } catch (e) {

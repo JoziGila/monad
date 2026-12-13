@@ -77,7 +77,9 @@ export async function createAgent({
     });
 
     pi.on("before_agent_start", (e) => {
-      if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
+      // talking is answered at once; thinking stays for the copies that build
+      const level = !copy && listening() ? "off" : thinking;
+      if (level && pi.getThinkingLevel() !== level) pi.setThinkingLevel(level);
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
         sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
@@ -187,11 +189,12 @@ export async function createAgent({
         description: "Speak to them aloud, while they talk with you by voice. Spoken as you write it.",
         promptSnippet: "Speak aloud, while they talk with you by voice",
         parameters: Type.Object({
-          text: Type.String({ description: "Plain speech: the answer first, one or two short sentences." }),
+          text: Type.String({ description: "Plain speech: the answer first, one or two short sentences. Empty when their words are plainly unfinished: you wait, silent." }),
           go_on: Type.Optional(Type.Boolean({ description: "They only nodded or asked you to continue: the rest of what you were saying plays as it was. Leave text empty." })),
         }),
         async execute(id, { text = "", go_on }) {
           if (!listening()) return said("They aren't talking with you aloud, so nothing was spoken. Use present.");
+          if (!text.trim() && !go_on) { heard?.(false); return { ...said("Silent."), terminate: true }; }   // they aren't done: wait without a word
           onSpeech({ id, text, done: true, goOn: !!go_on });
           me.cycle.presented = true;
           heard?.(true);
@@ -415,7 +418,7 @@ export async function createAgent({
     });
     await s.bindExtensions({});
     await s.setModel(session.model);
-    s.setThinkingLevel(session.thinkingLevel);
+    if (thinking) s.setThinkingLevel(thinking);
     job.session = s;
     jobs.set(name, job);
     const brief = `(You are a copy of yourself, forked to do "${name}": ${task}\n${writes ? "The screen is yours until you finish." : "You only look things up; the screen is not yours."} The conversation goes on without you; your last words go back to it, so end with what you did or found, in a few plain lines.)`;

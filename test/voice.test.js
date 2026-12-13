@@ -19,7 +19,7 @@ import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput } 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
 
-/** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time ("[go on]" goes on). */
+/** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time ("[go on]": earlier "back"). */
 function talk(answer, { work = null, clock = Date.now } = {}) {
   const t = { told: [], spoken: [], sent: [], log: [], dropped: [] };
   let n = 0;
@@ -29,7 +29,7 @@ function talk(answer, { work = null, clock = Date.now } = {}) {
     let text = "", any = false;
     for await (const piece of answer(words)) {
       any = true;
-      if (piece === "[go on]") { t.talk.speech({ id, goOn: true, done: true }); return true; }
+      if (piece === "[go on]") { t.talk.speech({ id, back: true, done: true }); return true; }
       t.talk.speech({ id, text: text += piece });
     }
     if (any) t.talk.speech({ id, text, done: true });
@@ -65,9 +65,9 @@ test("talking over it stops it, and the next words say how much was heard", asyn
   t.say("Tell me");
   await until("sound", () => t.sounded() === 2);
   t.on({ ear: { type: "sound" } });
-  assert.deepEqual(t.dropped, [], "a sound alone changes nothing");
+  assert.deepEqual(t.dropped, [1], "any sound under it pauses it at once");
   t.on({ ear: { type: "floor" } });
-  assert.deepEqual(t.dropped, [1]);
+  assert.deepEqual(t.dropped, [1], "already paused");
   t.say("Wait, stop");
   await until("the second turn", () => t.told[1]);
   assert.match(t.told[1], /^\(A sound stopped you\. They heard: "First, the price\."\. Not said yet: "Then the plan for spring\."[\s\S]*Wait, stop$/);
@@ -164,12 +164,43 @@ test("a page that reports late doesn't end the answer that came after", async ()
   t.talk.close();
 });
 
-test("a nod leaves it talking", async () => {
-  const t = talk(async function* () { yield "It is a long story. "; });
+test("a nod under it pauses it, and it plays on from the same spot without asking anyone", async () => {
+  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
+  t.heard = 1400;
   t.say("Tell me");
-  await until("sound", () => t.sounded());
-  t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });
-  assert.deepEqual(t.dropped, []);
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  assert.deepEqual(t.dropped, [1]);
+  t.on({ ear: { type: "nod" } });
+  const [part] = await until("the rest", () => heardSound(t, 2)[0]);
+  assert.equal(part, 2, "the sentence that was playing, not a new one");
+  assert.equal(t.told.length, 1);
+  t.talk.close();
+});
+
+test("real words while it is paused always reach Monad, even with no sign they took the floor", async () => {
+  const t = talk(async function* (words) { yield /budget/.test(words) ? "Sure, a budget. " : "It is a long story. And it goes on. "; });
+  t.heard = 1400;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  t.say("Build me a budget instead");
+  await until("the answer", () => t.spoken.includes("Sure, a budget."));
+  assert.match(t.told[1], /A sound stopped you[\s\S]*Build me a budget instead$/);
+  t.talk.close();
+});
+
+test("paused while still being written, a reply keeps what comes after: never a new sentence", async () => {
+  let go;
+  const t = talk(async function* () { yield "First, the price. "; await new Promise((r) => { go = r; }); yield "Then the plan for spring. "; });
+  t.heard = 500;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 1);
+  t.on({ ear: { type: "sound" } });
+  t.on({ ear: { type: "nod" } });
+  await pause(50); go();
+  await until("the rest", () => t.spoken.includes("Then the plan for spring."));
+  assert.deepEqual(t.spoken, ["First, the price.", "Then the plan for spring."], "the same reply, picked up where it was");
   t.talk.close();
 });
 

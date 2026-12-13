@@ -5,6 +5,7 @@
 // Trust: words are the person's, and go to Monad as theirs. Nothing here runs a model or a tool.
 
 import { appendFileSync } from "node:fs";
+import { decide, RESUME } from "./turns.js";
 
 const QUIET = 1000;              // ms without a sound from anyone before it may go on
 const STILL = 6_000;             // ms since anyone last spoke words, while work goes on, before Monad says how it is going
@@ -92,7 +93,7 @@ export function quietBefore(pcm, at) {
  *             progress(): [{ name, steps: [{ tool, args }] }] taken since it was last asked }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
  *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, thread: { heard, unsaid } | null })
- * Monad's speech arrives through speech({ id, text, done, goOn }), its text so far each time.
+ * Monad's speech arrives through speech({ id, text, done, back }), its text so far each time.
  */
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false, asking = null;
@@ -173,9 +174,8 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (held.done && !rest) held = null;
       else {
         thread = { heard, unsaid: rest };
-        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". ${held.done ? `Not said yet: "${rest}". If what came was not meant for you (a stray word, noise, someone else), a nod, or a wish that you go on, say with go_on, and the rest plays from where it stopped. Otherwise answer them` : "If what came was not meant for you, or a nod, say the rest. Otherwise answer them"}.)`);
+        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was not meant for you (a stray word, noise, someone else), a nod, or a wish that you go on, say with earlier "back" and no text: it plays on from where it stopped. Otherwise answer them.)`);
       }
-      if (held && !held.done) { muted.add(held.say); held = null; }
     } else if (thread) lead.push(`(Your thread is still open. Not said yet: "${thread.unsaid}".)`);
     lead.push(...news.splice(0));
     status();
@@ -186,14 +186,14 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   }
 
   /** Monad is speaking: its words so far, spoken a whole sentence at a time. */
-  function speech({ id, text = "", done = false, goOn = false }) {
+  function speech({ id, text = "", done = false, back = false }) {
     if (over || muted.has(id)) return;
-    if (goOn) {
+    if (back) {
       asking = null;
-      if (held) return void resume("voice");
+      if (decide("back", state()) === "resume") return void resume("voice");
       return void news.push("(Nothing is left over to go on with. Answer them in words.)");
     }
-    let r = reply;
+    let r = reply ?? (held?.say === id ? held : null);   // paused while still being written: the rest joins it
     if (r?.say !== id) {
       if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
       else {
@@ -248,12 +248,16 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     } else if (m.ear) hear(m.ear);
   }
 
+  /** Who has the floor: Monad speaking, Monad paused under their sound, or Monad listening. */
+  const state = () => (reply?.sounded ? "speaking" : held ? "paused" : "listening");
+
   function hear(ear) {
     lastSound = clock();
-    if (ear.type === "sound") { making = true; soundAt = clock(); return; }
-    if (ear.type === "floor") return hold();
+    if (ear.type === "sound") { making = true; soundAt = clock(); }
+    if (decide(ear.type, state()) === "pause") return hold();
+    if (ear.type === "sound" || ear.type === "floor") return;
     making = false;
-    if (ear.type !== "words") { if (!unfinished) resume(); return; }
+    if (ear.type !== "words") { if (!unfinished && decide("nod", state()) === "resume") resume(); return; }
     lastWords = clock(); unfinished = 0;
     log({ type: "spoken", who: "them", text: ear.text });
     send({ type: "voice", words: ear.text });
@@ -266,8 +270,8 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     status();
     const t = clock();
     if (making && t - lastSound > 35_000) making = false;                       // ears that never finished
-    if (making || reply || asking || t - lastSound < QUIET) return;
-    if (held && !unfinished) return void resume();
+    if (making || reply || asking || t - lastSound < (held ? RESUME : QUIET)) return;
+    if (held && !unfinished && decide("quiet", state()) === "resume") return void resume();
     if (unfinished && t - unfinished > UNFINISHED) { unfinished = 0; news.push("(They went quiet after an unfinished sentence.)"); }
     if (news.length) return void turn();
     // counted from words, theirs or Monad's: a cough or a fan never puts it off

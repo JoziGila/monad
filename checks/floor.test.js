@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const candidate = process.env.MONAD_CANDIDATE || join(import.meta.dirname, "..");
 const { startMonad } = await import(join(candidate, "src", "monad.js"));
-const { fauxRuntime, fauxAssistantMessage, fauxToolCall } = await import(join(candidate, "test", "faux.js"));
+const { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } = await import(join(candidate, "test", "faux.js"));
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 
 test("the candidate starts, serves its page, speaks through present and hears a tap", async () => {
@@ -22,7 +22,7 @@ test("the candidate starts, serves its page, speaks through present and hears a 
   f.faux.setResponses(Array.from({ length: 20 }, () => (ctx) => {
     const last = ctx.messages.at(-1);
     if (last.role === "toolResult") return fauxAssistantMessage([]);
-    if (presented) { heard += JSON.stringify(last); return fauxAssistantMessage([]); }
+    if (presented) { heard += lastInput(ctx); return fauxAssistantMessage([]); }
     presented = true;
     return fauxAssistantMessage([fauxToolCall("present", { html: screen })]);
   }));

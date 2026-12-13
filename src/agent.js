@@ -1,9 +1,8 @@
 // The agent: a stock pi session living in world/, plus one verb of its own: `present`.
-// Text is private thought; `present` is speech. Context uses Warm Episode + Screen Rebase:
-// strictly append-only while the KV cache is warm, rebasing to the live screen + mind.md on
-// cold boundaries (TTL expiry or context watermark).
+// Text is private thought; `present` is speech. Context is pi's own: the conversation only
+// grows, and pi compacts its older part into a summary near the limit.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
@@ -12,10 +11,6 @@ import {
 import { Type } from "typebox";
 import { fillById, resolveScreenFile, sizeClass } from "./screen.js";
 import { BRIDGE_PROVIDER, OPUS } from "./auth.js";
-import {
-  clock, exchangesSince, meterLine, projectContext,
-  recentAsks, shouldRebase, storyLines,
-} from "./context.js";
 
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const PREFIX = "mcp__custom-tools__";
@@ -26,32 +21,14 @@ export async function createAgent({
   world, screen, src, model: modelSpec, thinking, modelRuntime, extensions, crash,
   onState, onNotice, onThought, onNeedsAuth,
 }) {
-  let lastMind;
-  let lastCallAt = 0;
-  let lastContext = 0;
-  let rebaseAt = 0;
-  let rebaseSnapshot = "";
   let mcpTrouble = "";
 
-  const buildSnapshot = () => {
-    const pages = world.pages();
-    const mind = read(world.path("mind.md")) || "(empty: write mind.md)";
-    const active = screen.html || read(world.path("ui", screen.file));
-    return [
-      `Rebased to current world state. Pages in ui/: ${pages.join(", ") || "(none)"}.`,
-      `Active screen v${screen.version} (ui/${screen.file}):\n${active}`,
-      `Your mind.md:\n${mind}`,
-    ].join("\n\n");
-  };
-
-  const now = (rebased) => {
+  const now = () => {
     const { width, height, scheme } = screen.viewport;
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const pages = world.pages();
     const lines = [
-      `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}) on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.` +
-      (pages.length > 1 ? ` Other pages in ui/: ${pages.filter((p) => p !== screen.file).join(", ")}.` : ""),
+      `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}) on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.`,
     ];
     if (crash) {
       lines.push(`Note: promoted version ${crash.sha} crashed (code ${crash.code ?? crash.signal}) and rolled back to ${crash.back}.`);
@@ -59,25 +36,6 @@ export async function createAgent({
     }
     if (mcpTrouble) {
       lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; say so on the screen and leave their figures off.`);
-    }
-    const messages = session?.messages ?? [];
-    const asks = recentAsks(messages);
-    if (asks.length > 1) {
-      lines.push(`What they asked so far, oldest first (still in force unless changed or dropped):\n${asks.join("\n")}`);
-    }
-    const text = read(world.path("mind.md"));
-    if (rebased) {
-      lastMind = text;
-    } else if (text !== lastMind) {
-      lastMind = text;
-      lines.push(`Your mind.md:\n${text || "(empty: write mind.md)"}`);
-    } else {
-      let since = 0, t = 0;
-      try {
-        t = statSync(world.path("mind.md")).mtimeMs;
-        since = exchangesSince(messages, t);
-      } catch {}
-      lines.push(`mind.md is as above, last changed ${clock(t)}, ${since} exchange${since === 1 ? "" : "s"} ago.`);
     }
     return lines.join("\n\n");
   };
@@ -110,23 +68,13 @@ export async function createAgent({
 
     pi.on("before_agent_start", (e) => {
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
-      const messages = session?.messages ?? [];
-      const cold = shouldRebase({
-        lastCallAt,
-        contextTokens: lastContext,
-        contextWindow: session?.model?.contextWindow,
-      });
-      if (cold && messages.length > rebaseAt) {
-        rebaseAt = messages.length;
-        rebaseSnapshot = buildSnapshot();
-      }
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
         sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       }
       // the pieces in world/ui/ are skills; pi appends a section patch only when they change
       sections.skills = formatSkillsForPrompt(loadSkillsFromDir({ dir: world.path("ui"), source: "world" }).skills, "read").trim();
-      return { message: { customType: "monad_now", content: now(cold), display: false } };
+      return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
     // speech: the one way anything reaches the person
@@ -241,7 +189,6 @@ export async function createAgent({
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
-      lastCallAt = Date.now();
       cycle.steps += 1;
       cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
       const u = m.usage;
@@ -252,7 +199,6 @@ export async function createAgent({
         cycle.read += u.cacheRead || 0;
         cycle.cached += u.cacheWrite || 0;
         cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
-        lastContext = cycle.context;
       }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text) onThought(text);
@@ -281,22 +227,10 @@ export async function createAgent({
     });
 
     pi.on("agent_settled", () => {
-      world.commit(`notes: ${cycle.trigger || "turn"}`);
+      world.commit(`turn: ${cycle.trigger || "turn"}`);
       cycle = freshCycle();
       onState("idle", wake);
     });
-
-    pi.on("session_before_compact", (e) => ({
-      compaction: {
-        summary: `Your working memory (mind.md):\n\n${read(world.path("mind.md")) || "(empty)"}\n\nRecent story:\n${storyLines(session?.messages ?? []).join("\n")}`,
-        firstKeptEntryId: e.preparation.firstKeptEntryId,
-        tokensBefore: e.preparation.tokensBefore,
-      },
-    }));
-
-    pi.on("context", (e) => ({
-      messages: projectContext(e.messages, { rebaseAt, snapshot: rebaseSnapshot }),
-    }));
   };
 
   const agentDir = getAgentDir();
@@ -318,6 +252,10 @@ export async function createAgent({
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".state", "sessions")),
   }));
   await session.bindExtensions({});
+  // The bridge serves Opus with a 1M window, so pi would compact only near 1M; compact near 200k.
+  session.settingsManager.applyOverrides({
+    compaction: { modelOverrides: { [`${BRIDGE_PROVIDER}/${OPUS}`]: { reserveTokens: 800_000 } } },
+  });
 
   if (modelSpec) {
     const [provider, ...rest] = modelSpec.split("/");
@@ -427,5 +365,14 @@ function freshCycle() {
   };
 }
 
-const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const friendly = (message = "") => message.split("\n")[0].slice(0, 240);
+
+/** One line of what this turn has cost so far (including cache hit rate when reported). */
+function meterLine({ started, steps, context, wrote, cost, fresh, read, cached }, window) {
+  const s = Math.round((Date.now() - started) / 1000);
+  const k = (n) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
+  const cachePart = read + cached ? ` (${Math.round((read / (fresh + read + cached)) * 100)}% cached)` : "";
+  return `[meter] ${s}s into this turn, step ${steps}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cachePart}, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
+}
+
+const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });

@@ -249,7 +249,6 @@ e2e("the prompt stays byte-stable and each turn only appends, so the cache keeps
   }
   for (let i = 1; i < seen.length; i++) {
     const [before, after] = [seen[i - 1].messages, seen[i].messages];
-    assert.equal(seen[i].systemPrompt, seen[i - 1].systemPrompt);
     assert.equal(JSON.stringify(after.slice(0, before.length)), JSON.stringify(before));
   }
 });

@@ -240,6 +240,7 @@ test("the voice: a small quick session answers aloud, hands slow work to copies 
   });
   try {
     await agent.say(typed);
+    await agent.listen();                                  // the mic opens: a silent warm-up turn
     assert.equal(await agent.hear("I'm vegetarian, and my sister Ana can't eat nuts"), true, "answered aloud");
     assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
     await agent.hear("plan my dinners");

@@ -157,6 +157,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
         ended: () => { if (voice === mine) voice = null; agent.quiet(); },
       });
       voice = mine;
+      agent.listen().catch(() => {});   // its first words then hit a warm cache
     } catch (e) { send({ type: "voice", state: "off", reason: e.message }); }
   }
   const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };

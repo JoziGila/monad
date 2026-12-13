@@ -26,6 +26,7 @@ const PREFIX = "mcp__custom-tools__";
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const MAX_WAKE = 24 * 60;  // minutes
 const READERS = 3;         // copies that only look things up, at once
+const WARM = 4 * 60_000;   // ms: the prompt cache lasts 5 minutes from its last use
 const QUICK = "claude-sonnet-5-5";   // the voice, on a Claude plan: it must answer at once
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
@@ -203,7 +204,7 @@ export async function createAgent({
         }),
         async execute(id, { text = "", go_on }) {
           if (!listening()) return said("They aren't talking with you aloud, so nothing was spoken. Use present.");
-          if (!text.trim() && !go_on) { heard?.(false); return { ...said("Silent."), terminate: true }; }   // they aren't done: wait without a word
+          if (!text.trim() && !go_on) { if (!me.warming) heard?.(false); return { ...said("Silent."), terminate: true }; }   // they aren't done: wait without a word
           onSpeech({ id, text, done: true, goOn: !!go_on });
           me.cycle.presented = true;
           heard?.(true);
@@ -311,7 +312,7 @@ export async function createAgent({
     });
 
     pi.on("agent_settled", () => {
-      if (me.voice) { heard?.(false); me.cycle = freshCycle(); return; }
+      if (me.voice) { if (!me.warming) heard?.(false); me.warming = false; me.cycle = freshCycle(); return; }
       if (copy) return;
       heard?.(false);
       world.commit(`turn: ${me.cycle.trigger || "turn"}`);
@@ -495,12 +496,27 @@ export async function createAgent({
   return {
     get session() { return session; },
     models,
+    /** The microphone is on: make the voice now and warm its cache, so their first words aren't the cold start. */
+    async listen() {
+      const me = await (voice ??= openVoice().catch((e) => { voice = null; throw e; }));
+      const ping = (note) => {
+        if (me.closed || me.session.isStreaming) return;
+        me.used = Date.now(); me.warming = true;
+        me.warmup = run(me.session.prompt(`${me.lately}(${note} Nothing to say: call say with no text.)`));
+        me.lately = "";
+      };
+      ping("The microphone is on; they haven't spoken yet.");
+      me.warm = setInterval(() => { if (Date.now() - me.used > WARM) ping("Still listening."); }, 30_000);
+      me.warm.unref?.();
+    },
     /** Their words, said aloud: answered like typing; resolves true once something was said back. */
     async hear(text) {
       heard?.(false);
       const me = await (voice ??= openVoice().catch((e) => { voice = null; throw e; })), s = me.session;
+      me.used = Date.now();
       // a turn that only reports (a copy back, earlier words) and hasn't spoken yet gives way:
       // the next one has the news and their words together, and answers them first
+      if (me.warming) { await s.abort(); await me.warmup; }   // their words come first; the cache is warm by now or soon
       if (s.isStreaming && me.cycle.yields && !me.cycle.spoke) await s.abort();
       const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
       me.cycle.yields = true;
@@ -516,6 +532,7 @@ export async function createAgent({
       voice = null;
       if (!me) return;
       me.closed = true;
+      clearInterval(me.warm);
       await me.session.abort();
       const lines = me.session.messages.slice(me.from).flatMap((m) => {
         if (m.role === "user") { const t = typeof m.content === "string" ? m.content : m.content.filter((c) => c.type === "text").map((c) => c.text).join(" "); return /\(Said aloud\.\)/.test(t) ? [`They: ${t.replace(/^\(The conversation lately[\s\S]*\)\n\n/, "").replace(/\s*\(Said aloud\.\)\s*$/, "")}`] : []; }

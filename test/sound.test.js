@@ -40,3 +40,22 @@ test("Smart Turn hears Whisper's picture of the last 8 s: a tone lands in its ow
   assert.ok(at(band, 100) < at(band, 700), "the first six seconds are silence: the tone is at the end");
   assert.ok(f.every(Number.isFinite));
 });
+
+test("a sentence starts at once and never rests long: no silence before it, none longer than a breath inside", { skip: !existsSync(models()) && "no voice models" }, async () => {
+  const { loudness } = await import("../src/mouth.js");
+  const quiet = [];
+  let sound;
+  try {
+    await new Promise((done, fail) => {
+      sound = openSound({ on: (m) => {
+        if (m.failed || m.gone) fail(new Error(m.failed || "its process ended"));
+        if (m.ready) sound.say(1, 0, "Edi Rama, as far as I know, has led Albania since 2013.");
+        if (m.pcm) for (let i = 0; i < m.pcm.length; i += 1920) quiet.push(loudness(Float32Array.from(m.pcm.subarray(i, i + 1920), (v) => v / 32767)) < 0.01);
+        if (m.ms) done();
+      } });
+    });
+  } finally { sound.close(); }
+  assert.equal(quiet[0], false, "the first piece is already speech");
+  const longest = Math.max(...quiet.join(",").split("false").map((run) => run.split("true").length - 1));
+  assert.ok(longest <= 3, `a silence of ${longest * 80} ms`);
+});

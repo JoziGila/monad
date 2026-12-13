@@ -6,6 +6,10 @@
 // Every sentence is spoken as the one after OPENING, which nobody hears. Started from the clip alone,
 // each came out at another pitch, and short ones garbled their first word.
 //
+// After OPENING's full stop the model rests about 1.4 s before the sentence, and it may rest a second
+// at a comma: Monad sounded slow and halting. Silence is left out at the start, kept to 240 ms inside
+// a sentence and 160 ms after it. Every piece is still made, so the sounder's memory flows on.
+//
 // onnxruntime runs one model at a time per thread. So the thinking (what the next 80 ms should be)
 // and the sounding (turning that into a wave) each have a thread, and work at once.
 
@@ -20,6 +24,7 @@ export const RATE = 24_000;
 const STEPS = 2, HEAT = 0.3, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
 const SOONEST = 6, RING = 3;                     // pieces before an end is believed; pieces after it, so the last word isn't cut
 const OPENING = "Good, I have that ready for you now.";
+const HUSH = 0.01, GAP = 3, END = 2;            // below this loudness a piece is silence; pieces of silence kept inside a sentence, and after it
 
 const floats = (data, shape) => new ort.Tensor("float32", data, shape);
 const NO_SOUND = floats(new Float32Array(0), [1, 0, 32]), NO_TEXT = floats(new Float32Array(0), [1, 0, 1024]);
@@ -45,6 +50,9 @@ export function pieces(text, vocab, score) {
   for (let end = t.length; end > 0; end = best[end].from) ids.unshift(best[end].id);
   return ids;
 }
+
+/** How loud a piece is: its root mean square. */
+export const loudness = (pcm) => Math.sqrt(pcm.reduce((sum, v) => sum + v * v, 0) / pcm.length);
 
 /** The model drops or garbles words without a capital and an end mark. */
 export function tidy(text) {
@@ -119,7 +127,15 @@ export async function createMouth(dir) {
     /** Speech for `text`, in pieces of 80 ms, as soon as each is made. */
     async *say(text, { signal } = {}) {
       text = tidy(text);
-      if (/[\p{L}\p{N}]/u.test(text)) yield* speak(text, { signal, opening });
+      if (!/[\p{L}\p{N}]/u.test(text)) return;
+      let started = false, quiet = [];
+      for await (const pcm of speak(text, { signal, opening })) {
+        if (loudness(pcm) < HUSH) { if (started) quiet.push(pcm); continue; }
+        yield* quiet.splice(0).slice(0, GAP);
+        started = true;
+        yield pcm;
+      }
+      yield* quiet.slice(0, END);
     },
   };
 }

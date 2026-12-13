@@ -126,6 +126,21 @@ test('"wait, I\'m thinking" after a cut-off keeps it quiet, even through a cough
   t.talk.close();
 });
 
+test("what was cut off is told once, with the first words after it", async () => {
+  const t = talk(async function* (words) { if (words === "Tell me") yield "First, the price. Then the plan for spring. "; });
+  t.heard = 1000;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "floor" } });
+  t.say("Hmm");
+  await until("the second turn", () => t.told[1]);
+  t.say("Let me think");
+  await until("the third turn", () => t.told[2]);
+  assert.match(t.told[1], /They spoke over you/);
+  assert.doesNotMatch(t.told[2], /They spoke over you/, "told again, it answered the same cut-off twice");
+  t.talk.close();
+});
+
 test("a page that reports late doesn't end the answer that came after", async () => {
   const t = talk(async function* (words) { yield /price/.test(words) ? "Ten euros. " : "First, the plan. Then spring. "; });
   t.say("Tell me");

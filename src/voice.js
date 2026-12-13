@@ -124,7 +124,8 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const ask = asking = { took, asked: clock() };
     await held?.heard;
     if (asking !== ask) return;
-    if (held) {
+    if (held && !held.told) {
+      held.told = true;                  // once: what was cut off is told with the first words after it
       const all = held.parts.map((p) => p.text).join(" "), heard = all.slice(0, held.logged), rest = all.slice(held.logged).trim();
       if (held.done && !rest) held = null;
       else lead.push(`(They spoke over you. They heard: "${heard || "nothing"}". ${held.done ? `Not said yet: "${rest}". If they only nod along or want you to go on, say with go_on, and the rest is spoken as it was. Otherwise answer them` : "If they only nod along, say the rest. Otherwise answer them"}; come back to the rest only if it still matters.)`);

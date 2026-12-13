@@ -21,11 +21,11 @@ test("every sentence of a reply rings out: none is cut off while still sounding"
   for (const [i, pcm] of made.entries()) assert.ok(loud(pcm.slice(-720)) < 0.2 * loud(pcm), `"${reply[i]}" was cut off`);
 });
 
-test("a voice clip brought down to the model's rate keeps its sound and leaves out what would turn to hiss", { skip: !existsSync(models()) && "no voice models" }, async () => {
-  const { slower } = await import("../src/mouth.js");
-  const tone = (hz) => Float32Array.from({ length: 32_000 }, (_, i) => Math.sin((2 * Math.PI * hz * i) / 32_000));
-  const loud = (a) => Math.sqrt(a.subarray(500, -500).reduce((s, v) => s + v * v, 0) / (a.length - 1000));
-  assert.equal(slower(tone(1000), 32_000, 24_000).length, 24_000);
-  assert.ok(Math.abs(loud(slower(tone(1000), 32_000, 24_000)) - Math.SQRT1_2) < 0.01);
-  assert.ok(loud(slower(tone(14_000), 32_000, 24_000)) < 0.01);
+test("numbers, money and short capitals become words Kokoro can say", async () => {
+  const { spoken, clauses } = await import("../src/mouth.js");
+  assert.equal(spoken("Rome was founded in 753 BC."), "Rome was founded in seven hundred fifty-three B C.");
+  assert.equal(spoken("In 2026 it costs €38.50, up 12% since 1999."), "In twenty twenty-six it costs thirty-eight euros fifty, up twelve percent since nineteen ninety-nine.");
+  assert.equal(spoken("The 2nd of 3,400 runs, at 9°C, OK?", (w) => w === "ok"), "The second of three thousand four hundred runs, at nine degrees Celsius, OK?");
+  assert.deepEqual(clauses("Yes, of course."), ["Yes, of course."], "a short sentence stays whole");
+  assert.deepEqual(clauses("Rome began as a small kingdom on seven hills, and by the second century it ruled the whole Mediterranean."), ["Rome began as a small kingdom on seven hills,", "and by the second century it ruled the whole Mediterranean."]);
 });

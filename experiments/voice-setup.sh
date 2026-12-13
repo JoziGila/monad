@@ -30,10 +30,9 @@ unpack() {
 
 R=https://github.com/k2-fsa/sherpa-onnx/releases/download
 unpack "$R/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2" 6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714 words
-unpack "$R/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2" f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293 mouth
+unpack "$R/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2" 72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653 mouth
 get https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad.onnx 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3 "$V/speech.onnx"
 get https://huggingface.co/pipecat-ai/backchannel-detector/resolve/4896f4774cdf1a9c5b581b0cd4a0c4000e8bb854/backchannel-fp32.onnx 3e5d47740e5f75211cc78c5df701be9afe7b76c4115144212a18598766909240 "$V/nod.onnx"
-get https://huggingface.co/kyutai/tts-voices/resolve/323332d33f997de8394f24a193e1a76df720e01a/vctk/p286_023_enhanced.wav 2fbb5e240330d7639cd2fc3c6cd2f1030968b3286f4fab9614bf741a6abde9b4 "$V/mouth/voice.wav"
 
 B=.monad/pi-claude-bridge
 if [[ -d node_modules/pi-claude-bridge ]]; then

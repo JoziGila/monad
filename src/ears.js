@@ -17,7 +17,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
-import { blank } from "./mouth.js";
 
 export const CHUNK = 640, RATE = 16_000;
 const MS = CHUNK / (RATE / 1000);            // 40
@@ -26,6 +25,12 @@ const PAUSE = 320, SHORTEST = 160;           // ms of quiet that end a stretch; 
 const BEFORE = 320;                          // ms kept from before it was noticed, so first sounds survive
 const LONGEST = 30_000;                      // a stretch is written down at least this often
 const SURE = 0.7, HEARD = 280;               // of a nod or an interruption, and ms of it needed to tell
+
+/** A model's memory before it has heard anything: zeros of every kind its inputs `own`. */
+const blank = (metadata, own) => Object.fromEntries(metadata.filter((m) => own(m.name)).map(({ name, type, shape }) => {
+  const n = shape.reduce((a, b) => a * b, 1);
+  return [name, type === "bool" ? new ort.Tensor("bool", new Uint8Array(n), shape) : type === "int64" ? new ort.Tensor("int64", new BigInt64Array(n), shape) : new ort.Tensor("float32", new Float32Array(n), shape)];
+}));
 
 /** Is it speech? One answer per 40 ms. */
 async function speechDetector(file) {

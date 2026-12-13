@@ -7,6 +7,7 @@
 //   on({ type: "nod" })           it came to nothing, or to "mhm" over the voice: carry on
 //   on({ type: "floor" })         over the voice, and they want to talk
 //   on({ type: "words", text, took })   what they said, at the end of their turn; took: ms to notice and to write down
+//   on({ type: "compare", text, other, ms })   the same words heard by Whisper too, when ~/.monad/voice/whisper is installed
 //
 // These ones are local and English: Silero (speech or not), Pipecat's backchannel detector (nod or
 // interruption), Smart Turn (done, or only pausing) and Parakeet (words). A pause Smart Turn hears
@@ -90,11 +91,23 @@ async function writer(dir, names) {
   };
 }
 
+/** Whisper turbo, heard beside Parakeet to compare the two on their real voice; too slow (~1.2 s a turn) to answer from. */
+async function whisper(dir) {
+  const f = (x) => join(dir, x);
+  const model = await sherpa.OfflineRecognizer.createAsync({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { whisper: { encoder: f("encoder.int8.onnx"), decoder: f("decoder.int8.onnx"), language: "en", task: "transcribe" }, tokens: f("tokens.txt"), numThreads: 2, provider: "cpu", debug: 0 } });
+  return async (samples) => {
+    const stream = model.createStream();
+    stream.acceptWaveform({ samples, sampleRate: RATE });
+    return ((await model.decodeAsync(stream)) ?? model.getResult(stream)).text.trim();
+  };
+}
+
 /** Chunks as one stretch of sound. */
 const flat = (chunks) => { const all = new Float32Array(chunks.length * CHUNK); chunks.forEach((c, i) => all.set(c, i * CHUNK)); return all; };
 
 export async function createEars({ dir, names = [], on }) {
   const [speech, nods, write, done] = await Promise.all([speechDetector(join(dir, "speech.onnx")), nodDetector(join(dir, "nod.onnx")), writer(join(dir, "words"), names), turnEnd(join(dir, "turn.onnx"))]);
+  const second = existsSync(join(dir, "whisper")) ? await whisper(join(dir, "whisper")) : null;   // installed only to compare
   let before = [], stretch = null, queue = Promise.resolve(), history = [];   // stretch: the speech going on now
 
   async function chunk(pcm, speaking) {
@@ -124,8 +137,11 @@ export async function createEars({ dir, names = [], on }) {
     stretch = null; before = s.sound.slice(-BEFORE / MS);
     const nothing = () => s.said && on({ type: "nod" });
     if (s.spoken < SHORTEST || (s.over && !s.floor && (s.nod > SURE || s.noise > SURE))) return nothing();   // a nod, a cough, a clatter: it plays on
-    const t = performance.now(), text = await write(flat(s.sound));
-    /[\p{L}\p{N}]/u.test(text) ? on({ type: "words", text, took: { pause: s.quiet, words: Math.round(performance.now() - t) } }) : nothing();
+    const sound = flat(s.sound), t = performance.now(), text = await write(sound);
+    if (!/[\p{L}\p{N}]/u.test(text)) return nothing();
+    on({ type: "words", text, took: { pause: s.quiet, words: Math.round(performance.now() - t) } });
+    // a second hearing, off the queue so listening never waits for it: only the two texts leave here
+    if (second) { const at = performance.now(); second(sound).then((other) => on({ type: "compare", text, other, ms: Math.round(performance.now() - at) }), () => {}); }
   }
 
   return { hear(pcm, speaking = false) { return (queue = queue.then(() => chunk(pcm, speaking))); } };

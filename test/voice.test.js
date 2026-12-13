@@ -186,6 +186,18 @@ test("news from the inbox never plays over a reply; it comes in the next quiet",
   t.talk.close();
 });
 
+test("a second hearing is logged as text beside the first, and is not a sound: a paused reply stays paused", async () => {
+  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
+  t.heard = 1400;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  t.on({ ear: { type: "compare", text: "Yeah.", other: "Mm.", ms: 1200 } });
+  assert.deepEqual(t.log.filter((e) => e.type === "heard").map(({ parakeet, whisper, ms }) => [parakeet, whisper, ms]), [["Yeah.", "Mm.", 1200]]);
+  assert.ok(t.log.some((e) => e.type === "paused") && !t.log.some((e) => e.type === "resumed"), "it changes nothing in the turn");
+  t.talk.close();
+});
+
 test("a page that reports late doesn't end the answer that came after", async () => {
   const t = talk(async function* (words) { yield /price/.test(words) ? "Ten euros. " : "First, the plan. Then spring. "; });
   t.say("Tell me");

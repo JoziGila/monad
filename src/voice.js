@@ -255,6 +255,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   const state = () => (reply?.sounded ? "speaking" : held ? "paused" : "listening");
 
   function hear(ear) {
+    if (ear.type === "compare") return void log({ type: "heard", parakeet: ear.text, whisper: ear.other, ms: ear.ms });   // text only, never sound
     lastSound = clock();
     if (ear.type === "sound") { making = true; soundAt = clock(); }
     if (decide(ear.type, state()) === "pause") return hold();

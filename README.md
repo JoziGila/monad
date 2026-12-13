@@ -114,7 +114,6 @@ monad/
   checks/          the floor every new version must pass
   world/           the agent's world, its own git repo
     ui/            pages, data and components
-    mind.md        working memory
     bin/           scripts the agent writes
 ~/.monad/keys/     logins and secrets, outside the clone
 ```

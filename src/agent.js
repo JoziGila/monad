@@ -434,11 +434,13 @@ export async function createAgent({
   /** A copy of the main session as it was when they asked, working beside it; its last words come back. */
   async function fork(name, task, writes, from = main) {
     const file = session.sessionFile;   // always the main session: all of the memory
-    const manager = SessionManager.open(file, world.path(".state", "forks"), world.dir);
+    // pi writes a conversation's file only after its first message: opened before that, the copy
+    // would write the main session's own file first, and every later write of it fails (EEXIST)
+    const manager = file && existsSync(file) ? SessionManager.open(file, world.path(".state", "forks"), world.dir) : SessionManager.inMemory(world.dir);
     let leaf = manager.getLeafId();
     const last = leaf && manager.getEntry(leaf);
     if (from === main && last?.type === "message" && last.message.role === "assistant") leaf = last.parentId;   // before the call that forks it
-    if (leaf) manager.createBranchedSession(leaf);   // a conversation with nothing in it yet has nothing to copy
+    if (leaf) manager.createBranchedSession(leaf);
     const job = { screen: writes, steps: [], cycle: { ...freshCycle(), started: Date.now(), trigger: name } };
     const { session: s } = await createAgentSession({
       cwd: world.dir, agentDir, modelRuntime: models, resourceLoader: await loaderFor(job), tools: ["+present"],

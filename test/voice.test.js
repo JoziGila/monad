@@ -257,6 +257,29 @@ test("the voice: a small quick session answers aloud, hands slow work to copies 
   } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
 });
 
+test("work asked for before anything was typed never writes the conversation's own file", async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-first-keys-"));
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  f.faux.setResponses(Array.from({ length: 8 }, () => (ctx) => {
+    const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
+    if (/forked to do/.test(last)) return fauxAssistantMessage([fauxText("Done.")]);
+    if (/a clock/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "On it." }), fauxToolCall("do", { name: "clock", task: "Show a clock." })]);
+    return fauxAssistantMessage([fauxText("")]);
+  }));
+  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-first-")), join(import.meta.dirname, "..", "src", "seed"));
+  const notices = [];
+  const agent = await createAgent({
+    world, screen: createScreen(world), src: join(import.meta.dirname, "..", "src"), model: f.model, modelRuntime: f.runtime, extensions: [],
+    onState: () => {}, onNotice: (n) => notices.push(n.text), onThought: () => {}, onNeedsAuth: () => {}, listening: () => true, onSpeech: () => {},
+  });
+  try {
+    await agent.hear("show me a clock");
+    await until("the copy is done", () => !agent.jobs.length, 8000);
+    await agent.say("hello");
+    assert.deepEqual(notices.filter((n) => /EEXIST/.test(n)), []);
+  } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
+});
+
 test("another site's page never reaches the host", async () => {
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-ws-keys-"));
   const f = await fauxRuntime();

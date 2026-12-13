@@ -10,7 +10,7 @@ import { decide, RESUME } from "./turns.js";
 const QUIET = 1000;              // ms without a sound from anyone before it may go on
 const STILL = [6_000, 12_000];   // ms since anyone last spoke words, while work goes on, before Monad says how it is going: first, then each after
 const UPDATES = 3;               // updates on one piece of work, at most
-const UNFINISHED = 4000;         // ms of silence after an unfinished sentence before Monad hears of it
+const UNFINISHED = 4000, PAUSED = 1500;         // ms of silence after an unfinished sentence before Monad hears of it
 const ALONE = 3 * 60_000;        // ms nobody speaks, with nothing at work, before it ends
 const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
 
@@ -179,11 +179,12 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
         lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, say with earlier "back" and no text: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered.)`);
       }
     }
-    const cut = lead.length;
-    lead.push(...news.splice(0));                                   // their words first, then the news, then the thread
-    if (thread && !cut) lead.push(`(Your thread is still open. Not said yet: "${thread.unsaid}".)`);
+    const cut = lead.length, after = news.splice(0);              // their words first, then the news, then the thread
+    if (words && after.length) after.unshift("(Answer them first. Then, in a sentence, this news:)");
+    if (thread && !cut) after.push(`(Your thread is still open. Not said yet: "${thread.unsaid}".)`);
     status();
-    const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => setTimeout(r, ANSWER, false))]);
+    const told = took ? [...lead, words, ...after] : [...lead, ...after, words];   // a cue of Monad's own comes last
+    const answered = await Promise.race([mind.hear(told.filter(Boolean).join("\n")), new Promise((r) => setTimeout(r, ANSWER, false))]);
     if (asking === ask) asking = null;
     if (!answered && took && !over) unfinished = clock();
     status();
@@ -279,7 +280,11 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (making && t - lastSound > 35_000) making = false;                       // ears that never finished
     if (making || reply || asking || t - lastSound < (held ? RESUME : QUIET)) return;
     if (held && !unfinished && decide("quiet", state()) === "resume") return void resume();
-    if (unfinished && t - unfinished > UNFINISHED) { unfinished = 0; news.push("(They went quiet after an unfinished sentence.)"); }
+    // paused and nothing said back: asked soon whether to go on, since a nod written as a word ("Yeah.") is the usual cause
+    if (unfinished && t - unfinished > (held ? PAUSED : UNFINISHED)) {
+      unfinished = 0;
+      news.push(held ? "(Quiet now, and your reply is still paused. Unless they asked you to wait, go on: say with earlier \"back\" and no text.)" : "(They went quiet after an unfinished sentence.)");
+    }
     if (news.length) return void turn();
     if (thread && !thread.cued && !held) { thread.cued = true; return void turn("(Quiet now, and your thread is waiting: go back to it, or let it go if they moved on.)"); }
     // counted from words, theirs or Monad's: a cough or a fan never puts it off; none while a thread waits

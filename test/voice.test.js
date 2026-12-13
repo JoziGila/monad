@@ -208,6 +208,32 @@ test("thread: news never plays over a reply; it comes in the next quiet, before 
   t.talk.close();
 });
 
+test("their words come before news that waited: answered first, then the news", async () => {
+  const t = talk(async function* () { yield "Sure. "; });
+  t.say("Build me a graph");
+  await until("sound", () => t.sounded() >= 1);
+  t.talk.news('(Back from "graph": done)');
+  t.say("Who is the president?");
+  await until("told", () => t.told.length === 2);
+  assert.match(t.told[1], /Who is the president\?\n\(Answer them first\. Then, in a sentence, this news:\)\n\(Back from "graph": done\)/);
+  t.talk.close();
+});
+
+test("paused, and their words get nothing back (a nod written as \"Yeah.\"): asked again in the quiet, it plays on", async () => {
+  const t = talk(async function* (words) {
+    if (/Yeah/.test(words)) return;                                  // it took the nod for "wait"
+    if (/still paused/.test(words)) { yield "[go on]"; return; }       // asked again in the quiet, it goes on
+    yield "It is a long story. And it goes on. ";
+  });
+  t.heard = 1400;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  t.say("Yeah.");
+  await until("the rest", () => heardSound(t, 2)[0], 6000);
+  t.talk.close();
+});
+
 test("a page that reports late doesn't end the answer that came after", async () => {
   const t = talk(async function* (words) { yield /price/.test(words) ? "Ten euros. " : "First, the plan. Then spring. "; });
   t.say("Tell me");
@@ -368,12 +394,13 @@ test("only this machine's own page reaches the host", async () => {
 test("the voice: a small quick session answers aloud, hands slow work to copies with all of the memory, and the main session hears it all after", async () => {
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-one-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: 5000 }), copies = [];
+  let voiceTools = [];
   f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
     const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
     if (/forked to do/.test(last)) { copies.push(JSON.stringify(ctx.messages)); return fauxAssistantMessage([fauxText("A nut-free vegetarian menu: dal, then pears.")]); }
     if (/Back from/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "Your menu is ready." })]);
     if (/plan my dinners/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "On its way." }), fauxToolCall("do", { name: "dinner menu", task: "Plan a week of dinners for them." })]);
-    if (/vegetarian/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "Noted." })]);
+    if (/vegetarian/.test(last)) { voiceTools = ctx.messages.filter((m) => m.role === "system").flatMap((m) => m.toolsAdded ?? []).map((t) => t.name ?? t).sort(); return fauxAssistantMessage([fauxToolCall("say", { text: "Noted." })]); }
     return fauxAssistantMessage([fauxText("")]);
   }));
   const world = openWorld(mkdtempSync(join(tmpdir(), "monad-one-")), join(import.meta.dirname, "..", "src", "seed"));
@@ -389,6 +416,7 @@ test("the voice: a small quick session answers aloud, hands slow work to copies 
     await agent.listen();                                  // the mic opens: a silent warm-up turn
     assert.equal(await agent.hear("I'm vegetarian, and my sister Ana can't eat nuts"), true, "answered aloud");
     assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
+    assert.deepEqual(voiceTools, ["do", "present", "read", "say", "stop"], "the voice talks and hands off: no shell, no edits");
     await agent.hear("plan my dinners");
     await until("the copy's result, told aloud", () => speech.some((e) => e.done && e.text === "Your menu is ready."), 8000);
     assert.match(copies[0], /I'm vegetarian, and my sister Ana can't eat nuts/, "the copy remembers what was said before it");

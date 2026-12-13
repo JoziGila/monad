@@ -25,6 +25,7 @@ export function createServer({ src, world, screen, promote, onPage }) {
   const mounts = [
     ["/page/", join(src, "page")],
     ["/ui/", world.path("ui")],
+    ["/shots/", world.path(".state", "shots")],
     ["/fonts/", join(pkgDir("geist"), "dist", "fonts"), DAY],
   ];
   const vendor = {

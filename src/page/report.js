@@ -51,12 +51,13 @@ export function overflow(stage) {
   for (const el of stage.querySelectorAll("*")) {
     const o = getComputedStyle(el);
     if (o.overflowX === "visible" && o.overflowY === "visible") continue;
+    if (/auto|scroll/.test(o.overflowY + o.overflowX)) continue;   // a part that scrolls itself still lets them reach it
     if (o.textOverflow === "ellipsis" || (o.webkitLineClamp && o.webkitLineClamp !== "none")) continue;
     const dy = el.scrollHeight - el.clientHeight, dx = el.scrollWidth - el.clientWidth;
     if ((dy < 3 && dx < 3) || hidden.some((h) => h.contains(el))) continue;
     hidden.push(el);
     if (hidden.length <= 4) {
-      found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}${/auto|scroll/.test(o.overflowY + o.overflowX) ? " behind a scrollbar" : ""}.`);
+      found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}.`);
     }
   }
   return found;

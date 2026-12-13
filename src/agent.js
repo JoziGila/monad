@@ -1,12 +1,13 @@
 // The agent: a stock pi session living in world/, plus one verb of its own: `present`.
 // Text is private thought; `present` is speech. Context is pi's own: the conversation only
-// grows, and pi compacts its older part into a summary near the limit.
+// grows, and pi compacts its older part into a summary near the limit. pi's session runtime
+// starts a new conversation or returns to an earlier one; the world is shared by all of them.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
-  createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
-  formatSkillsForPrompt, loadSkillsFromDir, createMcpExtension, createCodemodeExtension,
+  createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
+  ModelRuntime, SessionManager, getAgentDir, createMcpExtension, createCodemodeExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, resolveScreenFile, sizeClass } from "./screen.js";
@@ -69,10 +70,10 @@ export async function createAgent({
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
-        sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
+        sections.bridge = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       }
-      // the pieces in world/ui/ are skills; pi appends a section patch only when they change
-      sections.skills = formatSkillsForPrompt(loadSkillsFromDir({ dir: world.path("ui"), source: "world" }).skills, "read").trim();
+      // pi sends this once and patches it only when a file comes or goes, so the cache holds
+      sections.world = world.tree().join("\n");
       return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
@@ -136,7 +137,10 @@ export async function createAgent({
         const cut = report.problems.filter((p) => p.startsWith("cut off"));
         cycle.cut = cut.length ? v : null;
         // only commit clean, fitting screens so Alt-arrow history stays crisp
-        if (!cut.length) world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`);
+        if (!cut.length) {
+          world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`);
+          keepPicture(report.image);
+        }
 
         if (params.wake_in_minutes) {
           setWake({ at: Date.now() + params.wake_in_minutes * 60_000, why: String(params.why || "").slice(0, 300) });
@@ -232,52 +236,61 @@ export async function createAgent({
   };
 
   const agentDir = getAgentDir();
-  const loader = new DefaultResourceLoader({
-    cwd: world.dir, agentDir,
+  const sessionsDir = world.path(".state", "sessions");
+  const models = modelRuntime ?? await ModelRuntime.create();
+  let model;
+  if (modelSpec) {
+    const [provider, ...rest] = modelSpec.split("/");
+    model = models.getModel(provider, rest.join("/"));
+    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
+  }
+  const resourceLoaderOptions = {
     noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
     appendSystemPromptOverride: () => [],
     extensionFactories: [extension, createMcpExtension(), createCodemodeExtension()],
-  });
-  await loader.reload();
+  };
+  const runtime = await createAgentSessionRuntime(async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
+    const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: models, resourceLoaderOptions });
+    const made = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, tools: ["+present"] });
+    return { ...made, services, diagnostics: services.diagnostics };
+  }, { cwd: world.dir, agentDir, sessionManager: SessionManager.continueRecent(world.dir, sessionsDir) });
 
-  const runtime = modelRuntime ?? await ModelRuntime.create();
-  ({ session } = await createAgentSession({
-    cwd: world.dir, agentDir,
-    modelRuntime: runtime,
-    resourceLoader: loader,
-    tools: ["+present"],
-    sessionManager: SessionManager.continueRecent(world.dir, world.path(".state", "sessions")),
-  }));
-  await session.bindExtensions({});
-  // The bridge serves Opus with a 1M window, so pi would compact only near 1M; compact near 200k.
-  session.settingsManager.applyOverrides({
-    compaction: { modelOverrides: { [`${BRIDGE_PROVIDER}/${OPUS}`]: { reserveTokens: 800_000 } } },
-  });
-
-  if (modelSpec) {
-    const [provider, ...rest] = modelSpec.split("/");
-    const model = runtime.getModel(provider, rest.join("/"));
-    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
-    await session.setModel(model);
+  // each new or reopened session is a fresh AgentSession: bind it as the one we drive
+  let unsubscribe = () => {};
+  async function bind() {
+    unsubscribe();
+    session = runtime.session;
+    await session.bindExtensions({});
+    // The bridge serves Opus with a 1M window, so pi would compact only near 1M; compact near 200k.
+    session.settingsManager.applyOverrides({
+      compaction: { modelOverrides: { [`${BRIDGE_PROVIDER}/${OPUS}`]: { reserveTokens: 800_000 } } },
+    });
+    unsubscribe = session.subscribe((e) => {
+      if (e.type !== "agent_start") return;
+      // a new run supersedes a pending wake; a nudge or queued steer starts the same run again
+      if (!cycle.started) {
+        cycle.started = Date.now();
+        if (wake) setWake(null);
+      }
+      onState("working");
+    });
   }
+  await bind();
 
-  // link pi's full transcript into world/log/session.jsonl
-  const sessionFile = session.sessionManager.getSessionFile();
-  if (sessionFile) {
-    const link = world.path("log", "session.jsonl");
-    try { rmSync(link, { force: true }); symlinkSync(sessionFile, link); } catch {}
+  // a session's picture: what the person last saw in it, for the sessions drawer
+  const picture = (id) => world.path(".state", "shots", `${id}.jpg`);
+  function keepPicture(image) {
+    if (!image) return;
+    mkdirSync(world.path(".state", "shots"), { recursive: true });
+    writeFileSync(picture(session.sessionId), Buffer.from(image.slice(image.indexOf(",") + 1), "base64"));
   }
-
-  session.subscribe((e) => {
-    if (e.type !== "agent_start") return;
-    // a new run supersedes a pending wake; a nudge or queued steer starts the same run again
-    if (!cycle.started) {
-      cycle.started = Date.now();
-      if (wake) setWake(null);
-    }
-    onState("working");
-  });
+  // a session's screens are the committed versions its presents showed, read from its own record
+  const screensOf = (entries, all = world.screens()) => {
+    const shown = new Set(entries.flatMap((e) =>
+      e.type === "message" && e.message.role === "toolResult" && e.message.toolName === "present" && e.message.details?.v ? [e.message.details.v] : []));
+    return all.filter((s) => shown.has(s.v));
+  };
 
   const wakeFile = world.path(".state", "wake.json");
   function setWake(next) {
@@ -311,8 +324,8 @@ export async function createAgent({
   });
 
   return {
-    session,
-    runtime,
+    get session() { return session; },
+    models,
     get model() {
       return session.model?.provider && session.model.provider !== "unknown"
         ? `${session.model.provider}/${session.model.id}`
@@ -347,10 +360,51 @@ export async function createAgent({
 
     get wake() { return wake; },
     stop() { return session.abort(); },
+
+    /** The screens this session has shown, oldest first. */
+    screens() { return screensOf(session.sessionManager.getEntries()); },
+
+    /** Every session in this world, newest first: its title (the heading of the first screen it
+     *  showed, which names what it is about, else its first words), how many screens it showed,
+     *  and its picture (where it left off). */
+    async sessions() {
+      const all = world.screens();
+      const list = (await SessionManager.listAll(sessionsDir)).map((info) => {
+        const current = info.id === session.sessionId;
+        const shown = screensOf((current ? session.sessionManager : SessionManager.open(info.path, sessionsDir)).getEntries(), all);
+        const first = shown[0];
+        const shot = picture(info.id);
+        return {
+          id: info.id, current, screens: shown.length, modified: info.modified.toISOString(),
+          title: info.name || (first && heading(world.fileAt(first.commit, first.file))) || info.firstMessage.slice(0, 90) || "New session",
+          picture: existsSync(shot) ? `/shots/${info.id}.jpg?${+statSync(shot).mtime}` : null,
+        };
+      });
+      // a session is saved once it has said something; until then it is new and current
+      if (!list.some((s) => s.current)) list.push({ id: session.sessionId, current: true, screens: 0, modified: new Date().toISOString(), title: "New session", picture: null });
+      return list.sort((a, b) => b.modified.localeCompare(a.modified));
+    },
+
+    /** Leave this session for an earlier one (by id) or, with none, a new one. */
+    async open(id) {
+      if (session.isStreaming) await session.abort();
+      if (id) {
+        const info = (await SessionManager.listAll(sessionsDir)).find((s) => s.id === id);
+        if (!info) throw new Error(`There is no session ${id}.`);
+        await runtime.switchSession(info.path, { cwdOverride: world.dir });   // the world may have moved since
+      } else {
+        await runtime.newSession();
+      }
+      await bind();
+      cycle = freshCycle();
+      onState("idle", wake);
+    },
+
+    keepPicture,
     async dispose() {
       clearTimeout(wakeTimer);
-      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-      session.dispose();
+      unsubscribe();
+      await runtime.dispose();
     },
   };
 }
@@ -364,6 +418,14 @@ function freshCycle() {
 }
 
 const friendly = (message = "") => message.split("\n")[0].slice(0, 240);
+
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+/** The first heading of a screen, as plain text. */
+function heading(html = "") {
+  const m = /<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/i.exec(html);
+  return m?.[2].replace(/<[^>]*>/g, "").replace(/&(#\d+|[a-z]+);/gi, (all, e) =>
+    e[0] === "#" ? String.fromCodePoint(+e.slice(1)) : ENTITIES[e.toLowerCase()] ?? all).replace(/\s+/g, " ").trim().slice(0, 90) || "";
+}
 
 /** One line of what this turn has cost so far (including cache hit rate when reported). */
 function meterLine({ started, steps, context, wrote, cost, fresh, read, cached }, window) {

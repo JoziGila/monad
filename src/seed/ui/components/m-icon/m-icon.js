@@ -1,4 +1,7 @@
-// <m-icon name="calendar"></m-icon>  A Lucide icon that takes the colour and size of its text.
+// <m-icon name="calendar"></m-icon>  A Lucide icon (lucide.dev, kebab-case names) that takes the
+// colour and size of its text: size with the font or size-*, colour with text-*, line weight with
+// --icon-stroke (default 1.75). present reports a name that doesn't exist, with the nearest real ones.
+// Decorative by default; give label="Sunny" when the icon carries meaning alone.
 const drawn = new Map();            // name -> Promise<svg text>, shared by every icon on the page
 const glyph = (name) => {
   if (!drawn.has(name)) drawn.set(name, fetch(`/icons/${name}.svg`).then((r) => (r.ok ? r.text() : "")).catch(() => ""));

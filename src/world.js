@@ -1,4 +1,4 @@
-// The world: one folder holding everything alive (ui/, bin/, log/).
+// The world: one folder holding everything alive (ui/, bin/, mind/), and pi's sessions in .state/.
 // It is its own plain git repository (world/.git), completely separate from Monad's engine repo.
 // Every presented screen is a git commit, so history, restore, and Alt-arrow scrubbing come straight from git.
 
@@ -6,13 +6,13 @@ import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const WORLD_IGNORE = "log/\n.state/\n";
+const WORLD_IGNORE = ".state/\n";
 const SCREEN_MSG = /^v(\d+) ([^\s:]+)/;
 
 export function openWorld(dir, seed) {
   const fresh = !existsSync(join(dir, "ui", "home.html"));
-  for (const d of ["ui", "bin", "log", ".state"]) mkdirSync(join(dir, d), { recursive: true });
-  if (fresh) cpSync(join(seed, "ui"), join(dir, "ui"), { recursive: true, force: false });
+  for (const d of ["ui", "bin", ".state"]) mkdirSync(join(dir, d), { recursive: true });
+  if (fresh) for (const d of ["ui", "mind"]) cpSync(join(seed, d), join(dir, d), { recursive: true, force: false });
   if (!existsSync(join(dir, ".gitignore"))) writeFileSync(join(dir, ".gitignore"), WORLD_IGNORE);
 
   const git = (...args) =>
@@ -35,6 +35,12 @@ export function openWorld(dir, seed) {
       if (!git("status", "--porcelain")) return;
       git("add", "-A");
       git("commit", "-q", "-m", message.slice(0, 200));
+    },
+
+    /** Every file in the world that git sees (its ignored ones left out), as paths inside it. */
+    tree() {
+      return git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        .split("\0").filter((p) => p && existsSync(join(dir, p))).sort();
     },
 
     /** Presented screen versions from git history, oldest first. */

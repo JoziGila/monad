@@ -1,4 +1,4 @@
-/* The shell: a stage the agent owns, a dock the person owns. Nothing else. */
+/* The shell: a stage the agent owns, a dock the person owns, and a drawer of sessions over both. */
 
 /* Geist Sans and Geist Mono by Vercel, SIL Open Font License 1.1 */
 @font-face { font-family: "Geist"; src: url("/fonts/geist-sans/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -192,6 +192,82 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #thought[data-fading] { opacity: 0.25; }
 @media (max-width: 1100px) { #thought { display: none; } }
 
+/* Sessions: a drawer over the stage, never beside it, so the screen keeps its size. A faint grip
+   on the left edge says it is there. */
+#edge { position: fixed; z-index: 2; left: 0; top: 0; bottom: 0; width: 12px; }
+#edge::after {
+  content: ""; position: absolute; left: 4px; top: 50%; width: 3px; height: 36px; margin-top: -18px;
+  border-radius: 2px; background: var(--foreground); opacity: 0.08; transition: opacity var(--dur-2);
+}
+#edge:hover::after { opacity: 0.3; }
+@media (pointer: coarse) { #edge { width: 20px; } }
+
+#sessions {
+  position: fixed; inset: 0; z-index: 3;
+  background: color-mix(in oklab, var(--background) 45%, transparent);
+  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+  opacity: 0; transition: opacity 240ms var(--ease-out);
+}
+#sessions[hidden] { display: none; }
+#sessions[data-open] { opacity: 1; }
+#sessions > nav {
+  position: absolute; top: 12px; left: 12px; bottom: 12px; width: min(312px, calc(100vw - 24px)); box-sizing: border-box; outline: none;
+  display: flex; flex-direction: column; padding: 16px 10px 10px;
+  border-radius: 18px; border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--background) 86%, transparent);
+  backdrop-filter: blur(24px) saturate(1.3); -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  box-shadow: 0 1px 2px oklch(0 0 0 / 0.04), 0 30px 80px -30px oklch(0 0 0 / 0.35);
+  transform: translateX(-14px); transition: transform 280ms var(--ease-out);
+}
+.dark #sessions > nav { box-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 30px 80px -30px oklch(0 0 0 / 0.7); }
+#sessions[data-open] > nav { transform: none; }
+#sessions header { display: flex; align-items: center; gap: 10px; padding: 0 10px 14px; font-size: 13px; }
+#sessions header b { font-weight: 600; letter-spacing: -0.01em; }
+#sessions header .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--foreground); box-shadow: 0 0 8px color-mix(in oklab, var(--foreground) 45%, transparent); }
+#sessions kbd {
+  margin-left: auto; font: 500 10.5px/1 var(--font-mono); color: var(--muted-foreground);
+  border: 1px solid var(--border); border-radius: 5px; padding: 3px 5px; background: var(--muted);
+}
+#sessions .new {
+  display: flex; align-items: center; gap: 10px; margin: 0 2px 6px; padding: 10px 12px;
+  border-radius: 12px; border: 1px solid var(--border); background: var(--background); color: var(--foreground);
+  font: 500 13px/1.2 var(--font-sans); cursor: pointer; box-shadow: 0 1px 2px oklch(0 0 0 / 0.05);
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+#sessions .new::before {
+  content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url(/icons/plus.svg) center / contain no-repeat; mask: url(/icons/plus.svg) center / contain no-repeat;
+}
+#sessions .new:hover, #sessions .new:focus-visible { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); outline: none; }
+#sessions ol { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; list-style: none; margin: 0; padding: 0 0 4px; }
+#sessions .group { font-size: 11px; font-weight: 500; color: var(--muted-foreground); padding: 14px 10px 6px; }
+#sessions .row {
+  width: 100%; display: grid; grid-template-columns: 76px 1fr; column-gap: 12px; align-content: center;
+  padding: 7px 8px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground);
+  font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-1) var(--ease-out);
+}
+#sessions .row:hover { background: color-mix(in oklab, var(--foreground) 4%, transparent); }
+#sessions .row[aria-current] { background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+#sessions .row:focus-visible { outline: 1.5px solid color-mix(in oklab, var(--foreground) 30%, transparent); outline-offset: -1.5px; }
+/* the picture is the whole window; show the screen above the dock */
+#sessions .shot {
+  grid-row: span 2; width: 76px; aspect-ratio: 11 / 6; box-sizing: border-box;
+  display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--card) left top / cover no-repeat; box-shadow: 0 1px 2px oklch(0 0 0 / 0.06);
+  font: 600 14px/1 var(--font-sans); color: var(--muted-foreground); text-transform: uppercase;
+}
+#sessions .name {
+  align-self: end; font-size: 13px; font-weight: 500; line-height: 1.3; letter-spacing: -0.005em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+#sessions .meta {
+  align-self: start; margin-top: 3px; display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums;
+}
+.dark #sessions .shot { filter: brightness(0.8); }   /* a picture taken in the light, quieted for the dark */
+#sessions [aria-current] .meta::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--foreground); }
+
 @media (prefers-reduced-motion: reduce) {
   #orb, #orb::after { animation: none !important; }
+  #sessions, #sessions > nav { transition: none; }
 }

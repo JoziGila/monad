@@ -5,6 +5,7 @@ import { Idiomorph } from "/vendor/idiomorph.js";
 import { VOID, tagEnd } from "/page/html.js";
 import { createZoom, ZOOMABLE } from "/page/zoom.js";
 import { createReporter, overflow } from "/page/report.js";
+import { createSessions } from "/page/sessions.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
@@ -40,6 +41,7 @@ function receive(msg) {
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
     case "proof": return inOrder(() => proof(msg));
+    case "sessions": return sessions.show(msg.list);
   }
 }
 
@@ -523,6 +525,8 @@ function changed(path) {
 window.monad = Object.freeze({
   on(kind, fn) { if (kind === "change") listeners.add(fn); return () => listeners.delete(fn); },
 });
+
+const sessions = createSessions({ send, done: () => input.focus() });
 
 connect();
 input.focus();

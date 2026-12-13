@@ -1,5 +1,6 @@
 // <m-table><table>...</table></m-table>
-// A plain table, made sortable. Numeric columns align themselves.
+// A plain table, made sortable: a tap on a header sorts it locally and never wakes the agent.
+// Numeric columns align themselves. Rows with data-action are tappable.
 const css = `
 m-table { display: block; min-width: 0; }
 m-table th[data-sort] { cursor: pointer; user-select: none; }

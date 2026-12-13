@@ -84,8 +84,8 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
   });
   connect = createConnect({
-    runtime: agent.runtime,
-    session: agent.session,
+    runtime: agent.models,
+    agent,
     show: (html) => screen.setOverlay(html),
     done: (name) => {
       console.log(`  model  ${name}`);
@@ -118,6 +118,20 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
         : `${change} (${w}×${h} window). It reflowed and everything still fits; recompose only if this kind of screen deserves a different layout.`);
     }, 800);
   };
+
+  // Another conversation over the same world. Opening an earlier one puts back the screen it
+  // showed last; a new one starts on the opening screen.
+  let switching = Promise.resolve();
+  const openSession = (id) => (switching = switching.then(async () => {
+    await agent.open(id);
+    const last = agent.screens().at(-1);
+    const file = last?.file ?? "home.html";
+    writeFileSync(world.path("ui", file), (last && world.fileAt(last.commit, file)) ?? readFileSync(join(src, "seed", "ui", "home.html"), "utf8"));
+    const shown = await screen.present({ file, look: Boolean(last), checkControls: false });
+    world.commit(`v${shown.v} ${file}: ${last ? "back to an earlier session" : "a new session"}`);
+    if (last) agent.keepPicture(shown.image);
+    screen.broadcast({ type: "sessions", list: await agent.sessions() });
+  }).catch((e) => notice({ level: "error", text: e.message })));
 
   const backToLive = (page) => {
     page.scrub = undefined;
@@ -167,8 +181,15 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
         screen.touched(page);
         resized(page);
         break;
+      case "sessions":
+        page.send(JSON.stringify({ type: "sessions", list: await agent.sessions() }));
+        break;
+      case "session":
+        page.scrub = undefined;
+        openSession(msg.id ? String(msg.id) : null);
+        break;
       case "scrub": {
-        const list = world.screens();
+        const list = agent.screens();
         const at = Math.max(0, (page.scrub ?? list.length - 1) + Math.sign(msg.step || 0));
         if (!list.length || at >= list.length - 1) { backToLive(page); break; }
         page.scrub = at;

@@ -154,7 +154,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
       mine.talk = converse({
         mind: { hear: (words) => agent.hear(words), get jobs() { return agent.jobs; }, progress: () => agent.progress() }, openSound, send, log: aloud.log,
         names: () => [...new Set(`Monad ${plain(screen.html)}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
-        ended: () => { if (voice === mine) voice = null; agent.quiet(); },
+        ended: (why, timeline) => { if (voice === mine) voice = null; agent.quiet(timeline); },
       });
       voice = mine;
       agent.listen().catch(() => {});   // its first words then hit a warm cache

@@ -39,7 +39,7 @@ function talk(answer, { work = null, clock = Date.now } = {}) {
     hear: (pcm, speaking) => { t.speaking = speaking; },
     say: (reply, part, text) => { t.spoken.push(text); on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) }); on({ reply, part, ms: 1000 }); },
     drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
-  t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
+  t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why, timeline) => { t.ended = why; t.timeline = timeline; },
     send: (m) => { t.sent.push(m); if (m.drop) setTimeout(() => t.talk.played(m.drop, t.heard ?? 500)); } });
   t.say = (text) => t.on({ ear: { type: "words", text, took: { pause: 320, words: 200 } } });
   t.sounded = () => t.sent.filter(Buffer.isBuffer).length;
@@ -144,7 +144,10 @@ test("what was cut off is told once, with the first words after it", async () =>
   await until("the third turn", () => t.told[2]);
   assert.match(t.told[1], /A sound stopped you/);
   assert.doesNotMatch(t.told[2], /A sound stopped you/, "told again, it answered the same cut-off twice");
+  assert.match(t.told[2], /Your thread is still open\. Not said yet: "Then the plan for spring\."/, "but what it hadn't said yet stays with it");
   t.talk.close();
+  assert.deepEqual(t.timeline.thread, { heard: "First, the price.", unsaid: "Then the plan for spring." }, "and goes to the main session when they stop");
+  assert.deepEqual(t.timeline.story.map((e) => e.who), ["them", "monad", "them", "them"], "with what was heard, in order");
 });
 
 test("a page that reports late doesn't end the answer that came after", async () => {
@@ -274,12 +277,12 @@ test("the voice: a small quick session answers aloud, hands slow work to copies 
     assert.match(copies[0], /I'm vegetarian, and my sister Ana can't eat nuts/, "the copy remembers what was said before it");
     assert.match(copies[0], /my city is Tirana/, "and what was typed before the voice began");
     assert.deepEqual(agent.jobs, [], "and is gone when done");
-    await agent.quiet();
+    await agent.quiet({ story: [{ who: "them", text: "I'm vegetarian, and my sister Ana can't eat nuts" }, { who: "monad", text: "Noted." }, { who: "them", text: "plan my dinners" }, { who: "monad", text: "Your menu is ready." }], thread: { heard: "", unsaid: "Pears go well with it." } });
     const main = JSON.stringify(agent.session.messages);
     assert.doesNotMatch(main, /Said aloud just now/, "the main session hears it on its next turn, not as a turn of its own");
     await agent.say("what did I tell you?");
     const after = JSON.stringify(agent.session.messages);
-    assert.match(after, /Said aloud just now:.*They: I'm vegetarian.*You: Noted\..*You: Your menu is ready\./);
+    assert.match(after, /Said aloud just now:.*They: I'm vegetarian.*You: Noted\..*You: Your menu is ready\..*Left unsaid when they stopped: \\"Pears go well with it\.\\"/);
   } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
 });
 

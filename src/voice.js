@@ -91,13 +91,15 @@ export function quietBefore(pcm, at) {
  *   mind      the one Monad: { hear(words) -> Promise<said anything>, jobs: names at work,
  *             progress(): [{ name, steps: [{ tool, args }] }] taken since it was last asked }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
- *   log(entry), names(), ended(reason)
+ *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, thread: { heard, unsaid } | null })
  * Monad's speech arrives through speech({ id, text, done, goOn }), its text so far each time.
  */
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false, asking = null;
   let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0, soundAt = 0;
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
+  const story = [];                        // what was said and heard, in order: the timeline of this conversation
+  let thread = null;                       // { heard, unsaid }: what a cut-off reply still had to say, until Monad goes back to it or lets it go
 
   /** What the page shows of it: waiting on an answer, and the work going on. */
   let shown = "";
@@ -127,7 +129,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const ms = await r?.heard;
     if (!r || held !== r || reply || over) return;
     log({ type: "resumed", reply: r.id, after: clock() - r.at, by });
-    held = null; reply = r;
+    held = null; reply = r; thread = null;
     r.id = ++count; r.made = 0; r.saying = undefined;
     let before = 0, k = 0;
     while (k < r.parts.length && r.parts[k].ms !== undefined && before + r.parts[k].ms <= ms) before += r.parts[k++].ms;
@@ -152,7 +154,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   /** The story keeps what was heard of a reply. True when that was all of it. */
   function close(r) {
     const { text, all } = heardOf(r.parts, r.from), fresh = text.slice(r.logged).trim();
-    if (fresh) log({ type: "spoken", who: "monad", text: fresh, cut: all ? undefined : true });
+    if (fresh) { log({ type: "spoken", who: "monad", text: fresh, cut: all ? undefined : true }); story.push({ who: "monad", text: fresh }); }
     r.logged = Math.max(r.logged, text.length);
     return all && r.done;
   }
@@ -163,14 +165,18 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const lead = [];
     const ask = asking = { took, asked: clock() };
     await held?.heard;
+    if (words) story.push({ who: "them", text: words });       // after what they heard of the reply they cut
     if (asking !== ask) return;
     if (held && !held.told) {
-      held.told = true;                  // once: what was cut off is told with the first words after it
+      held.told = true;                  // the cut itself is told once, with the first words after it
       const all = held.parts.map((p) => p.text).join(" "), heard = all.slice(0, held.logged), rest = all.slice(held.logged).trim();
       if (held.done && !rest) held = null;
-      else lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". ${held.done ? `Not said yet: "${rest}". If what came was not meant for you (a stray word, noise, someone else), a nod, or a wish that you go on, say with go_on, and the rest plays from where it stopped. Otherwise answer them` : "If what came was not meant for you, or a nod, say the rest. Otherwise answer them"}; come back to the rest only if it still matters.)`);
+      else {
+        thread = { heard, unsaid: rest };
+        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". ${held.done ? `Not said yet: "${rest}". If what came was not meant for you (a stray word, noise, someone else), a nod, or a wish that you go on, say with go_on, and the rest plays from where it stopped. Otherwise answer them` : "If what came was not meant for you, or a nod, say the rest. Otherwise answer them"}.)`);
+      }
       if (held && !held.done) { muted.add(held.say); held = null; }
-    }
+    } else if (thread) lead.push(`(Your thread is still open. Not said yet: "${thread.unsaid}".)`);
     lead.push(...news.splice(0));
     status();
     const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => setTimeout(r, ANSWER, false))]);
@@ -285,7 +291,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     log({ type: "close", reason });
     sound.close();
     send({ type: "voice", state: "off", reason });
-    ended(reason);
+    ended(reason, { story, thread });
   }
 
   return {

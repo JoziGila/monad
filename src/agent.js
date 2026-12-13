@@ -208,7 +208,7 @@ export async function createAgent({
           onSpeech({ id, text, done: true, goOn: !!go_on });
           me.cycle.presented = true;
           heard?.(true);
-          return { ...said(go_on ? "Going on where you were." : "Said."), terminate: true };   // spoken: the turn ends, with no recap
+          return { ...said(go_on ? "Going on where you were." : "Speaking. What they heard comes with their next words."), terminate: true };   // the turn ends, with no recap
         },
       });
 
@@ -485,7 +485,6 @@ export async function createAgent({
     await s.setModel((bridged() && models.getModel(BRIDGE_PROVIDER, QUICK)) || session.model);
     s.setThinkingLevel("off");
     me.session = s;
-    me.from = 0;
     const lately = recent(session.messages);
     me.lately = lately ? `(The conversation lately, for reference; do knows all of it:\n${lately})\n\n` : "";
     return me;
@@ -530,19 +529,16 @@ export async function createAgent({
       run(s.isStreaming ? s.steer(words) : s.prompt(words));
       return answered;
     },
-    /** They stopped talking: the main session hears what was said, on its next turn. */
-    async quiet() {
+    /** They stopped talking: the main session hears what was heard aloud, and anything left unsaid, on its next turn. */
+    async quiet({ story = [], thread = null } = {}) {
       const me = await voice?.catch(() => null);
       voice = null;
       if (!me) return;
       me.closed = true;
       clearInterval(me.warm);
       await me.session.abort();
-      const lines = me.session.messages.slice(me.from).flatMap((m) => {
-        if (m.role === "user") { const t = typeof m.content === "string" ? m.content : m.content.filter((c) => c.type === "text").map((c) => c.text).join(" "); return /\(Said aloud\.\)/.test(t) ? [`They: ${t.replace(/^\(The conversation lately[\s\S]*\)\n\n/, "").replace(/\s*\(Said aloud\.\)\s*$/, "")}`] : []; }
-        if (m.role === "assistant") return m.content.filter((c) => c.type === "toolCall" && c.name.endsWith("say") && c.arguments?.text).map((c) => `You: ${c.arguments.text}`);
-        return [];
-      });
+      const lines = story.map((e) => `${e.who === "them" ? "They" : "You"}: ${e.text}`);
+      if (thread?.unsaid) lines.push(`(Left unsaid when they stopped: "${thread.unsaid}")`);
       me.session.dispose();
       if (lines.length) await run(session.sendCustomMessage({ customType: "monad_aloud", content: `(Said aloud just now:\n${lines.join("\n").slice(-6000)})`, display: true }, { deliverAs: "nextTurn" }));
     },

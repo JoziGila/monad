@@ -96,7 +96,7 @@ export function quietBefore(pcm, at) {
  */
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false, asking = null;
-  let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0;
+  let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0, soundAt = 0;
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
 
   /** What the page shows of it: waiting on an answer, and the work going on. */
@@ -117,14 +117,16 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (!r.sounded) { if (!r.done) muted.add(r.say); return; }
     send({ type: "voice", drop: r.id });
     held = r; r.at = clock();
+    log({ type: "paused", reply: r.id, after: r.at - soundAt });       // their sound → the voice stops: the stop delay
     r.heard = new Promise((done) => { r.report = done; setTimeout(() => done(0), 250); }).then((ms) => { r.report = null; r.from += ms; close(r); return r.from; });
   }
 
   /** Nobody took the floor after all: go on from the last pause before it stopped. */
-  async function resume() {
+  async function resume(by = "silence") {
     const r = held;
     const ms = await r?.heard;
     if (!r || held !== r || reply || over) return;
+    log({ type: "resumed", reply: r.id, after: clock() - r.at, by });
     held = null; reply = r;
     r.id = ++count; r.made = 0; r.saying = undefined;
     let before = 0, k = 0;
@@ -139,6 +141,12 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       play(r, i, all.subarray(at)); r.made++;
     }
     settle(r);
+  }
+
+  /** A cut-off reply is given up for a new one. */
+  function letGo() {
+    if (held) log({ type: "replaced", reply: held.id });
+    held = null;
   }
 
   /** The story keeps what was heard of a reply. True when that was all of it. */
@@ -176,7 +184,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (over || muted.has(id)) return;
     if (goOn) {
       asking = null;
-      if (held) return void resume();
+      if (held) return void resume("voice");
       return void news.push("(Nothing is left over to go on with. Answer them in words.)");
     }
     let r = reply;
@@ -196,7 +204,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (!done) return;
     speak(r.text.trim()); r.text = "";
     r.done = true;
-    if (r.parts.length && held && held !== r) held = null;
+    if (r.parts.length && held && held !== r) letGo();
     settle(r);
   }
 
@@ -214,13 +222,13 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
 
   function fromSound(m) {
     if (over) return;
-    if (m.ready) { live = true; send({ type: "voice", state: "live" }); }
+    if (m.ready) { live = true; log({ type: "open" }); send({ type: "voice", state: "live" }); }
     else if (m.failed || m.gone) finish(`Voice stopped: ${m.failed || "its sound process ended"}`);
     else if (m.pcm) {
       if (m.reply !== reply?.id) return;
       const r = reply;
       if (!r.sounded) {
-        held = null;                                       // this is the answer now
+        letGo();                                           // this is the answer now
         r.sounded = true;
         lastSaid = clock();
         if (r.took) log({ type: "spoke", ...r.took, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
@@ -236,7 +244,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
 
   function hear(ear) {
     lastSound = clock();
-    if (ear.type === "sound") { making = true; return; }
+    if (ear.type === "sound") { making = true; soundAt = clock(); return; }
     if (ear.type === "floor") return hold();
     making = false;
     if (ear.type !== "words") { if (!unfinished) resume(); return; }
@@ -274,6 +282,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     over = true;
     clearInterval(tick);
     if (reply?.sounded) close(reply);
+    log({ type: "close", reason });
     sound.close();
     send({ type: "voice", state: "off", reason });
     ended(reason);

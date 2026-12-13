@@ -9,6 +9,7 @@ import WebSocket from "ws";
 import { converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
 import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
 import { trusted } from "../src/server.js";
+import { conversations, report, score } from "../src/score.js";
 import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";
 import { openWorld } from "../src/world.js";
@@ -74,6 +75,9 @@ test("talking over it stops it, and the next words say how much was heard", asyn
   await until("the answer", () => t.spoken.includes("Of course."));
   t.over(); await pause(700);
   assert.deepEqual(t.spoken, ["First, the price.", "Then the plan for spring.", "Of course."], "they asked for something else: the rest is let go");
+  const paused = t.log.find((e) => e.type === "paused");
+  assert.ok(paused && paused.reply === 1 && paused.after >= 0 && paused.after < 1000, "the stop is logged, timed from their sound");
+  assert.ok(t.log.some((e) => e.type === "replaced" && e.reply === 1), "and that a new answer took its place");
   t.talk.close();
 });
 
@@ -91,6 +95,7 @@ test("stopped by a sound that wasn't words, it goes on from where it stopped", a
   assert.ok(ms >= 600 && ms < 1000, `from just before the cut, not all over again: ${ms} ms`);
   assert.equal(t.spoken.length, 2, "the sound it had is used again");
   assert.equal(t.told.length, 1, "and nothing is asked of the mind");
+  assert.equal(t.log.find((e) => e.type === "resumed")?.by, "silence", "the log says it went on by itself");
   t.over();
   assert.equal(t.log.filter((e) => e.who === "monad").map((e) => e.text).join(" "), "First, the price. Then the plan for spring.", "the story has it once");
   t.talk.close();
@@ -106,6 +111,7 @@ test('"yeah, continue" goes on with the rest; asked again with nothing left, it 
   await until("the rest", () => heardSound(t, 2).length);
   assert.deepEqual(heardSound(t, 2).map(([part]) => part), [2]);
   assert.ok(!t.spoken.some((s) => s.includes("[")));
+  assert.equal(t.log.find((e) => e.type === "resumed")?.by, "voice", "the log says the voice chose to go on");
   t.over();
   t.say("continue");
   await until("words", () => t.spoken.includes("That was all."), 3000);
@@ -179,6 +185,26 @@ test("while work goes on, word of how it is going comes every so often, whatever
   await until("another, with nothing new done", () => t.told[1]);
   assert.match(t.told[1], /"Tirana weather": still going, nothing new to tell/);
   t.talk.close();
+});
+
+test("a conversation's numbers come from its log alone", () => {
+  const at = (s) => `2026-12-13T18:00:${String(s).padStart(2, "0")}.000Z`;
+  const log = [
+    { at: at(0), type: "spoke", total: 900 },
+    { at: at(1), type: "open" },
+    { at: at(2), type: "spoke", total: 1200 }, { at: at(3), type: "spoke", total: 2000 },
+    { at: at(4), type: "paused", reply: 1, after: 250 }, { at: at(5), type: "resumed", reply: 1, after: 800, by: "silence" },
+    { at: at(6), type: "paused", reply: 2, after: 400 }, { at: at(7), type: "resumed", reply: 2, after: 1500, by: "voice" },
+    { at: at(8), type: "paused", reply: 3, after: 300 }, { at: at(9), type: "replaced", reply: 3 },
+    { at: at(10), type: "close", reason: "Voice off." },
+  ];
+  const all = conversations(log);
+  assert.equal(all.length, 2, "split at each opening; what came before is its own");
+  const s = score(all[1]);
+  assert.deepEqual(s.first, { n: 2, p50: 2000, p95: 2000 });
+  assert.deepEqual([s.stop.n, s.stop.p50], [3, 300]);
+  assert.deepEqual([s.pauses, s.silence.n, s.voice.n, s.replaced], [3, 1, 1, 1]);
+  assert.match(report(s), /first word +p50 2\.0 s/);
 });
 
 test("Monad's steps become a few true words; housekeeping and secrets stay out", () => {

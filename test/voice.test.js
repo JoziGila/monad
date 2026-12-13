@@ -150,7 +150,7 @@ test("what was cut off is told once, with the first words after it", async () =>
   assert.doesNotMatch(t.told[2], /A sound stopped you/, "told again, it answered the same cut-off twice");
   assert.match(t.told[2], /Your thread is still open\. Not said yet: "Then the plan for spring\."/, "but what it hadn't said yet stays with it");
   t.talk.close();
-  assert.deepEqual(t.timeline.thread, { heard: "First, the price.", unsaid: "Then the plan for spring." }, "and goes to the main session when they stop");
+  assert.equal(t.timeline.unsaid, "Then the plan for spring.", "and goes to the main session when they stop");
   assert.deepEqual(t.timeline.story.map((e) => e.who), ["them", "monad", "them", "them"], "with what was heard, in order");
 });
 
@@ -162,6 +162,16 @@ async function cutRoosevelt(answer, cutIn) {
   await until("sound", () => t.sounded() === 2);
   t.on({ ear: { type: "floor" } });
   t.say(cutIn);
+  return t;
+}
+
+/** A long reply, paused by a sound under it while it plays. */
+async function pausedStory(answer = async function* () { yield "It is a long story. And it goes on. "; }) {
+  const t = talk(answer);
+  t.heard = 1400;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
   return t;
 }
 
@@ -178,7 +188,7 @@ test("thread: after a side question it is answered, then the voice goes back on 
   t.over(); await pause(1500);
   assert.equal(t.told.filter((w) => /thread is waiting/.test(w)).length, 1, "settled: never asked again");
   t.talk.close();
-  assert.equal(t.timeline.thread, null);
+  assert.equal(t.timeline.unsaid, undefined);
 });
 
 test('thread: "never mind" lets it go, and it never comes back', async () => {
@@ -209,11 +219,7 @@ test("thread: news never plays over a reply; it comes in the next quiet, before 
 });
 
 test("a second hearing is logged as text beside the first, and is not a sound: a paused reply stays paused", async () => {
-  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
-  t.heard = 1400;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "sound" } });
+  const t = await pausedStory();
   t.on({ ear: { type: "compare", text: "Yeah.", other: "Mm.", ms: 1200 } });
   assert.deepEqual(t.log.filter((e) => e.type === "heard").map(({ parakeet, whisper, ms }) => [parakeet, whisper, ms]), [["Yeah.", "Mm.", 1200]]);
   assert.ok(t.log.some((e) => e.type === "paused") && !t.log.some((e) => e.type === "resumed"), "it changes nothing in the turn");
@@ -232,15 +238,11 @@ test("their words come before news that waited: answered first, then the news", 
 });
 
 test("paused, and their words get nothing back (a nod written as \"Yeah.\"): asked again in the quiet, it plays on", async () => {
-  const t = talk(async function* (words) {
+  const t = await pausedStory(async function* (words) {
     if (/Yeah/.test(words)) return;                                  // it took the nod for "wait"
     if (/still paused/.test(words)) { yield "[go on]"; return; }       // asked again in the quiet, it goes on
     yield "It is a long story. And it goes on. ";
   });
-  t.heard = 1400;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "sound" } });
   t.say("Yeah.");
   await until("the rest", () => heardSound(t, 2)[0], 6000);
   t.talk.close();
@@ -261,11 +263,7 @@ test("a page that reports late doesn't end the answer that came after", async ()
 });
 
 test("a nod under it pauses it, and it plays on from the same spot without asking anyone", async () => {
-  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
-  t.heard = 1400;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "sound" } });
+  const t = await pausedStory();
   assert.deepEqual(t.dropped, [1]);
   t.on({ ear: { type: "nod" } });
   const [part] = await until("the rest", () => heardSound(t, 2)[0]);
@@ -275,11 +273,7 @@ test("a nod under it pauses it, and it plays on from the same spot without askin
 });
 
 test("paused under their sound, the ears still hear it as over the voice, so a nod is judged as a nod", async () => {
-  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
-  t.heard = 1400;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "sound" } });
+  const t = await pausedStory();
   t.talk.mic(Buffer.alloc(1280));
   assert.equal(t.speaking, true, "the nod model is told the voice is speaking");
   t.on({ ear: { type: "nod" } });
@@ -288,11 +282,7 @@ test("paused under their sound, the ears still hear it as over the voice, so a n
 });
 
 test("real words while it is paused always reach Monad, even with no sign they took the floor", async () => {
-  const t = talk(async function* (words) { yield /budget/.test(words) ? "Sure, a budget. " : "It is a long story. And it goes on. "; });
-  t.heard = 1400;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "sound" } });
+  const t = await pausedStory(async function* (words) { yield /budget/.test(words) ? "Sure, a budget. " : "It is a long story. And it goes on. "; });
   t.say("Build me a budget instead");
   await until("the answer", () => t.spoken.includes("Sure, a budget."));
   assert.match(t.told[1], /A sound stopped you[\s\S]*Build me a budget instead$/);
@@ -434,7 +424,7 @@ test("the voice: a small quick session answers aloud, hands slow work to copies 
     assert.match(copies[0], /I'm vegetarian, and my sister Ana can't eat nuts/, "the copy remembers what was said before it");
     assert.match(copies[0], /my city is Tirana/, "and what was typed before the voice began");
     assert.deepEqual(agent.jobs, [], "and is gone when done");
-    await agent.quiet({ story: [{ who: "them", text: "I'm vegetarian, and my sister Ana can't eat nuts" }, { who: "monad", text: "Noted." }, { who: "them", text: "plan my dinners" }, { who: "monad", text: "Your menu is ready." }], thread: { heard: "", unsaid: "Pears go well with it." } });
+    await agent.quiet({ story: [{ who: "them", text: "I'm vegetarian, and my sister Ana can't eat nuts" }, { who: "monad", text: "Noted." }, { who: "them", text: "plan my dinners" }, { who: "monad", text: "Your menu is ready." }], unsaid: "Pears go well with it." });
     const main = JSON.stringify(agent.session.messages);
     assert.doesNotMatch(main, /Said aloud just now/, "the main session hears it on its next turn, not as a turn of its own");
     await agent.say("what did I tell you?");

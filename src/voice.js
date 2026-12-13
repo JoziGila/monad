@@ -8,9 +8,9 @@ import { appendFileSync } from "node:fs";
 import { decide, RESUME } from "./turns.js";
 
 const QUIET = 1000;              // ms without a sound from anyone before it may go on
-const STILL = [6_000, 12_000];   // ms since anyone last spoke words, while work goes on, before Monad says how it is going: first, then each after
+const FIRST = 6_000, EVERY = 12_000;   // ms since anyone last spoke words, while work goes on, before Monad says how it is going: first, then each after
 const UPDATES = 3;               // updates on one piece of work, at most
-const UNFINISHED = 4000, PAUSED = 1500;         // ms of silence after an unfinished sentence before Monad hears of it
+const UNFINISHED = 4000, PAUSED = 1500;   // ms of quiet after words that got no answer before Monad is asked again: listening, or with a reply paused
 const ALONE = 3 * 60_000;        // ms nobody speaks, with nothing at work, before it ends
 const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
 
@@ -93,7 +93,7 @@ export function quietBefore(pcm, at) {
  *   mind      the one Monad: { hear(words) -> Promise<said anything>, jobs: names at work,
  *             progress(): [{ name, steps: [{ tool, args }] }] taken since it was last asked }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
- *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, thread: { heard, unsaid } | null })
+ *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, unsaid: what a cut-off reply still had to say })
  * Monad's speech arrives through speech({ id, text, done, back }), its text so far each time.
  */
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
@@ -101,7 +101,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0, soundAt = 0;
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
   const story = [];                        // what was said and heard, in order: the timeline of this conversation
-  let thread = null;                       // { heard, unsaid }: what a cut-off reply still had to say, until Monad goes back to it or lets it go
+  let thread = null;                       // { unsaid, cued }: what a cut-off reply still had to say, until Monad goes back to it or lets it go
   const updates = new Map();               // work's name → updates given on it
 
   /** What the page shows of it: waiting on an answer, and the work going on. */
@@ -175,7 +175,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       const all = held.parts.map((p) => p.text).join(" "), heard = all.slice(0, held.logged), rest = all.slice(held.logged).trim();
       if (held.done && !rest) held = null;
       else {
-        thread = { heard, unsaid: rest };
+        thread = { unsaid: rest };
         lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, say with earlier "back" and no text: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered.)`);
       }
     }
@@ -205,7 +205,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
       else {
         hold();
-        r = reply = { id: ++count, say: id, parts: [], made: 0, done: false, sounded: false, asked: asking?.asked ?? clock(), begun: asking?.begun, took: asking?.took, from: 0, logged: 0, text: "", seen: 0 };
+        r = reply = { id: ++count, say: id, parts: [], made: 0, done: false, sounded: false, ask: asking ?? { asked: clock() }, from: 0, logged: 0, text: "", seen: 0 };
       }
       asking = null;
       status();
@@ -245,7 +245,8 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
         letGo();                                           // this is the answer now
         r.sounded = true;
         lastSaid = clock();
-        if (r.took) log({ type: "spoke", ...r.took, begun: r.begun && r.begun - r.asked, first: r.first && r.first - r.asked, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
+        const { took, asked, begun } = r.ask, since = (t) => t && t - asked;
+        if (took) log({ type: "spoke", ...took, begun: since(begun), first: since(r.first), clause: since(r.clause), sound: clock() - r.clause, total: took.pause + took.words + clock() - asked });
       }
       r.parts[m.part].pcm.push(m.pcm);
       play(r, m.part, m.pcm);
@@ -290,7 +291,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (thread && !thread.cued && !held) { thread.cued = true; return void turn("(Quiet now, and your thread is waiting: go back to it, or let it go if they moved on.)"); }
     // counted from words, theirs or Monad's: a cough or a fan never puts it off; none while a thread waits
     const due = mind.jobs.filter((name) => (updates.get(name) ?? 0) < UPDATES);
-    const gap = STILL[Math.min(1, Math.min(...due.map((name) => updates.get(name) ?? 0)))];
+    const gap = due.some((name) => !updates.has(name)) ? FIRST : EVERY;
     if (due.length && !thread && t - Math.max(lastWords, lastSaid) > gap) {
       lastSaid = t;
       const going = mind.progress().filter(({ name }) => due.includes(name)).map(({ name, steps }) => {
@@ -312,7 +313,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     log({ type: "close", reason });
     sound.close();
     send({ type: "voice", state: "off", reason });
-    ended(reason, { story, thread: thread && { heard: thread.heard, unsaid: thread.unsaid } });
+    ended(reason, { story, unsaid: thread?.unsaid });
   }
 
   return {
@@ -321,7 +322,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (!live || pcm.length !== 1280) return;
       const x = new Float32Array(640);
       for (let i = 0; i < 640; i++) x[i] = pcm.readInt16LE(i * 2) / 32768;
-      sound.hear(x, !!reply?.sounded || !!held);     // paused under their sound still counts as speaking: the nod model keeps judging it
+      sound.hear(x, state() !== "listening");     // paused under their sound still counts as speaking: the nod model keeps judging it
     },
     /** The page played this much of a reply, and has stopped. */
     played(id, ms, gaps = 0) {

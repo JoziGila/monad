@@ -53,7 +53,7 @@ export function pieces(text, vocab, score) {
 }
 
 /** How loud a piece is: its root mean square. */
-export const loudness = (pcm) => Math.sqrt(pcm.reduce((sum, v) => sum + v * v, 0) / pcm.length);
+export const loudness = (pcm) => { let sum = 0; for (const v of pcm) sum += v * v; return Math.sqrt(sum / pcm.length); };
 
 /** The model drops or garbles words without a capital and an end mark. */
 export function tidy(text) {

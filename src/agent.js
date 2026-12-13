@@ -27,8 +27,8 @@ const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch
 const MAX_WAKE = 24 * 60;  // minutes
 const READERS = 3;         // copies that only look things up, at once
 const WARM = 4 * 60_000;   // ms: the prompt cache lasts 5 minutes from its last use
-const QUICK = "claude-sonnet-5-5";
-const VOICE_TOOLS = ["read", "present", "say", "do", "stop"];   // the voice, on a Claude plan: it must answer at once
+const QUICK = "claude-sonnet-5-5";   // the voice, on a Claude plan: it must answer at once
+const VOICE_TOOLS = ["read", "present", "say", "do", "stop"];   // it talks and hands off: a shell or an edit is a round trip they wait through
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
 export async function createAgent({
@@ -205,9 +205,9 @@ export async function createAgent({
         }),
         async execute(id, { text = "", earlier }) {
           if (!listening()) return said("They aren't talking with you aloud, so nothing was spoken. Use present.");
-          const back = earlier === "back" && !text.trim();
+          const words = text.trim(), back = earlier === "back" && !words;
           if (earlier) onSpeech({ id, settled: true });                     // the thread is back in its own words, or let go
-          if (!text.trim() && !back) { if (!me.warming) heard?.(false); return { ...said(earlier ? "Let go." : "Silent."), terminate: true }; }   // they aren't done: wait without a word
+          if (!words && !back) { if (!me.warming) heard?.(false); return { ...said(earlier === "let_go" ? "Let go." : "Silent."), terminate: true }; }   // they aren't done: wait without a word
           onSpeech({ id, text, done: true, back });
           me.cycle.presented = true;
           heard?.(true);
@@ -490,7 +490,7 @@ export async function createAgent({
     await s.bindExtensions({});
     await s.setModel((bridged() && models.getModel(BRIDGE_PROVIDER, QUICK)) || session.model);
     s.setThinkingLevel("off");
-    s.setActiveToolsByName(VOICE_TOOLS);              // it talks and hands off: a shell or an edit is a round trip they wait through
+    s.setActiveToolsByName(VOICE_TOOLS);
     me.session = s;
     const lately = recent(session.messages);
     me.lately = lately ? `(The conversation lately, for reference; do knows all of it:\n${lately})\n\n` : "";
@@ -537,7 +537,7 @@ export async function createAgent({
       return answered;
     },
     /** They stopped talking: the main session hears what was heard aloud, and anything left unsaid, on its next turn. */
-    async quiet({ story = [], thread = null } = {}) {
+    async quiet({ story = [], unsaid } = {}) {
       const me = await voice?.catch(() => null);
       voice = null;
       if (!me) return;
@@ -545,7 +545,7 @@ export async function createAgent({
       clearInterval(me.warm);
       await me.session.abort();
       const lines = story.map((e) => `${e.who === "them" ? "They" : "You"}: ${e.text}`);
-      if (thread?.unsaid) lines.push(`(Left unsaid when they stopped: "${thread.unsaid}")`);
+      if (unsaid) lines.push(`(Left unsaid when they stopped: "${unsaid}")`);
       me.session.dispose();
       if (lines.length) await run(session.sendCustomMessage({ customType: "monad_aloud", content: `(Said aloud just now:\n${lines.join("\n").slice(-6000)})`, display: true }, { deliverAs: "nextTurn" }));
     },

@@ -51,12 +51,25 @@
       <ol></ol>
     </nav>
   </div>
+  <!-- while a conversation is open: a light around the window; the composer becomes its bar (page/voice.js) -->
+  <div id="aura" aria-hidden="true"><i class="rim"></i><i class="glow"><i class="rim"></i></i></div>
   <footer id="dock">
     <p id="caption" role="status"></p>
     <form id="composer" autocomplete="off">
       <span id="orb" data-state="offline" title="Monad"></span>
+      <canvas id="wave" aria-hidden="true"></canvas>
       <textarea id="input" rows="1" placeholder="Say something" aria-label="Say something to Monad" spellcheck="true"></textarea>
       <span id="status"></span>
+      <button id="captions" class="voice-tool" type="button" aria-pressed="false" aria-label="Captions" title="Captions (Alt C)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.5 10.6a2 2 0 1 0 0 2.8M17 10.6a2 2 0 1 0 0 2.8"/></svg>
+      </button>
+      <button id="mute" class="voice-tool" type="button" aria-pressed="false" aria-label="Mute microphone" title="Mute (Alt M)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
+      </button>
+      <button id="mic" type="button" data-state="off" aria-label="Talk to Monad" title="Talk to Monad">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <span class="end" aria-hidden="true">End</span>
+      </button>
       <kbd id="enter" aria-hidden="true">↵</kbd>
     </form>
   </footer>

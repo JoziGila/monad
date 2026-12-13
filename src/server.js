@@ -9,8 +9,12 @@ import { WebSocketServer } from "ws";
 import { iconSvg, nearbyIcons } from "./icons.js";
 
 const require = createRequire(import.meta.url);
-const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-const localOrigin = (origin) => !origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin);
+
+// Who may use this server: only this machine, by name. The Host header must be a loopback name (a
+// DNS-rebound evil.com resolving to 127.0.0.1 still sends "Host: evil.com"), and a browser's Origin
+// must be that same host, not another local port; tools without an Origin (src/bin, tests) pass.
+const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+export const trusted = ({ host = "", origin }) => LOOPBACK.test(host) && (!origin || origin.toLowerCase() === `http://${host.toLowerCase()}`);
 const DAY = "max-age=86400";
 
 const TYPES = {
@@ -20,7 +24,7 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
 
-export function createServer({ src, world, screen, promote, onPage }) {
+export function createServer({ src, world, screen, promote, onPage, onSound }) {
   const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
   const mounts = [
     ["/page/", join(src, "page")],
@@ -44,7 +48,7 @@ export function createServer({ src, world, screen, promote, onPage }) {
   const inside = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) || p === base ? p : null; };
 
   const server = http.createServer(async (req, res) => {
-    if (!LOCAL_HOST.test(req.headers.host || "") || !localOrigin(req.headers.origin)) {
+    if (!trusted(req.headers)) {
       res.writeHead(403).end("forbidden");
       return;
     }
@@ -81,18 +85,19 @@ export function createServer({ src, world, screen, promote, onPage }) {
   const wss = new WebSocketServer({
     server,
     path: "/ws",
-    verifyClient: ({ req }) => LOCAL_HOST.test(req.headers.host || "") && localOrigin(req.headers.origin),
+    verifyClient: ({ req }) => trusted(req.headers),
   });
   wss.on("connection", (ws) => {
     const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
     let detach = () => {};
-    ws.on("message", (raw) => {
+    ws.on("message", (raw, binary) => {
+      if (binary) return onSound(raw, page);          // the microphone, while its page has the voice
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === "hello") detach = screen.attach(page, msg.viewport);
       onPage(msg, page);
     });
-    ws.on("close", () => detach());
+    ws.on("close", () => { detach(); onPage({ type: "gone" }, page); });
   });
 
   return server;

@@ -1,0 +1,275 @@
+// Voice without sound: the conversation (src/voice.js) with made-up ears, mouth, mind and screen,
+// and the helpers on both sides. Free, offline, no models.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import WebSocket from "ws";
+import { converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
+import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
+import { trusted } from "../src/server.js";
+import { startMonad } from "../src/monad.js";
+import { createAgent } from "../src/agent.js";
+import { openWorld } from "../src/world.js";
+import { createScreen } from "../src/screen.js";
+import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput } from "./faux.js";
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
+
+/** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time ("[go on]" goes on). */
+function talk(answer, { work = null, clock = Date.now } = {}) {
+  const t = { told: [], spoken: [], sent: [], log: [], dropped: [] };
+  let n = 0;
+  const mind = { get jobs() { return work ? [work.name] : []; }, progress: () => (work ? [{ name: work.name, steps: work.steps.splice(0) }] : []), async hear(words) {
+    t.told.push(words);
+    const id = `say${++n}`;
+    let text = "", any = false;
+    for await (const piece of answer(words)) {
+      any = true;
+      if (piece === "[go on]") { t.talk.speech({ id, goOn: true, done: true }); return true; }
+      t.talk.speech({ id, text: text += piece });
+    }
+    if (any) t.talk.speech({ id, text, done: true });
+    return any;
+  } };
+  const openSound = ({ on }) => { t.on = on; setTimeout(() => on({ ready: true })); return {
+    hear: (pcm, speaking) => { t.speaking = speaking; },
+    say: (reply, part, text) => { t.spoken.push(text); on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) }); on({ reply, part, ms: 1000 }); },
+    drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
+  t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
+    send: (m) => { t.sent.push(m); if (m.drop) setTimeout(() => t.talk.played(m.drop, t.heard ?? 500)); } });
+  t.say = (text) => t.on({ ear: { type: "words", text, took: { pause: 320, words: 200 } } });
+  t.sounded = () => t.sent.filter(Buffer.isBuffer).length;
+  t.over = () => { const end = t.sent.findLast((m) => m.end); if (end) t.talk.played(end.end, 60_000); };
+  return t;
+}
+
+test("their words are answered aloud, and the story keeps what was heard", async () => {
+  const t = talk(async function* () { yield "The 26th president, "; yield "from 1901 to 1909. Want him on the screen?"; });
+  t.say("Who was Theodore Roosevelt?");
+  await until("the end of the reply", () => t.sent.some((m) => m.end));
+  assert.deepEqual(t.spoken, ["The 26th president, from 1901 to 1909.", "Want him on the screen?"], "each sentence goes out whole, as soon as it is written");
+  assert.match(t.told[0], /Who was Theodore Roosevelt\?$/);
+  t.over();
+  assert.deepEqual(t.log.filter((e) => e.type === "spoken").map((e) => [e.who, e.text]), [["them", "Who was Theodore Roosevelt?"], ["monad", "The 26th president, from 1901 to 1909. Want him on the screen?"]]);
+  assert.ok(t.log.some((e) => e.type === "spoke" && e.total >= 520), "every reply's timing is logged");
+  t.talk.close();
+});
+
+test("talking over it stops it, and the next words say how much was heard", async () => {
+  const t = talk(async function* (words) { yield /stop/.test(words) ? "Of course." : "First, the price. Then the plan for spring. "; });
+  t.heard = 1000;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  assert.deepEqual(t.dropped, [], "a sound alone changes nothing");
+  t.on({ ear: { type: "floor" } });
+  assert.deepEqual(t.dropped, [1]);
+  t.say("Wait, stop");
+  await until("the second turn", () => t.told[1]);
+  assert.match(t.told[1], /^\(A sound stopped you\. They heard: "First, the price\."\. Not said yet: "Then the plan for spring\."[\s\S]*Wait, stop$/);
+  assert.equal(t.log.find((e) => e.who === "monad").cut, true);
+  await until("the answer", () => t.spoken.includes("Of course."));
+  t.over(); await pause(700);
+  assert.deepEqual(t.spoken, ["First, the price.", "Then the plan for spring.", "Of course."], "they asked for something else: the rest is let go");
+  t.talk.close();
+});
+
+/** The sound the page got for a reply: which sentence each sample is from. */
+const heardSound = (t, id) => t.sent.filter((m) => Buffer.isBuffer(m) && m.readUInt32LE(0) === id).map((m) => [m.readInt16LE(4), (m.length - 4) / 48]);
+
+test("stopped by a sound that wasn't words, it goes on from where it stopped", async () => {
+  const t = talk(async function* () { yield "First, the price. Then the plan for spring. "; });
+  t.heard = 1400;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "floor" } }); t.on({ ear: { type: "nod" } });
+  const [part, ms] = (await until("the rest", () => heardSound(t, 2)[0]));
+  assert.equal(part, 2, "the sentence that was playing, not the one they had heard");
+  assert.ok(ms >= 600 && ms < 1000, `from just before the cut, not all over again: ${ms} ms`);
+  assert.equal(t.spoken.length, 2, "the sound it had is used again");
+  assert.equal(t.told.length, 1, "and nothing is asked of the mind");
+  t.over();
+  assert.equal(t.log.filter((e) => e.who === "monad").map((e) => e.text).join(" "), "First, the price. Then the plan for spring.", "the story has it once");
+  t.talk.close();
+});
+
+test('"yeah, continue" goes on with the rest; asked again with nothing left, it answers in words', async () => {
+  const t = talk(async function* (words) { yield /continue$/.test(words) ? "[go on]" : /Nothing is left/.test(words) ? "That was all. " : "First, the price. Then the plan for spring. "; });
+  t.heard = 1000;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "floor" } });
+  t.say("Yeah, continue");
+  await until("the rest", () => heardSound(t, 2).length);
+  assert.deepEqual(heardSound(t, 2).map(([part]) => part), [2]);
+  assert.ok(!t.spoken.some((s) => s.includes("[")));
+  t.over();
+  t.say("continue");
+  await until("words", () => t.spoken.includes("That was all."), 3000);
+  t.talk.close();
+});
+
+test('"wait, I\'m thinking" after a cut-off keeps it quiet, even through a cough', async () => {
+  const t = talk(async function* (words) { if (!/thinking$/.test(words)) yield "First, the price. Then the plan for spring. "; });
+  t.heard = 1000;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "floor" } });
+  t.say("Wait, I'm thinking");
+  await until("the second turn", () => t.told[1]); await pause(50);
+  t.on({ ear: { type: "nod" } });
+  await pause(600);
+  assert.equal(t.sounded(), 2);
+  t.talk.close();
+});
+
+test("what was cut off is told once, with the first words after it", async () => {
+  const t = talk(async function* (words) { if (words === "Tell me") yield "First, the price. Then the plan for spring. "; });
+  t.heard = 1000;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "floor" } });
+  t.say("Hmm");
+  await until("the second turn", () => t.told[1]);
+  t.say("Let me think");
+  await until("the third turn", () => t.told[2]);
+  assert.match(t.told[1], /A sound stopped you/);
+  assert.doesNotMatch(t.told[2], /A sound stopped you/, "told again, it answered the same cut-off twice");
+  t.talk.close();
+});
+
+test("a page that reports late doesn't end the answer that came after", async () => {
+  const t = talk(async function* (words) { yield /price/.test(words) ? "Ten euros. " : "First, the plan. Then spring. "; });
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  const send = t.talk.played; t.talk.played = () => {};
+  t.on({ ear: { type: "floor" } });
+  t.say("the price?");
+  await until("the answer", () => t.spoken.includes("Ten euros."));
+  send(1, 900);
+  t.on({ ear: { type: "floor" } });
+  assert.equal(t.dropped.at(-1), 2, "the answer is still the one being spoken");
+  t.talk.close();
+});
+
+test("a nod leaves it talking", async () => {
+  const t = talk(async function* () { yield "It is a long story. "; });
+  t.say("Tell me");
+  await until("sound", () => t.sounded());
+  t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });
+  assert.deepEqual(t.dropped, []);
+  t.talk.close();
+});
+
+test("while work goes on, word of how it is going comes every so often, whatever noise there is, and never secrets", async () => {
+  let now = Date.now();
+  const work = { name: "Tirana weather", steps: [{ tool: "bash", args: { command: 'curl -s -H "Authorization: Bearer sk-secret" https://api.open-meteo.com/v1/forecast' } }] };
+  const t = talk(async function* () { yield "Fetching it now. "; }, { work, clock: () => now });
+  await pause(50);
+  now += 6_000; t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });   // a cough halfway: no words
+  now += 7_000;
+  await until("an update", () => t.told[0]);
+  assert.match(t.told[0], /Still at work: "Tirana weather": Fetching data from api\.open-meteo\.com/);
+  assert.doesNotMatch(t.told[0], /sk-secret/);
+  t.over();
+  now += 13_000;
+  await until("another, with nothing new done", () => t.told[1]);
+  assert.match(t.told[1], /"Tirana weather": still going, nothing new to tell/);
+  t.talk.close();
+});
+
+test("Monad's steps become a few true words; housekeeping and secrets stay out", () => {
+  assert.equal(stepNote("bash", { command: 'web search "rainfall Tirana 2026" -n 5' }), 'Searching the web for "rainfall Tirana 2026"');
+  assert.equal(stepNote("bash", { command: "bin/web read https://www.meteoblue.com/x https://en.wikipedia.org/wiki/Tirana --max 4000" }), "Reading meteoblue.com, en.wikipedia.org");
+  assert.equal(stepNote("bash", { command: "ls -la screen/" }), "");
+  assert.equal(stepNote("present", { html: "<main/>" }), "Putting it on the screen");
+});
+
+test("what was heard, to the word; what can be spoken; a screen as words", () => {
+  const parts = [{ text: "First, the price.", ms: 1000 }, { text: "Then the plan for spring.", ms: 2000 }, { text: "Not made yet" }];
+  assert.deepEqual(heardOf(parts, 0), { text: "", all: false });
+  assert.deepEqual(heardOf(parts, 1000), { text: "First, the price.", all: false });
+  assert.deepEqual(heardOf(parts, 2000), { text: "First, the price. Then the", all: false });
+  assert.deepEqual(heardOf(parts.slice(0, 2), 3000), { text: "First, the price. Then the plan for spring.", all: true });
+  assert.deepEqual(speakable("Yes. And then"), [["Yes."], " And then"]);
+  assert.deepEqual(speakable("He was president, from")[0], [], "half a sentence would be said as if it ended there");
+  assert.equal(speakable("It is 3.5")[0].length, 0, "a decimal is not an end");
+  assert.equal(plain("<main><style>a{}</style><h1>Rome &amp; back</h1><p>€38</p><script>x()</script></main>"), "Rome & back €38");
+  assert.equal(playedOf([[1, 0.5], [1.5, 0.5]], 1.75), 750);
+  assert.equal(playedOf([[1, 0.5]], 0.5), 0);
+});
+
+test("the line in the box says what matters, and who speaks stays steady through short gaps", () => {
+  assert.equal(lineOf({ phase: "off" }), "", "no conversation, the box speaks for itself");
+  assert.equal(lineOf({ phase: "connecting" }), "Waking up");
+  assert.equal(lineOf({ phase: "live" }), "Listening");
+  assert.equal(lineOf({ phase: "live", doing: ["Building Roosevelt", "Looking up: x"] }), "Building Roosevelt, and 1 more");
+  assert.equal(lineOf({ phase: "live", muted: true, doing: ["Building Roosevelt"] }), "Muted", "what matters most first");
+  const gate = speakerGate();
+  gate({ you: 0, monad: 0.5 }, 0);
+  assert.equal(gate({ you: 0, monad: 0.5 }, 200).who, "monad");
+  assert.equal(gate({ you: 0, monad: 0 }, 300).who, "monad", "a breath is not a stop");
+});
+
+test("only this machine's own page reaches the host", async () => {
+  assert.ok(trusted({ host: "localhost:4747", origin: "http://localhost:4747" }));
+  for (const h of [{ host: "evil.example:4747" }, { host: "localhost:4747", origin: "https://evil.example" }, { host: "localhost:4747", origin: "http://localhost:3000" }]) assert.ok(!trusted(h));
+});
+
+test("the voice: a small quick session answers aloud, hands slow work to copies with all of the memory, and the main session hears it all after", async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-one-keys-"));
+  const f = await fauxRuntime({ tokensPerSecond: 5000 }), copies = [];
+  f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
+    const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
+    if (/forked to do/.test(last)) { copies.push(JSON.stringify(ctx.messages)); return fauxAssistantMessage([fauxText("A nut-free vegetarian menu: dal, then pears.")]); }
+    if (/Back from/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "Your menu is ready." })]);
+    if (/plan my dinners/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "On its way." }), fauxToolCall("do", { name: "dinner menu", task: "Plan a week of dinners for them." })]);
+    if (/vegetarian/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "Noted." })]);
+    return fauxAssistantMessage([fauxText("")]);
+  }));
+  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-one-")), join(import.meta.dirname, "..", "src", "seed"));
+  const speech = [], states = [];
+  const typed = "I typed this before the mic: my city is Tirana";
+  const agent = await createAgent({
+    world, screen: createScreen(world), src: join(import.meta.dirname, "..", "src"), model: f.model, modelRuntime: f.runtime, extensions: [],
+    onState: (s) => states.push(s), onNotice: () => {}, onThought: () => {}, onNeedsAuth: () => {},
+    listening: () => true, onSpeech: (e) => speech.push(e),
+  });
+  try {
+    await agent.say(typed);
+    assert.equal(await agent.hear("I'm vegetarian, and my sister Ana can't eat nuts"), true, "answered aloud");
+    assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
+    await agent.hear("plan my dinners");
+    await until("the copy's result, told aloud", () => speech.some((e) => e.done && e.text === "Your menu is ready."), 8000);
+    assert.match(copies[0], /I'm vegetarian, and my sister Ana can't eat nuts/, "the copy remembers what was said before it");
+    assert.match(copies[0], /my city is Tirana/, "and what was typed before the voice began");
+    assert.deepEqual(agent.jobs, [], "and is gone when done");
+    await agent.quiet();
+    const main = JSON.stringify(agent.session.messages);
+    assert.doesNotMatch(main, /Said aloud just now/, "the main session hears it on its next turn, not as a turn of its own");
+    await agent.say("what did I tell you?");
+    const after = JSON.stringify(agent.session.messages);
+    assert.match(after, /Said aloud just now:.*They: I'm vegetarian.*You: Noted\..*You: Your menu is ready\./);
+  } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
+});
+
+test("another site's page never reaches the host", async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-ws-keys-"));
+  const f = await fauxRuntime();
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-ws-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  try {
+    const foreign = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: "https://evil.example" });
+    assert.equal(await new Promise((r) => { foreign.on("open", () => r("open")); foreign.on("error", () => r("refused")); }), "refused");
+  } finally { await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+});
+
+test("headphones keep their sound: the computer's own microphone listens instead of theirs", () => {
+  const mics = [{ kind: "audiooutput", label: "MacBook Air Speakers" }, { kind: "audioinput", label: "Albi's AirPods Pro" }, { kind: "audioinput", label: "MacBook Air Microphone (Built-in)", deviceId: "mac" }];
+  assert.equal(betterMic(mics, "Default - Albi's AirPods Pro (Bluetooth)").deviceId, "mac");
+  assert.equal(betterMic(mics, "MacBook Air Microphone (Built-in)"), null);
+  assert.equal(betterMic(mics, "Yeti Stereo Microphone"), null, "a microphone they plugged in is theirs to choose");
+  assert.equal(betterMic(mics.slice(0, 2), "Albi's AirPods Pro"), null, "nothing better, nothing changes");
+});

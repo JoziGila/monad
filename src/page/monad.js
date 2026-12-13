@@ -6,6 +6,7 @@ import { VOID, tagEnd } from "/page/html.js";
 import { createZoom, ZOOMABLE } from "/page/zoom.js";
 import { createReporter, overflow } from "/page/report.js";
 import { createSessions } from "/page/sessions.js";
+import { createVoice } from "/page/voice.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
@@ -24,8 +25,9 @@ const problems = [];
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: reporter.viewport() }); };
-  ws.onmessage = (e) => receive(JSON.parse(e.data));
-  ws.onclose = () => { presence("offline"); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => (typeof e.data === "string" ? receive(JSON.parse(e.data)) : voice.play(e.data));
+  ws.onclose = () => { presence("offline"); voice.left(); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
 }
 const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
@@ -40,6 +42,7 @@ function receive(msg) {
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
     case "thought": return thought(msg.text);
+    case "voice": return voice.receive(msg);
     case "proof": return inOrder(() => proof(msg));
     case "sessions": return sessions.show(msg.list);
   }
@@ -423,10 +426,11 @@ function presence(next, at, wake) {
   }
 }
 
+// the line in the box: the conversation while there is one, else what words would do now
 function placeholder() {
-  input.placeholder = zoom.current ? "Ask about this"
+  input.placeholder = voice.line || (zoom.current ? "Ask about this"
     : state === "working" ? "Add to that, or press Esc to stop"
-    : state === "offline" ? "Reconnecting…" : "Say something";
+    : state === "offline" ? "Reconnecting…" : "Say something");
 }
 
 function tick() {
@@ -441,6 +445,7 @@ function say(text, kind = "you") {
   caption.setAttribute("data-on", "");
   caption.title = text;
   if (kind === "info") fadeCaption(5000);
+  if (kind === "heard" || kind === "said") fadeCaption(4000 + text.length * 30);   // spoken words, with captions on
 }
 
 const hm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -457,6 +462,8 @@ input.addEventListener("input", () => {
 input.addEventListener("blur", () => { if (state === "idle") orb.dataset.state = "idle"; });
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); speak(); }
+  // what they type is the box's: a page's own keys (a game's space, WASD, arrows) never take it
+  if (e.key !== "Escape" && !e.altKey && !e.metaKey && !e.ctrlKey) e.stopPropagation();
 });
 
 function speak() {
@@ -527,6 +534,13 @@ window.monad = Object.freeze({
 });
 
 const sessions = createSessions({ send, done: () => input.focus() });
+// Voice: the microphone, the speakers and the light around them (page/voice.js); the host does the rest.
+const voice = createVoice({
+  button: $("#mic"),
+  hint: placeholder,
+  send: (m) => ws?.readyState === 1 && (ws.send(m instanceof ArrayBuffer ? m : JSON.stringify({ type: "voice", ...m })), true),
+  caption: say,
+});
 
 connect();
 input.focus();

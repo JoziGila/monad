@@ -18,6 +18,7 @@ import { createAgent } from "./agent.js";
 import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
 import { promote } from "./boot.js";
+import { converse, journal, plain } from "./voice.js";
 
 const src = import.meta.dirname;
 const repo = resolve(process.env.MONAD_REPO || join(src, ".."));
@@ -43,7 +44,7 @@ async function main() {
   const crashFile = join(repo, ".monad", "crash.json");
   const crash = existsSync(crashFile) ? JSON.parse(readFileSync(crashFile, "utf8")) : null;
   rmSync(crashFile, { force: true });
-  const app = await startMonad({ dir, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension, crash });
+  const app = await startMonad({ dir, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension.map((e) => resolve(e)), crash });
   console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.agent.model}\n`);
   if (!values["no-open"] && process.stdout.isTTY) openBrowser(app.url);
   const quit = async () => { await app.close(); process.exit(0); };
@@ -55,6 +56,8 @@ async function main() {
 export async function startMonad({ dir, port, model, thinking, extensions = [], modelRuntime, crash }) {
   const world = openWorld(dir, join(src, "seed"));
   const screen = createScreen(world);
+  const aloud = journal(world.path("log", "voice.jsonl"));
+  let voice = null;                   // { page, talk }: the conversation going on, if any
 
   let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, idle = [];
   const setState = (next, nextWake = null) => {
@@ -82,6 +85,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime, crash,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
+    listening: () => !!voice, onSpeech: (e) => voice?.talk.speech(e),
   });
   connect = createConnect({
     runtime: agent.models,
@@ -139,6 +143,24 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     page.send(JSON.stringify({ type: "scrubbed", live: true }));
   };
 
+  // Voice: one conversation at a time, with the page whose mic was pressed last.
+  async function openVoice(page) {
+    voice?.talk.close();
+    const send = (m) => page.send(Buffer.isBuffer(m) ? m : JSON.stringify(m));
+    if (screen.overlaid || !(await connect.ready())) return send({ type: "voice", state: "off", reason: "Connect a model first." });
+    try {
+      const { openSound } = await import("./sound.js");
+      const mine = { page };
+      mine.talk = converse({
+        mind: { hear: (words) => agent.hear(words), get jobs() { return agent.jobs; }, progress: () => agent.progress() }, openSound, send, log: aloud.log,
+        names: () => [...new Set(`Monad ${plain(screen.html)}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
+        ended: () => { if (voice === mine) voice = null; agent.quiet(); },
+      });
+      voice = mine;
+    } catch (e) { send({ type: "voice", state: "off", reason: e.message }); }
+  }
+  const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };
+
   const onPage = async (msg, page) => {
     switch (msg.type) {
       case "hello":
@@ -152,21 +174,32 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
         if (text === "/connect" || text === "/model") { connect.open(); break; }
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
         screen.broadcast({ type: "said", text });
+        const message = about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text;
         if (screen.overlaid || !(await connect.ready())) {
-          waiting = text;
-          setState("idle", agent.wake);
+          waiting = message;
+          setState("idle", agent?.wake);
+          page.send(JSON.stringify({ type: "state", state, since, wake }));   // the page set itself working
           if (!screen.overlaid) connect.open();
           break;
         }
-        agent.say(about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text);
+        agent.say(message);
         break;
       }
       case "event": {
         if (!msg.action) return;
-        if (msg.action.startsWith("monad.")) { setState("idle", agent.wake); connect.event(msg); break; }
+        if (msg.action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
         agent.event(msg);
         break;
       }
+      case "voice":          // { on } opens or ends a conversation; { reply, played, gaps } is how much was heard, and the ms it stuttered
+        if (msg.on === true) openVoice(page);
+        else if (voice?.page !== page) break;
+        else if (msg.on === false) voice.talk.close();
+        else if (Number.isInteger(msg.reply)) voice.talk.played(msg.reply, Math.max(0, Number(msg.played) || 0), Number(msg.gaps) || 0);
+        break;
+      case "gone":           // the page left
+        if (voice?.page === page) voice.talk.close();
+        break;
       case "stop":
         agent.stop();
         break;
@@ -202,7 +235,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
   };
 
   const server = createServer({
-    src, world, screen, onPage,
+    src, world, screen, onPage, onSound,
     promote: (body) => promote({
       repo,
       root: join(src, ".."),
@@ -231,6 +264,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     async close() {
       for (const t of timers.values()) clearTimeout(t);
       watcher.close();
+      voice?.talk.close();
       await agent.dispose();
       server.closeAllConnections();
       server.close();

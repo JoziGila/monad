@@ -154,6 +154,18 @@ A server that signs in with OAuth needs one login:
 `PI_CODING_AGENT_DIR=~/.monad/keys/pi npx pi mcp login <server>`. Add
 `"exposure": "direct"` to hand a server's tools to the agent as plain tools.
 
+**Voice** is Monad, aloud: press the mic. It is a copy of Monad that stays awake
+beside the screen, on your own sign-in, with ears and a mouth that run on this
+computer. It answers what it knows, sends copies of itself to look up the rest,
+and hands pages to the Monad with the screen, all while you go on talking. Talk
+over it to stop it; `Alt M` mutes, `Alt C` shows captions.
+
+It speaks and understands English. `experiments/voice-setup.sh` puts about 1 GB
+of models in `~/.monad/voice`: Parakeet TDT 0.6B v2 (NVIDIA, CC-BY-4.0) to hear, Silero VAD
+(MIT) and Pipecat's backchannel detector (BSD-2) to take turns, and Pocket TTS
+(Kyutai, CC-BY-4.0) to speak, with speaker 286 of the VCTK corpus (CC-BY-4.0).
+Sound never leaves the computer; the words go to your model, like typed ones.
+
 <details>
 <summary><strong>Flags and keys</strong></summary>
 
@@ -179,6 +191,7 @@ A server that signs in with OAuth needs one login:
 | `⌘ \` (`Ctrl \`) | show sessions: go back to one, or start one |
 | `Alt N` | start a new session |
 | `Alt T` | show the inner voice |
+| `Alt M`, `Alt C` | mute, captions (in a conversation) |
 
 </details>
 

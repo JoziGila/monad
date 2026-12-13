@@ -3,8 +3,8 @@
 
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
@@ -442,4 +442,31 @@ e2e("a new session starts fresh on the opening screen, and the drawer brings the
   assert.equal(app.agent.session.sessionId, first);
   script.length = 0;
 });
+});
+
+test("--extension is a path from where they typed it, not from inside the world", async () => {
+  const at = mkdtempSync(join(tmpdir(), "monad-ext-"));
+  writeFileSync(join(at, "mine.js"), `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(join(at, "loaded"))}, "yes");`);
+  const child = spawn(process.execPath, [join(here, "src", "monad.js"), "--no-open", "--port", "0", "--dir", join(at, "world"), "--extension", "mine.js"], { cwd: at, env: { ...process.env, MONAD_PORT: "", MONAD_MODEL: "", MONAD_KEYS: join(at, "keys"), PI_CODING_AGENT_DIR: join(at, "keys", "pi") }, stdio: "ignore" });
+  try {
+    for (let i = 0; i < 200 && !existsSync(join(at, "loaded")); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(existsSync(join(at, "loaded")));
+  } finally { child.kill(); }
+});
+
+test("typing in the box reaches the box, even when the page has keys of its own", { skip: !chromium && "Playwright is not installed" }, async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-keys-"));
+  const f = await fauxRuntime();
+  const dir = mkdtempSync(join(tmpdir(), "monad-keys-world-"));
+  const app = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
+  writeFileSync(app.world.path("ui", "game.html"), `<main><p>game</p><script>onkeydown = (e) => { if (e.key === " " || e.key === "d") e.preventDefault(); };</script></main>`);
+  await app.screen.present({ file: "game.html" });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(app.url);
+    await page.click("#input");
+    await page.keyboard.type("remove the screen");
+    assert.equal(await page.inputValue("#input"), "remove the screen");
+  } finally { await browser.close(); await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
 });

@@ -1,13 +1,21 @@
-// The agent: a stock pi session living in world/, plus one verb of its own: `present`.
-// Text is private thought; `present` is speech. Context is pi's own: the conversation only
-// grows, and pi compacts its older part into a summary near the limit. pi's session runtime
-// starts a new conversation or returns to an earlier one; the world is shared by all of them.
+// The agent: a stock pi session living in world/, with verbs of its own: `present` speaks on the
+// screen, and `do` forks a copy of the session (all of its memory) for slow work, so the
+// conversation stays free; `stop` ends one. While they talk aloud, a small fast session (the
+// voice: Sonnet, no thinking, only the recent conversation) answers with `say` and hands work to
+// `do`, whose copies fork from the main session; when they stop, the main session hears what was
+// said. Text is private thought. Context is pi's own: the conversation only grows, and pi
+// compacts its older part into a summary near the limit. pi's session runtime starts a new
+// conversation or returns to an earlier one; the world is shared by all of them. One copy at a
+// time may change the screen; the rest only look things up.
+//
+// Trust: what they say aloud arrives as their words, the same as typing. A copy's result returns
+// as an event, marked as its own.
 
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
   createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
-  ModelRuntime, SessionManager, getAgentDir, createMcpExtension, createCodemodeExtension,
+  createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir, createMcpExtension, createCodemodeExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, resolveScreenFile, sizeClass } from "./screen.js";
@@ -15,13 +23,17 @@ import { BRIDGE_PROVIDER, OPUS } from "./auth.js";
 
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const PREFIX = "mcp__custom-tools__";
+const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const MAX_WAKE = 24 * 60;  // minutes
+const READERS = 3;         // copies that only look things up, at once
+const QUICK = "claude-sonnet-5-5";   // the voice, on a Claude plan: it must answer at once
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
 export async function createAgent({
   world, screen, src, model: modelSpec, thinking, modelRuntime, extensions, crash,
-  onState, onNotice, onThought, onNeedsAuth,
+  onState, onNotice, onThought, onNeedsAuth, onSpeech = () => {}, listening = () => false,
 }) {
+  const prompt = () => read(join(src, "prompt.md"));
   let mcpTrouble = "";
 
   const now = () => {
@@ -40,8 +52,10 @@ export async function createAgent({
     return lines.join("\n\n");
   };
 
-  let cycle = freshCycle();
-  const meter = () => meterLine(cycle, session.model?.contextWindow);
+  const main = { cycle: freshCycle() };
+  const jobs = new Map();               // copies at work: name -> { screen, session, cycle }
+  const writer = () => [...jobs].find(([, j]) => j.screen)?.[0];
+  let heard = null;                     // resolves when what they last said aloud has an answer
   const bridged = () => session.model?.provider === BRIDGE_PROVIDER;
   const toolName = (name) => (bridged() ? PREFIX + name : name);
 
@@ -57,7 +71,9 @@ export async function createAgent({
   let session;
   let wake = null, wakeTimer = null;
 
-  const extension = (pi) => {
+  const extension = (pi, me = main) => {
+    const copy = me !== main;
+    const talks = me === main || me.voice;   // can say, do and stop
     pi.on("session_start", (_e, ctx) => {
       ctx.ui.notify = (text) => {
         if (!/^MCP servers need attention/.test(text)) return;
@@ -67,14 +83,16 @@ export async function createAgent({
     });
 
     pi.on("before_agent_start", (e) => {
-      if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
+      const level = me.voice ? "off" : thinking;   // the voice answers at once
+      if (level && pi.getThinkingLevel() !== level) pi.setThinkingLevel(level);
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
         sections.bridge = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       }
       // pi sends this once and patches it only when a file comes or goes, so the cache holds
       sections.world = world.tree().join("\n");
-      return { message: { customType: "monad_now", content: now(), display: false } };
+      const note = me.voice ? "\n\nYou are the voice while they talk: the screen is not yours; anything for it goes to do." : "";
+      return { message: { customType: "monad_now", content: now() + note, display: false } };
     });
 
     // speech: the one way anything reaches the person
@@ -97,6 +115,10 @@ export async function createAgent({
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(id, params) {
+        const holder = writer();
+        if (copy ? !me.screen : holder) throw new Error(copy
+          ? "This copy only looks things up; the screen is not yours. End with what you found."
+          : `"${holder}" is changing the screen. Wait for it, or stop it first.`);
         const target = params.file ? resolveScreenFile(params.file) : screen.file;
         if (!target) throw new Error(`Invalid screen file "${params.file}". Use a relative filename inside ui/ (e.g. "home.html").`);
         const fullPath = world.path("ui", target);
@@ -131,14 +153,14 @@ export async function createAgent({
 
         const whole = !params.at || typeof params.html !== "string";
         const wantLook = whole && Boolean(session.model?.input?.includes("image"));
-        cycle.presented = true;
+        me.cycle.presented = true;
         const report = await screen.present({ stream: id, file: target, look: wantLook, checkControls: whole });
         const v = report.v;
         const cut = report.problems.filter((p) => p.startsWith("cut off"));
-        cycle.cut = cut.length ? v : null;
+        me.cycle.cut = cut.length ? v : null;
         // only commit clean, fitting screens so Alt-arrow history stays crisp
         if (!cut.length) {
-          world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`);
+          world.commit(`v${v} ${target}: ${me.cycle.trigger || "update"}`);
           keepPicture(report.image);
         }
 
@@ -168,42 +190,102 @@ export async function createAgent({
       },
     });
 
+    if (talks) {
+      // the voice: words spoken as they are written
+      pi.registerTool({
+        name: "say",
+        label: "Say",
+        description: "Speak to them aloud, while they talk with you by voice. Spoken as you write it.",
+        promptSnippet: "Speak aloud, while they talk with you by voice",
+        parameters: Type.Object({
+          text: Type.String({ description: "Plain speech: the answer first, one or two short sentences. Empty when they are mid-sentence or ask you to wait: you wait, silent. If you were stopped by a filler (uh, mm), noise or a nod, don't use empty: use go_on." }),
+          go_on: Type.Optional(Type.Boolean({ description: "They only nodded or asked you to continue: the rest of what you were saying plays as it was. Leave text empty." })),
+        }),
+        async execute(id, { text = "", go_on }) {
+          if (!listening()) return said("They aren't talking with you aloud, so nothing was spoken. Use present.");
+          if (!text.trim() && !go_on) { heard?.(false); return { ...said("Silent."), terminate: true }; }   // they aren't done: wait without a word
+          onSpeech({ id, text, done: true, goOn: !!go_on });
+          me.cycle.presented = true;
+          heard?.(true);
+          return { ...said(go_on ? "Going on where you were." : "Said."), terminate: true };   // spoken: the turn ends, with no recap
+        },
+      });
+
+      // forks: a copy with all of this conversation, for work that takes more than a moment
+      pi.registerTool({
+        name: "do",
+        label: "Do",
+        description:
+          "Hand slow work to a copy of yourself that knows all you know, so you stay free to talk. " +
+          "With screen, it may change the screen (one at a time); without, it only looks things up (" + READERS + " at a time). " +
+          "Its result comes back to you as an event.",
+        promptSnippet: "Fork a copy of yourself for slow work; its result comes back to you",
+        parameters: Type.Object({
+          name: Type.String({ description: "A few words for it, as you'd say it to them." }),
+          task: Type.String({ description: "What to do, in a line or two." }),
+          screen: Type.Optional(Type.Boolean({ description: "It builds or changes the screen." })),
+        }),
+        execute: (id, args) => begin(id, args, me),
+      });
+
+      pi.registerTool({
+        name: "stop",
+        label: "Stop",
+        description: "Stop a copy at work, by its name.",
+        parameters: Type.Object({ name: Type.String() }),
+        async execute(_id, { name }) {
+          const job = jobs.get(name);
+          if (!job) return said(`Nothing called "${name}" is at work.`);
+          job.stopped = true;
+          await job.session.abort();
+          return said(`Stopped "${name}".`);
+        },
+      });
+    }
+
     pi.on("message_update", (e) => {
       const ev = e.assistantMessageEvent;
+      // work starts the moment it is asked for, not after the words written beside it
+      if (ev?.type === "toolcall_end" && ev.toolCall.name === "do" && talks) begin(ev.toolCall.id, ev.toolCall.arguments, me);
       if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;
       const call = ev.partial?.content?.[ev.contentIndex];
-      if (call?.type === "toolCall" && call.name === "present") {
+      if (call?.type === "toolCall" && call.name === "say" && listening()) { me.cycle.spoke = true; onSpeech({ id: call.id, text: String(call.arguments?.text ?? "") }); }
+      if (call?.type === "toolCall" && call.name === "present" && (copy ? me.screen : !writer())) {
         screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
       }
     });
+
+    // each step as it starts, for the voice to say while it waits
+    // a copy's steps, for saying how its work is going
+    if (copy && !me.voice) pi.on("tool_execution_start", (e) => { if (!e.parentToolCallId) me.steps.push({ tool: e.toolName, args: e.args }); });
 
     pi.on("tool_execution_end", (e) => {
       if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId);
     });
 
     pi.on("tool_result", (e) => {
-      if (e.parentToolCallId || --cycle.waiting !== 0) return;
+      if (e.parentToolCallId || --me.cycle.waiting !== 0) return;
       const words = e.content.filter((c) => c.type !== "image");
       const pictures = e.content.filter((c) => c.type === "image");
-      return { content: [...words, { type: "text", text: `\n${meter()}` }, ...pictures] };
+      return { content: [...words, { type: "text", text: `\n${meterLine(me.cycle, session.model?.contextWindow)}` }, ...pictures] };
     });
 
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
-      cycle.steps += 1;
-      cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
+      me.cycle.steps += 1;
+      me.cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
       const u = m.usage;
       if (u) {
-        cycle.cost += u.cost?.total || 0;
-        cycle.wrote += u.output || 0;
-        cycle.fresh += u.input || 0;
-        cycle.read += u.cacheRead || 0;
-        cycle.cached += u.cacheWrite || 0;
-        cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
+        me.cycle.cost += u.cost?.total || 0;
+        me.cycle.wrote += u.output || 0;
+        me.cycle.fresh += u.input || 0;
+        me.cycle.read += u.cacheRead || 0;
+        me.cycle.cached += u.cacheWrite || 0;
+        me.cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
       }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
-      if (text) onThought(text);
+      if (text && !copy) onThought(text);
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length") {
         for (const c of m.content || []) {
           if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);
@@ -216,12 +298,12 @@ export async function createAgent({
     });
 
     pi.on("agent_before_settle", (e) => {
-      if (!cycle.trigger || cycle.nudged) return;
-      const content = !cycle.presented
+      if (copy || me.cycle.aloud || !me.cycle.trigger || me.cycle.nudged) return;
+      const content = !me.cycle.presented
         ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
-        : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
+        : me.cycle.cut && `v${me.cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
       if (!content) return;
-      cycle.nudged = true;
+      me.cycle.nudged = true;
       return {
         entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }],
         continue: true,
@@ -229,13 +311,29 @@ export async function createAgent({
     });
 
     pi.on("agent_settled", () => {
-      world.commit(`turn: ${cycle.trigger || "turn"}`);
-      cycle = freshCycle();
+      if (me.voice) { heard?.(false); me.cycle = freshCycle(); return; }
+      if (copy) return;
+      heard?.(false);
+      world.commit(`turn: ${me.cycle.trigger || "turn"}`);
+      main.cycle = freshCycle();
       onState("idle", wake);
     });
   };
 
   const agentDir = getAgentDir();
+  // copies and the voice: their own sessions, with the same prompt and verbs
+  const loaderFor = async (me) => {
+    const loader = new DefaultResourceLoader({
+      cwd: world.dir, agentDir,
+      noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+      systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
+      appendSystemPromptOverride: () => [],
+      extensionFactories: [(pi) => extension(pi, me), createMcpExtension(), createCodemodeExtension()],
+    });
+    await loader.reload();
+    return loader;
+  };
+
   const sessionsDir = world.path(".state", "sessions");
   const models = modelRuntime ?? await ModelRuntime.create();
   let model;
@@ -252,7 +350,7 @@ export async function createAgent({
   };
   const runtime = await createAgentSessionRuntime(async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
     const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: models, resourceLoaderOptions });
-    const made = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, tools: ["+present"] });
+    const made = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, tools: ["+present", "+say", "+do", "+stop"] });
     return { ...made, services, diagnostics: services.diagnostics };
   }, { cwd: world.dir, agentDir, sessionManager: SessionManager.continueRecent(world.dir, sessionsDir) });
 
@@ -269,8 +367,8 @@ export async function createAgent({
     unsubscribe = session.subscribe((e) => {
       if (e.type !== "agent_start") return;
       // a new run supersedes a pending wake; a nudge or queued steer starts the same run again
-      if (!cycle.started) {
-        cycle.started = Date.now();
+      if (!main.cycle.started) {
+        main.cycle.started = Date.now();
         if (wake) setWake(null);
       }
       onState("working");
@@ -308,7 +406,7 @@ export async function createAgent({
     const w = wake;
     setWake(null);
     if (!w || session.isStreaming) return;
-    cycle.trigger ||= `wake: ${w.why || "check in"}`;
+    main.cycle.trigger ||= `wake: ${w.why || "check in"}`;
     onState("working");
     run(session.sendCustomMessage(
       { customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, display: true },
@@ -316,6 +414,77 @@ export async function createAgent({
     ));
   }
   try { setWake(JSON.parse(readFileSync(wakeFile, "utf8"))); } catch {}
+
+  /** Start a copy once per call: as soon as its call is written, or else when it runs. */
+  const begun = new Map();
+  function begin(id, { name = "", task = "", screen: writes = false } = {}, from = main) {
+    if (!begun.has(id)) begun.set(id, (async () => {
+      if (jobs.has(name)) return said(`"${name}" is already at work.`);
+      if (writes && writer()) return said(`Not started: "${writer()}" is changing the screen. Ask them: replace it (stop it, then do this), or after it?`);
+      if (!writes && [...jobs.values()].filter((j) => !j.screen).length >= READERS) return said(`${READERS} lookups are running already.`);
+      await fork(name, task, writes, from);
+      return { ...said(`Started "${name}". It isn't done until you hear it is.`), terminate: true };
+    })());
+    return begun.get(id);
+  }
+
+  /** A copy of the main session as it was when they asked, working beside it; its last words come back. */
+  async function fork(name, task, writes, from = main) {
+    const file = session.sessionFile;   // always the main session: all of the memory
+    const manager = SessionManager.open(file, world.path(".state", "forks"), world.dir);
+    let leaf = manager.getLeafId();
+    const last = leaf && manager.getEntry(leaf);
+    if (from === main && last?.type === "message" && last.message.role === "assistant") leaf = last.parentId;   // before the call that forks it
+    if (leaf) manager.createBranchedSession(leaf);   // a conversation with nothing in it yet has nothing to copy
+    const job = { screen: writes, steps: [], cycle: { ...freshCycle(), started: Date.now(), trigger: name } };
+    const { session: s } = await createAgentSession({
+      cwd: world.dir, agentDir, modelRuntime: models, resourceLoader: await loaderFor(job), tools: ["+present"],
+      sessionManager: manager, sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile: file },
+    });
+    await s.bindExtensions({});
+    await s.setModel(session.model);
+    if (thinking) s.setThinkingLevel(thinking);
+    job.session = s;
+    jobs.set(name, job);
+    const aloud = from.voice ? recent(from.session.messages, 12) : "";
+    const brief = `(You are a copy of yourself, forked to do "${name}": ${task}\n${aloud ? `Said aloud since your last turn:\n${aloud}\n` : ""}${writes ? "The screen is yours until you finish." : "You only look things up; the screen is not yours."} The conversation goes on without you; your last words go back to it, so end with what you did or found, in a few plain lines.)`;
+    s.prompt(brief).then(async () => {
+      const m = s.messages.findLast((x) => x.role === "assistant");
+      const words = (m?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+      return m?.stopReason === "error" ? `it failed: ${friendly(m.errorMessage)}` : words || "it finished without a word.";
+    }, (e) => `it failed: ${friendly(e.message)}`).then(async (result) => {
+      jobs.delete(name);
+      s.dispose();
+      if (job.stopped) return;
+      const v = await voice?.catch(() => null), to = v && !v.closed ? v : main, ts = to.session ?? session;   // back to whoever is talking with them
+      to.cycle.trigger ||= `back: ${name}`;
+      if (!ts.isStreaming) to.cycle.yields = true;
+      if (to === main) onState("working");
+      return run(ts.sendCustomMessage(
+        { customType: "monad_done", content: `(Back from "${name}"${writes ? `; they see ui/${screen.file} (v${screen.version})` : ""}: ${result.slice(0, 4000)})`, display: true },
+        { deliverAs: "steer", triggerTurn: true },
+      ));
+    });
+  }
+
+  /** The voice: a fast copy of the session, thinking off, made when they start talking. */
+  let voice = null;
+  // a small context is what makes it quick: 131k tokens of history took 3-17 s to a first word
+  async function openVoice() {
+    const me = { voice: true, cycle: freshCycle() };
+    const { session: s } = await createAgentSession({
+      cwd: world.dir, agentDir, modelRuntime: models, resourceLoader: await loaderFor(me), tools: ["+present", "+say", "+do", "+stop"],
+      sessionManager: SessionManager.inMemory(world.dir),
+    });
+    await s.bindExtensions({});
+    await s.setModel((bridged() && models.getModel(BRIDGE_PROVIDER, QUICK)) || session.model);
+    s.setThinkingLevel("off");
+    me.session = s;
+    me.from = 0;
+    const lately = recent(session.messages);
+    me.lately = lately ? `(The conversation lately, for reference; do knows all of it:\n${lately})\n\n` : "";
+    return me;
+  }
 
   const run = (p) => p.catch((err) => {
     if (AUTH.test(err.message)) onNeedsAuth(err.message);
@@ -326,6 +495,40 @@ export async function createAgent({
   return {
     get session() { return session; },
     models,
+    /** Their words, said aloud: answered like typing; resolves true once something was said back. */
+    async hear(text) {
+      heard?.(false);
+      const me = await (voice ??= openVoice().catch((e) => { voice = null; throw e; })), s = me.session;
+      // a turn that only reports (a copy back, earlier words) and hasn't spoken yet gives way:
+      // the next one has the news and their words together, and answers them first
+      if (s.isStreaming && me.cycle.yields && !me.cycle.spoke) await s.abort();
+      const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
+      me.cycle.yields = true;
+      me.cycle.trigger ||= text; me.cycle.started ||= Date.now();
+      const words = `${me.lately}${text}\n\n(Said aloud.)`;
+      me.lately = "";                                   // told once, with their first words
+      run(s.isStreaming ? s.steer(words) : s.prompt(words));
+      return answered;
+    },
+    /** They stopped talking: the main session hears what was said, on its next turn. */
+    async quiet() {
+      const me = await voice?.catch(() => null);
+      voice = null;
+      if (!me) return;
+      me.closed = true;
+      await me.session.abort();
+      const lines = me.session.messages.slice(me.from).flatMap((m) => {
+        if (m.role === "user") { const t = typeof m.content === "string" ? m.content : m.content.filter((c) => c.type === "text").map((c) => c.text).join(" "); return /\(Said aloud\.\)/.test(t) ? [`They: ${t.replace(/^\(The conversation lately[\s\S]*\)\n\n/, "").replace(/\s*\(Said aloud\.\)\s*$/, "")}`] : []; }
+        if (m.role === "assistant") return m.content.filter((c) => c.type === "toolCall" && c.name.endsWith("say") && c.arguments?.text).map((c) => `You: ${c.arguments.text}`);
+        return [];
+      });
+      me.session.dispose();
+      if (lines.length) await run(session.sendCustomMessage({ customType: "monad_aloud", content: `(Said aloud just now:\n${lines.join("\n").slice(-6000)})`, display: true }, { deliverAs: "nextTurn" }));
+    },
+    /** The copies at work, by name. */
+    get jobs() { return [...jobs.keys()]; },
+    /** What each copy did since this was last asked. */
+    progress: () => [...jobs].map(([name, job]) => ({ name, steps: job.steps.splice(0) })),
     get model() {
       return session.model?.provider && session.model.provider !== "unknown"
         ? `${session.model.provider}/${session.model.id}`
@@ -333,7 +536,7 @@ export async function createAgent({
     },
 
     say(text) {
-      cycle.trigger ||= text;
+      main.cycle.trigger ||= text;
       if (session.isStreaming) return run(session.steer(text));
       onState("working");
       return run(session.prompt(text));
@@ -346,14 +549,14 @@ export async function createAgent({
       ));
       const message = { customType: "ui_event", content: `ui_event ${body}`, display: true, details: ev };
       if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));   // context for the next turn, e.g. a card they opened
-      cycle.trigger ||= `tap: ${label || action}`;
+      main.cycle.trigger ||= `tap: ${label || action}`;
       onState("working");
       return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
     },
 
     window(note) {
       if (session.isStreaming) return;
-      cycle.trigger ||= "window resized";
+      main.cycle.trigger ||= "window resized";
       onState("working");
       return run(session.sendCustomMessage({ customType: "monad_window", content: note, display: true }, { deliverAs: "steer", triggerTurn: true }));
     },
@@ -396,17 +599,35 @@ export async function createAgent({
         await runtime.newSession();
       }
       await bind();
-      cycle = freshCycle();
+      main.cycle = freshCycle();
       onState("idle", wake);
     },
 
     keepPicture,
     async dispose() {
       clearTimeout(wakeTimer);
+      for (const j of jobs.values()) { j.stopped = true; await j.session.abort(); }
       unsubscribe();
       await runtime.dispose();
     },
   };
+}
+
+/** The last words of a conversation, as plain lines: theirs, and what was said or shown back. */
+function recent(messages, n = 24) {
+  const text = (c) => (typeof c === "string" ? c : (c || []).filter((x) => x.type === "text").map((x) => x.text).join(" "));
+  const lines = messages.flatMap((m) => {
+    if (m.role === "user") return [`They: ${text(m.content).replace(/\s*\(Said aloud\.\)\s*$/, "")}`];
+    if (m.role === "custom" && /monad_done|monad_aloud/.test(m.customType)) return [text(m.content)];
+    if (m.role !== "assistant") return [];
+    return (m.content || []).flatMap((c) => {
+      if (c.type === "text" && c.text.trim()) return [`You (thought): ${c.text}`];
+      if (c.type === "toolCall" && /say$/.test(c.name) && c.arguments?.text) return [`You said: ${c.arguments.text}`];
+      if (c.type === "toolCall" && /present$/.test(c.name)) return [`You showed: ${c.arguments?.file || "the screen"}${c.arguments?.at ? ` #${c.arguments.at}` : ""}`];
+      return [];
+    });
+  });
+  return lines.slice(-n).map((l) => l.replace(/\s+/g, " ").slice(0, 400)).join("\n");
 }
 
 function freshCycle() {
@@ -417,6 +638,7 @@ function freshCycle() {
   };
 }
 
+const said = (text) => ({ content: [{ type: "text", text }] });
 const friendly = (message = "") => message.split("\n")[0].slice(0, 240);
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };

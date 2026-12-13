@@ -337,12 +337,14 @@ export async function createAgent({
 
   const sessionsDir = world.path(".state", "sessions");
   const models = modelRuntime ?? await ModelRuntime.create();
-  let model;
-  if (modelSpec) {
+  // resolved once the extensions are loaded: a provider such as the Claude bridge registers its models then
+  const pick = () => {
+    if (!modelSpec) return undefined;
     const [provider, ...rest] = modelSpec.split("/");
-    model = models.getModel(provider, rest.join("/"));
+    const model = models.getModel(provider, rest.join("/"));
     if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
-  }
+    return model;
+  };
   const resourceLoaderOptions = {
     noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
@@ -351,7 +353,7 @@ export async function createAgent({
   };
   const runtime = await createAgentSessionRuntime(async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
     const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: models, resourceLoaderOptions });
-    const made = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, tools: ["+present", "+say", "+do", "+stop"] });
+    const made = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model: pick(), tools: ["+present", "+say", "+do", "+stop"] });
     return { ...made, services, diagnostics: services.diagnostics };
   }, { cwd: world.dir, agentDir, sessionManager: SessionManager.continueRecent(world.dir, sessionsDir) });
 

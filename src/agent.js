@@ -195,7 +195,7 @@ export async function createAgent({
           onSpeech({ id, text, done: true, goOn: !!go_on });
           me.cycle.presented = true;
           heard?.(true);
-          return said(go_on ? "Going on where you were." : "Said.");
+          return { ...said(go_on ? "Going on where you were." : "Said."), terminate: true };   // spoken: the turn ends, with no recap
         },
       });
 
@@ -218,7 +218,7 @@ export async function createAgent({
           if (writes && writer()) return said(`Not started: "${writer()}" is changing the screen. Ask them: replace it (stop it, then do this), or after it?`);
           if (!writes && [...jobs.values()].filter((j) => !j.screen).length >= READERS) return said(`${READERS} lookups are running already.`);
           await fork(name, task, writes);
-          return said(`Started "${name}". It isn't done until you hear it is.`);
+          return { ...said(`Started "${name}". It isn't done until you hear it is.`), terminate: true };
         },
       });
 
@@ -287,7 +287,7 @@ export async function createAgent({
     });
 
     pi.on("agent_before_settle", (e) => {
-      if (copy || !me.cycle.trigger || me.cycle.nudged) return;
+      if (copy || me.cycle.aloud || !me.cycle.trigger || me.cycle.nudged) return;
       const content = !me.cycle.presented
         ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
         : me.cycle.cut && `v${me.cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
@@ -439,6 +439,7 @@ export async function createAgent({
     hear(text) {
       heard?.(false);
       const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
+      main.cycle.aloud = true;             // silence is an answer too: no nudge to show something
       this.say(`${text}\n\n(Said aloud.)`);
       return answered;
     },

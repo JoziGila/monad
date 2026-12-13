@@ -29,3 +29,14 @@ test("a voice clip brought down to the model's rate keeps its sound and leaves o
   assert.ok(Math.abs(loud(slower(tone(1000), 32_000, 24_000)) - Math.SQRT1_2) < 0.01);
   assert.ok(loud(slower(tone(14_000), 32_000, 24_000)) < 0.01);
 });
+
+test("Smart Turn hears Whisper's picture of the last 8 s: a tone lands in its own mel band, and short sound is padded in front", { skip: !existsSync(models()) && "no voice models" }, async () => {
+  const { features } = await import("../src/turnEnd.js");
+  const tone = Float32Array.from({ length: 32_000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 16_000));
+  const f = features(tone), at = (m, t) => f[m * 800 + t];
+  assert.equal(f.length, 80 * 800);
+  const band = [...Array(80).keys()].reduce((a, m) => (at(m, 700) > at(a, 700) ? m : a), 0);
+  assert.ok(band >= 24 && band <= 29, `1 kHz is in mel band ${band}`);
+  assert.ok(at(band, 100) < at(band, 700), "the first six seconds are silence: the tone is at the end");
+  assert.ok(f.every(Number.isFinite));
+});

@@ -6,18 +6,19 @@
 //   on({ type: "sound" })         someone started to make sound
 //   on({ type: "nod" })           it came to nothing, or to "mhm" over the voice: carry on
 //   on({ type: "floor" })         over the voice, and they want to talk
-//   on({ type: "words", text, took })   what they said, at a pause; took: ms to notice and to write down
+//   on({ type: "words", text, took })   what they said, at the end of their turn; took: ms to notice and to write down
 //
 // These ones are local and English: Silero (speech or not), Pipecat's backchannel detector (nod or
-// interruption) and Parakeet (words). Whether a sentence is finished is the listener's to judge:
-// words come at every pause, and a person who goes on simply sends more. Sound never leaves the
-// machine and is never written down.
+// interruption), Smart Turn (done, or only pausing) and Parakeet (words). A pause Smart Turn hears
+// as thinking waits for more, up to WAIT; the listener still judges what the words meant. Sound
+// never leaves the machine and is never written down.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
 import { blank } from "./mouth.js";
+import { turnEnd } from "./turnEnd.js";
 
 export const CHUNK = 640, RATE = 16_000;
 const MS = CHUNK / (RATE / 1000);            // 40
@@ -26,6 +27,8 @@ const PAUSE = 320, SHORTEST = 160;           // ms of quiet that end a stretch; 
 const BEFORE = 320;                          // ms kept from before it was noticed, so first sounds survive
 const LONGEST = 30_000;                      // a stretch is written down at least this often
 const SURE = 0.7, HEARD = 280;               // of a nod or an interruption, and ms of it needed to tell
+const DONE = 0.5, WAIT = 1600;               // how sure Smart Turn must be that they finished; ms of quiet after which a pause counts anyway
+const HISTORY = 8000 / MS;                   // chunks of their sound Smart Turn hears: the last 8 s
 
 /** Is it speech? One answer per 40 ms. */
 async function speechDetector(file) {
@@ -87,12 +90,16 @@ async function writer(dir, names) {
   };
 }
 
+/** Chunks as one stretch of sound. */
+const flat = (chunks) => { const all = new Float32Array(chunks.length * CHUNK); chunks.forEach((c, i) => all.set(c, i * CHUNK)); return all; };
+
 export async function createEars({ dir, names = [], on }) {
-  const [speech, nods, write] = await Promise.all([speechDetector(join(dir, "speech.onnx")), nodDetector(join(dir, "nod.onnx")), writer(join(dir, "words"), names)]);
-  let before = [], stretch = null, queue = Promise.resolve();   // stretch: the speech going on now
+  const [speech, nods, write, done] = await Promise.all([speechDetector(join(dir, "speech.onnx")), nodDetector(join(dir, "nod.onnx")), writer(join(dir, "words"), names), turnEnd(join(dir, "turn.onnx"))]);
+  let before = [], stretch = null, queue = Promise.resolve(), history = [];   // stretch: the speech going on now
 
   async function chunk(pcm, speaking) {
     const p = await speech(pcm), over = await nods(pcm, speaking);
+    history.push(pcm); if (history.length > HISTORY) history.shift();
     if (!stretch) {
       before.push(pcm);
       if (before.length > BEFORE / MS) before.shift();
@@ -101,20 +108,23 @@ export async function createEars({ dir, names = [], on }) {
       before = [];
     } else stretch.sound.push(pcm);
     const s = stretch;
-    if (p >= SILENCE) { s.spoken += MS; s.quiet = 0; } else s.quiet += MS;
+    if (p >= SILENCE) { s.spoken += MS; s.quiet = 0; s.judged = false; } else s.quiet += MS;
     if (s.spoken >= 80 && !s.said) { s.said = true; on({ type: "sound" }); }
     if (speaking) {
       s.over = true; s.nod = Math.max(s.nod, over.nod); s.noise = Math.max(s.noise, over.noise);
       if (!s.floor && over.floor > SURE && s.spoken >= HEARD) { s.floor = true; on({ type: "floor" }); }
     }
     if (s.quiet < PAUSE && s.sound.length * MS < LONGEST) return;
+    // a pause in their own turn: Smart Turn hears whether they are done, or only thinking
+    if (!s.over && s.spoken >= SHORTEST && s.sound.length * MS < LONGEST) {
+      if (!s.judged) { s.judged = true; s.done = (await done(flat(history))) > DONE; }
+      if (!s.done && s.quiet < WAIT) return;
+    }
 
     stretch = null; before = s.sound.slice(-BEFORE / MS);
     const nothing = () => s.said && on({ type: "nod" });
     if (s.spoken < SHORTEST || (s.over && !s.floor && (s.nod > SURE || s.noise > SURE))) return nothing();   // a nod, a cough, a clatter: it plays on
-    const all = new Float32Array(s.sound.length * CHUNK);
-    s.sound.forEach((c, i) => all.set(c, i * CHUNK));
-    const t = performance.now(), text = await write(all);
+    const t = performance.now(), text = await write(flat(s.sound));
     /[\p{L}\p{N}]/u.test(text) ? on({ type: "words", text, took: { pause: s.quiet, words: Math.round(performance.now() - t) } }) : nothing();
   }
 

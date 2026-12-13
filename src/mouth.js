@@ -24,6 +24,7 @@ export const RATE = 24_000;
 const STEPS = 2, HEAT = 0.3, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
 const SOONEST = 6, RING = 3;                     // pieces before an end is believed; pieces after it, so the last word isn't cut
 const OPENING = "Good, I have that ready for you now.";
+const CONTEXT = 150;                             // pieces of the sentence before (12 s) a sentence may go on from
 const HUSH = 0.01, GAP = 3, END = 2;            // below this loudness a piece is silence; pieces of silence kept inside a sentence, and after it
 
 const floats = (data, shape) => new ort.Tensor("float32", data, shape);
@@ -89,16 +90,16 @@ export async function createMouth(dir) {
   const me = clip(join(dir, "voice.wav"));
   const voice = await told(blank(talk.inputMetadata), (await listen.run({ audio: floats(me, [1, 1, me.length]) })).latents);
 
-  /** Goes on from `opening`, the pieces of OPENING. Without it, this is OPENING being made into `made`, the same every time. */
+  /** `text`, going on from `opening`: words already said and their pieces. Without one, the pieces are kept in `made`. */
   async function* speak(text, { signal, opening, made = [] }) {
-    const short = pieces(text, vocab, score).length < 6, ids = pieces(opening ? `${OPENING} ${text}` : text, vocab, score);
+    const short = pieces(text, vocab, score).length < 6, ids = pieces(opening ? `${opening.text} ${text}` : text, vocab, score);
     const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });
     let state = await told(voice, embeddings), last = new Float32Array(32).fill(NaN), ending = Infinity;
     if (opening) {
-      const heard = new Float32Array(opening.length * 32).fill(NaN);
-      opening.slice(0, -1).forEach((x, i) => heard.set(x, (i + 1) * 32));
-      state = carry(await talk.run({ sequence: floats(heard, [1, opening.length, 32]), text_embeddings: NO_TEXT, ...state }));
-      last = opening.at(-1);
+      const said = opening.made, heard = new Float32Array(said.length * 32).fill(NaN);
+      said.slice(0, -1).forEach((x, i) => heard.set(x, (i + 1) * 32));
+      state = carry(await talk.run({ sequence: floats(heard, [1, said.length, 32]), text_embeddings: NO_TEXT, ...state }));
+      last = said.at(-1);
     }
     // the next piece is thought out while the last one is turned into sound: two cores, twice the pace
     let before = null;
@@ -125,11 +126,13 @@ export async function createMouth(dir) {
   for await (const _ of speak(OPENING, { made: opening }));      // it also warms the models: the first words are the slow ones
   return {
     /** Speech for `text`, in pieces of 80 ms, as soon as each is made. */
-    async *say(text, { signal } = {}) {
+    async *say(text, { signal, after, made = [] } = {}) {
       text = tidy(text);
       if (!/[\p{L}\p{N}]/u.test(text)) return;
+      // the sentence before, when there is one: it goes on in the same breath and pitch, not from the top again
+      const from = after?.made.length && after.made.length <= CONTEXT ? { text: tidy(after.text), made: after.made } : { text: OPENING, made: opening };
       let started = false, quiet = [];
-      for await (const pcm of speak(text, { signal, opening })) {
+      for await (const pcm of speak(text, { signal, opening: from, made })) {
         if (loudness(pcm) < HUSH) { if (started) quiet.push(pcm); continue; }
         yield* quiet.splice(0).slice(0, GAP);
         started = true;

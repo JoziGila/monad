@@ -40,7 +40,7 @@ if (process.argv[2] === "--sound") {
   try {
     const { createEars } = await import("./ears.js"), { createMouth } = await import("./mouth.js");
     const [ears, mouth] = await Promise.all([createEars({ dir, names, on: (ear) => tell({ ear }) }), createMouth(join(dir, "mouth"))]);
-    let line = Promise.resolve(), dropped = 0, speaking = null;
+    let line = Promise.resolve(), dropped = 0, speaking = null, before = null;   // before: the sentence just said, which the next goes on from
     const fail = (e) => { tell({ failed: e.message }); process.exit(1); };
     process.on("message", (m) => {
       if (m.hear) ears.hear(new Float32Array(m.hear.buffer, m.hear.byteOffset, m.hear.length), m.speaking).catch(fail);
@@ -49,11 +49,14 @@ if (process.argv[2] === "--sound") {
         if (m.reply <= dropped) return;
         speaking = { reply: m.reply, stop: new AbortController() };
         let samples = 0;
-        for await (const pcm of mouth.say(m.say, { signal: speaking.stop.signal })) {
+        const made = [], after = before?.reply === m.reply && before.part === m.part - 1 ? before : null;
+        before = null;
+        for await (const pcm of mouth.say(m.say, { signal: speaking.stop.signal, after, made })) {
           if (m.reply <= dropped) return;
           samples += pcm.length;
           tell({ reply: m.reply, part: m.part, pcm: Int16Array.from(pcm, (v) => Math.max(-1, Math.min(1, v)) * 32767) });
         }
+        if (!speaking.stop.signal.aborted) before = { reply: m.reply, part: m.part, text: m.say, made };
         tell({ reply: m.reply, part: m.part, ms: samples / 24 });
       }).catch(fail);
     });

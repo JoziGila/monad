@@ -52,16 +52,21 @@ async function speechDetector(file) {
 async function nodDetector(file) {
   const model = await ort.InferenceSession.create(file, { intraOpNumThreads: 1 });
   const memory = () => blank(model.inputMetadata, (name) => name !== "chunk" && name !== "bot_state");
-  let state = memory(), on = -Infinity, off = -Infinity, was = false, at = 0;
+  let state = memory(), on = -Infinity, off = -Infinity, paused = -Infinity, was = false, at = 0;
   return async (pcm, speaking) => {
     at += MS / 1000;
-    if (speaking !== was) { if (speaking) on = at; else off = at; was = speaking; }
+    if (speaking !== was) {
+      if (speaking) { if (at - off >= 0.2) paused = at; if (at - off >= 5) on = at; }   // a gap of 200 ms is a pause; of 5 s, a new start
+      else off = at;
+      was = speaking;
+    }
     const since = (t) => Math.min(5, Math.max(0, at - t)) / 5;
-    const frame = [speaking ? 1 : 0, speaking ? since(on) : 1, 1, speaking ? 1 : since(off), 0, 0, 0, 0];
+    // the model card's bot_state: speaking; seconds since onset, since its last ≥200 ms pause, since it stopped (each to 5 s, ÷5); filler playing; 3 zeros
+    const frame = [speaking ? 1 : 0, speaking ? since(on) : 1, speaking ? since(paused) : 1, speaking ? 1 : since(off), 0, 0, 0, 0];
     const out = await model.run({ chunk: new ort.Tensor("float32", pcm, [1, CHUNK]), bot_state: new ort.Tensor("float32", Float32Array.from([...frame, ...frame]), [1, 2, 8]), ...state });
     state = Object.fromEntries(Object.keys(state).map((k) => [k, out[`${k}_out`]]));
-    const [continuer, assessment, negative, floor] = out.intent.data.slice(5);
-    return { nod: continuer + assessment, floor: negative + floor };
+    const [continuer, assessment, negative, floor, noise] = out.intent.data.slice(5);
+    return { nod: continuer + assessment, floor: negative + floor, noise };
   };
 }
 
@@ -92,21 +97,21 @@ export async function createEars({ dir, names = [], on }) {
       before.push(pcm);
       if (before.length > BEFORE / MS) before.shift();
       if (p < SPEECH) return;
-      stretch = { sound: before, spoken: 0, quiet: 0, over: false, said: false, floor: false, nod: 0 };
+      stretch = { sound: before, spoken: 0, quiet: 0, over: false, said: false, floor: false, nod: 0, noise: 0 };
       before = [];
     } else stretch.sound.push(pcm);
     const s = stretch;
     if (p >= SILENCE) { s.spoken += MS; s.quiet = 0; } else s.quiet += MS;
     if (s.spoken >= 80 && !s.said) { s.said = true; on({ type: "sound" }); }
     if (speaking) {
-      s.over = true; s.nod = Math.max(s.nod, over.nod);
+      s.over = true; s.nod = Math.max(s.nod, over.nod); s.noise = Math.max(s.noise, over.noise);
       if (!s.floor && over.floor > SURE && s.spoken >= HEARD) { s.floor = true; on({ type: "floor" }); }
     }
     if (s.quiet < PAUSE && s.sound.length * MS < LONGEST) return;
 
     stretch = null; before = s.sound.slice(-BEFORE / MS);
     const nothing = () => s.said && on({ type: "nod" });
-    if (s.spoken < SHORTEST || (s.over && !s.floor && s.nod > SURE)) return nothing();
+    if (s.spoken < SHORTEST || (s.over && !s.floor && (s.nod > SURE || s.noise > SURE))) return nothing();   // a nod, a cough, a clatter: it plays on
     const all = new Float32Array(s.sound.length * CHUNK);
     s.sound.forEach((c, i) => all.set(c, i * CHUNK));
     const t = performance.now(), text = await write(all);

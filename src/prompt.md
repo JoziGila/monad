@@ -81,9 +81,9 @@ thing:
   than starting another, and fix a page the moment it proves wrong.
 - files/ is theirs: what they hand you, and what you make for them to keep (an export, a report, a
   dataset). Name files plainly, leave them where they are, and never change one silently.
-- .state/ is the app's, not yours to edit: .state/sessions/ holds pi's session files, the whole
-  story (grep them), while your context keeps only a summary of a long conversation's older part.
-  Every version you presented is a commit.
+- .state/ is the app's, not yours to edit: .state/sessions/ holds pi's session files, one for each
+  conversation they've had with you, the whole story (grep them), while your context holds only
+  this conversation, with a summary of its older part. Every version you presented is a commit.
 Merge duplicates, fix what's stale, delete what's dead: git remembers, so tidying is safe.
 
 How it works:

@@ -80,7 +80,8 @@ something.
   and live data happen in the page at once; a tap reaches the agent only
   when it needs new data or judgment.
 - **Nothing is lost.** Every screen is a commit. `Alt ←` and `Alt →` scrub
-  back through all of them.
+  back through a conversation's screens, and the sessions drawer (`⌘ \`)
+  starts a new conversation or returns to an earlier one, its screen and all.
 - **It reaches the world.** Web search, page reading and a real browser. MCP
   servers too, called from short scripts, so a large server costs almost no
   context.
@@ -174,7 +175,9 @@ A server that signs in with OAuth needs one login:
 | any letter | start talking |
 | `Enter` | send |
 | `Esc` | stop the agent, close a card, or return from the past |
-| `Alt ←` `Alt →` | scrub through every screen |
+| `Alt ←` `Alt →` | scrub through this session's screens |
+| `⌘ \` (`Ctrl \`) | show sessions: go back to one, or start one |
+| `Alt N` | start a new session |
 | `Alt T` | show the inner voice |
 
 </details>

@@ -89,7 +89,7 @@ const PREFERRED = { ...Object.fromEntries(FEATURED.map((f) => [f.provider, f.mod
 const FIRST = ["anthropic", "google", "openai", "openrouter"];
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-export function createConnect({ runtime, session, show, done }) {
+export function createConnect({ runtime, agent, show, done }) {
   let flow = null;
   let answer = null;
 
@@ -209,7 +209,7 @@ export function createConnect({ runtime, session, show, done }) {
       const models = await runtime.getAvailable(providerId);
       const model = runtime.getModel(providerId, PREFERRED[providerId] || "") || models[0];
       if (!model) return choose(`Signed in to ${name}, but it offers no models here.`);
-      await session.setModel(model);
+      await agent.session.setModel(model);
       done(`${model.provider}/${model.id}`);
     } catch (e) {
       const cancelled = controller.signal.aborted;
@@ -220,9 +220,10 @@ export function createConnect({ runtime, session, show, done }) {
 
   return {
     async ready() {
-      if (!session.model) return false;
-      if (session.model.provider === BRIDGE_PROVIDER) return (await claudeStatus()).loggedIn === true;
-      try { return runtime.hasConfiguredAuth(session.model.provider) || (await runtime.checkAuth(session.model.provider)) !== undefined; }
+      const { model } = agent.session;
+      if (!model) return false;
+      if (model.provider === BRIDGE_PROVIDER) return (await claudeStatus()).loggedIn === true;
+      try { return runtime.hasConfiguredAuth(model.provider) || (await runtime.checkAuth(model.provider)) !== undefined; }
       catch { return false; }
     },
     open() { flow?.controller.abort(); flow = null; choose(); },

@@ -415,4 +415,31 @@ e2e("a second page opened at another kind of size wakes the agent", async () => 
   await phone.close();
   script.length = 0;
 });
+
+e2e("a new session starts fresh on the opening screen, and the drawer brings the earlier one back", async () => {
+  await page.keyboard.press("Alt+n");
+  await page.waitForSelector("#stage m-clock");
+  script.push(() => fauxAssistantMessage([present({ html: `<main><h1 id="tides">Tide tables</h1></main>` })]));
+  await said("show the tides");
+  await settle();
+  const first = app.agent.session.sessionId;
+
+  await page.keyboard.press("Alt+n");
+  await page.waitForSelector("#stage m-clock");
+  let context = "";
+  script.push((ctx) => { context = JSON.stringify(ctx.messages); return fauxAssistantMessage([]); });
+  await said("hello");
+  await settle();
+  assert.notEqual(app.agent.session.sessionId, first);
+  assert.doesNotMatch(context, /show the tides/);
+
+  await page.keyboard.press("Control+Backslash");
+  const earlier = page.locator("#sessions[data-open] .row:not([aria-current])").first();   // newest first
+  assert.equal(await earlier.locator(".name").textContent(), "Tide tables");
+  await earlier.click();
+  await page.waitForSelector("#stage #tides");
+  await page.waitForSelector("#sessions", { state: "hidden" });
+  assert.equal(app.agent.session.sessionId, first);
+  script.length = 0;
+});
 });

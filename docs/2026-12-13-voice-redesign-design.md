@@ -113,11 +113,11 @@ No audio test set (decided): Albi's live sessions, scored from the log. Public s
 6. **Results wait for a gap:** their question → the result → the thread. A tap a job needs shows on screen at once.
 7. **Progress:** first line at 6 s, then every 12 s, at most 3 per job, only while quiet, always naming a real step.
 8. **Model path:** stay on the Claude Code bridge; revisit a Console key only if the first word is still over 1.2 s after PR 5.
-9. **Shipping:** one branch and one GitHub PR per piece, from the latest main; merged only after Albi tries it live and says yes. The design doc lands in the first PR.
+9. **Shipping:** one PR, one commit per piece; Albi tries it live once at the end and says yes before merge.
 
 ## Noted for PR 5 (streaming gaps)
 
-- **Ears:** words come only after a pause (Parakeet). Replace with Nemotron partials every 160 ms + Smart Turn v3.2.
+- **Ears:** Smart Turn v3.2 now judges each pause. Nemotron partials were tried (≤ 38 ms per 160 ms step) but not taken: about 50 ms sooner than Parakeet, and no name spellings.
 - **Mouth:** the first sound waits for a whole first sentence. Keep whole sentences (Pocket says half of one as if it ended); have the voice open with a short real sentence ("Sure.", "Two things."). Measure first-sound time before and after.
 
 ## Risks

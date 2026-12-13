@@ -1,7 +1,11 @@
 # Voice redesign — implementation plan
 
-Design and decisions: `docs/2026-12-13-voice-redesign-design.md`. One branch and one PR per piece, each
-from the latest main, merged after Albi tries it live and says yes. Every PR: tests first where a
+Design and decisions: `docs/2026-12-13-voice-redesign-design.md`. Shipped as one PR with one commit
+per piece (Albi's call, replacing one PR per piece); he tries it live once, at the end.
+
+As built: the page player is unchanged (a pause drops its sound and the host replays from the kept
+audio); `say` answers at once rather than after playback, and what was heard rides with the next
+turn; Nemotron streaming words were not taken (about 50 ms sooner, and no name spellings). Every PR: tests first where a
 behaviour changes, `npm test` green, one live session scored with `node src/score.js`, numbers in the
 PR body.
 

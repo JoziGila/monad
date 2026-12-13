@@ -161,8 +161,8 @@ over it to stop it; `Alt M` mutes, `Alt C` shows captions.
 
 It speaks and understands English. `experiments/voice-setup.sh` puts about 1 GB
 of models in `~/.monad/voice`: Parakeet TDT 0.6B v2 (NVIDIA, CC-BY-4.0) to hear, Silero VAD
-(MIT) and Pipecat's backchannel detector (BSD-2) to take turns, and Kokoro 82M
-(Apache-2.0) to speak, as its speaker Michael.
+(MIT) and Pipecat's backchannel detector (BSD-2) to take turns, and Pocket TTS
+(Kyutai, CC-BY-4.0) to speak, with speaker 286 of the VCTK corpus (CC-BY-4.0).
 Sound never leaves the computer; the words go to your model, like typed ones.
 
 <details>

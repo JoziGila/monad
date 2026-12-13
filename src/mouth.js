@@ -1,92 +1,147 @@
-// The mouth: text to speech on this machine. Kokoro 82M v1.0 (hexgrad, Apache-2.0) through
-// sherpa-onnx, speaker am_michael: one fixed voice, so it never drifts within or between sentences.
-// Files: ~/.monad/voice/mouth. Text is spoken, never run.
+// The mouth: text to speech on this machine, passed on 80 ms at a time while it is being made.
 //
-// Kokoro reads words from its lexicon and skips anything else ("753", "BC"), so numbers, symbols
-// and short capitals become words first. It makes a whole clause at a time, off the main thread,
-// so a long sentence is split at its commas: the first sound comes sooner and listening never waits.
+// Pocket TTS (Kyutai, CC-BY-4.0) on onnxruntime. It imitates one short clip, Monad's voice: VCTK
+// speaker 286 (CC-BY-4.0). Text is spoken, never run. Files: ~/.monad/voice/mouth.
+//
+// Every sentence is spoken as the one after OPENING, which nobody hears. Started from the clip alone,
+// each came out at another pitch, and short ones garbled their first word.
+//
+// onnxruntime runs one model at a time per thread. So the thinking (what the next 80 ms should be)
+// and the sounding (turning that into a wave) each have a thread, and work at once.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
+import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
 
 export const RATE = 24_000;
-const MICHAEL = 16;                      // am_michael in voices.bin
-const CLAUSE = 6;                        // words: a shorter clause stays with the next one
+const STEPS = 2, HEAT = 0.3, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
+const SOONEST = 6, RING = 3;                     // pieces before an end is believed; pieces after it, so the last word isn't cut
+const OPENING = "Good, I have that ready for you now.";
 
-const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
-const TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
-const BIG = [[1e12, "trillion"], [1e9, "billion"], [1e6, "million"], [1e3, "thousand"]];
+const floats = (data, shape) => new ort.Tensor("float32", data, shape);
+const NO_SOUND = floats(new Float32Array(0), [1, 0, 32]), NO_TEXT = floats(new Float32Array(0), [1, 0, 1024]);
 
-/** 1234 → "one thousand two hundred thirty-four". */
-export function words(n) {
-  if (n < 0) return `minus ${words(-n)}`;
-  if (n < 20) return ONES[n];
-  if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? `-${ONES[n % 10]}` : "");
-  if (n < 1000) return `${ONES[Math.floor(n / 100)]} hundred${n % 100 ? ` ${words(n % 100)}` : ""}`;
-  for (const [size, name] of BIG) if (n >= size) return `${words(Math.floor(n / size))} ${name}${n % size ? ` ${words(n % size)}` : ""}`;
-  return String(n);
-}
+/** A model's memory before it has heard anything. */
+export const blank = (metadata, own = (name) => name.startsWith("state_")) => Object.fromEntries(metadata.filter((m) => own(m.name)).map(({ name, type, shape }) => {
+  const n = shape.reduce((a, b) => a * b, 1);
+  return [name, type === "bool" ? new ort.Tensor("bool", new Uint8Array(n), shape) : type === "int64" ? new ort.Tensor("int64", new BigInt64Array(n), shape) : floats(new Float32Array(n), shape)];
+}));
+const carry = (out) => Object.fromEntries(Object.entries(out).filter(([k]) => k.startsWith("out_state_")).map(([k, v]) => [k.slice(4), v]));
 
-/** 1999 → "nineteen ninety-nine", 2026 → "twenty twenty-six", 2005 → "two thousand five". */
-const year = (n) => (n >= 2000 && n < 2010) || n % 1000 === 0 ? words(n)
-  : `${words(Math.floor(n / 100))} ${n % 100 === 0 ? "hundred" : n % 100 < 10 ? `oh ${ONES[n % 100]}` : words(n % 100)}`;
-
-const ordinal = (n) => {
-  const w = words(n), last = w.match(/[a-z]+$/)[0];
-  const odd = { one: "first", two: "second", three: "third", five: "fifth", eight: "eighth", nine: "ninth", twelve: "twelfth" };
-  return w.slice(0, -last.length) + (odd[last] ?? (last.endsWith("y") ? `${last.slice(0, -1)}ieth` : `${last}th`));
-};
-
-const MONEY = { $: "dollars", "€": "euros", "£": "pounds" };
-
-/** Text as Kokoro can say it: numbers, money, percents and short capitals it doesn't know as words. */
-export function spoken(text, known = () => false) {
-  const number = (s) => {
-    const [whole, part] = s.replace(/,/g, "").split(".");
-    return `${words(Number(whole))}${part ? ` point ${[...part].map((d) => ONES[d]).join(" ")}` : ""}`;
-  };
-  return text
-    .replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
-    .replace(/([$€£])\s?(\d[\d,]*)(?:\.(\d\d))?/g, (_, sign, n, cents) => `${number(n)} ${MONEY[sign]}${+cents ? ` ${words(+cents)}` : ""}`)
-    .replace(/(\d)\s?%/g, "$1 percent")
-    .replace(/°\s?C\b/g, " degrees Celsius").replace(/°\s?F\b/g, " degrees Fahrenheit").replace(/°/g, " degrees")
-    .replace(/\b(\d+)(st|nd|rd|th)\b/g, (_, n) => ordinal(Number(n)))
-    .replace(/(?<![\d.,])\b(1[1-9]\d\d|20\d\d)\b(?![\d,]|\.\d)/g, (n) => year(Number(n)))
-    .replace(/\d[\d,]*(?:\.\d+)?/g, number)
-    .replace(/&/g, " and ")
-    .replace(/\b[A-Z]{2,5}\b/g, (w) => (known(w.toLowerCase()) ? w : [...w].join(" ")))
-    .replace(/\s+/g, " ").trim();
-}
-
-/** Where a sentence can be split and still sound whole: at a comma, a semicolon or a colon, once a clause is long enough. */
-export function clauses(text) {
-  const out = [];
-  for (const piece of text.split(/(?<=[,;:])\s+/)) {
-    const last = out.at(-1);
-    if (last && last.split(" ").length < CLAUSE) out[out.length - 1] = `${last} ${piece}`;
-    else out.push(piece);
+/** Words to the model's pieces: the likeliest split, as its tokenizer was trained. */
+export function pieces(text, vocab, score) {
+  const t = `▁${text.trim().replace(/\s+/g, "▁")}`, best = [{ cost: 0 }];
+  for (let end = 1; end <= t.length; end++) {
+    best[end] = { cost: best[end - 1].cost - 20, from: end - 1, id: 0 };
+    for (let from = Math.max(0, end - 20); from < end; from++) {
+      const piece = t.slice(from, end);
+      if (piece in vocab && best[from].cost + score[piece] > best[end].cost) best[end] = { cost: best[from].cost + score[piece], from, id: vocab[piece] };
+    }
   }
-  if (out.length > 1 && out.at(-1).split(" ").length < CLAUSE) out[out.length - 2] += ` ${out.pop()}`;
+  const ids = [];
+  for (let end = t.length; end > 0; end = best[end].from) ids.unshift(best[end].id);
+  return ids;
+}
+
+/** The model drops or garbles words without a capital and an end mark. */
+export function tidy(text) {
+  const t = text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim().replace(/[,;:\s]+$/, "");
+  return t && `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]["')]?$/.test(t) ? "" : "."}`;
+}
+
+/** From one rate to a lower one, leaving out what the lower can't carry: it would come back as hiss, and the model copies hiss. */
+export function slower(samples, from, to) {
+  const step = Math.max(1, from / to), reach = 16 * step, out = new Float32Array(Math.floor(samples.length * to / from));
+  for (let i = 0; i < out.length; i++) {
+    const at = i * from / to;
+    let sum = 0, all = 0;
+    for (let k = Math.max(0, Math.ceil(at - reach)); k <= Math.min(samples.length - 1, at + reach); k++) {
+      const x = (k - at) / step, w = (x ? Math.sin(Math.PI * x) / (Math.PI * x) : 1) * (0.5 + 0.5 * Math.cos((Math.PI * x) / 16));
+      sum += samples[k] * w; all += w;
+    }
+    out[i] = sum / all;
+  }
   return out;
 }
 
+function clip(file) {
+  const { samples, sampleRate } = sherpa.readWave(file);
+  return slower(samples.subarray(0, 12 * sampleRate), sampleRate, RATE);
+}
+
 export async function createMouth(dir) {
-  const tts = new sherpa.OfflineTts({
-    model: { kokoro: { model: join(dir, "model.int8.onnx"), voices: join(dir, "voices.bin"), tokens: join(dir, "tokens.txt"), lexicon: join(dir, "lexicon-us-en.txt"), lang: "en-us" }, numThreads: 4 },
-  });
-  const lexicon = new Set(readFileSync(join(dir, "lexicon-us-en.txt"), "utf8").split("\n").map((l) => l.slice(0, l.indexOf(" "))));
-  await tts.generateAsync({ text: "Ready.", sid: MICHAEL, speed: 1 });          // the first words are the slow ones
-  return {
-    /** Speech for `text`, a clause at a time, as soon as each is made. */
-    async *say(text, { signal } = {}) {
-      const said = spoken(text, (w) => lexicon.has(w));
-      if (!/\p{L}/u.test(said)) return;
-      for (const clause of clauses(said)) {
-        if (signal?.aborted) return;
-        const { samples } = await tts.generateAsync({ text: clause, sid: MICHAEL, speed: 1 });
-        if (!signal?.aborted) yield samples;
+  const open = (f) => ort.InferenceSession.create(join(dir, f), { intraOpNumThreads: 1, interOpNumThreads: 1 });
+  const json = (f) => JSON.parse(readFileSync(join(dir, f), "utf8"));
+  const [talk, refine, listen, words, sounder] = await Promise.all([...["lm_main.int8.onnx", "lm_flow.int8.onnx", "encoder.onnx", "text_conditioner.onnx"].map(open), createSounder(join(dir, "decoder.int8.onnx"))]);
+  const vocab = json("vocab.json"), score = json("token_scores.json");
+  const told = async (state, text_embeddings) => carry(await talk.run({ sequence: NO_SOUND, text_embeddings, ...state }));
+  const me = clip(join(dir, "voice.wav"));
+  const voice = await told(blank(talk.inputMetadata), (await listen.run({ audio: floats(me, [1, 1, me.length]) })).latents);
+
+  /** Goes on from `opening`, the pieces of OPENING. Without it, this is OPENING being made into `made`, the same every time. */
+  async function* speak(text, { signal, opening, made = [] }) {
+    const short = pieces(text, vocab, score).length < 6, ids = pieces(opening ? `${OPENING} ${text}` : text, vocab, score);
+    const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });
+    let state = await told(voice, embeddings), last = new Float32Array(32).fill(NaN), ending = Infinity;
+    if (opening) {
+      const heard = new Float32Array(opening.length * 32).fill(NaN);
+      opening.slice(0, -1).forEach((x, i) => heard.set(x, (i + 1) * 32));
+      state = carry(await talk.run({ sequence: floats(heard, [1, opening.length, 32]), text_embeddings: NO_TEXT, ...state }));
+      last = opening.at(-1);
+    }
+    // the next piece is thought out while the last one is turned into sound: two cores, twice the pace
+    let before = null;
+    for (let i = 0; i < LONGEST && !signal?.aborted; i++) {
+      const next = await talk.run({ sequence: floats(last, [1, 1, 32]), text_embeddings: NO_TEXT, ...state });
+      state = carry(next);
+      if (i >= SOONEST && next.eos_logit.data[0] > -4) ending = Math.min(ending, i + RING + (short ? 2 : 0));
+      if (i >= ending) break;
+      const x = Float32Array.from({ length: 32 }, () => (opening ? Math.sqrt(-2 * HEAT * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()) : 0));
+      for (let s = 0; s < STEPS; s++) {
+        const { flow_dir } = await refine.run({ c: next.conditioning, s: floats(Float32Array.of(s / STEPS), [1, 1]), t: floats(Float32Array.of((s + 1) / STEPS), [1, 1]), x: floats(x.slice(), [1, 32]) });
+        for (let k = 0; k < 32; k++) x[k] += flow_dir.data[k] / STEPS;
       }
+      last = x; made.push(x);
+      const piece = sounder(x, i === 0);
+      piece.catch(() => {});
+      if (i === 0) yield await piece;                  // the first is wanted at once
+      else { if (before) yield await before; before = piece; }
+    }
+    if (before && !signal?.aborted) yield await before;
+  }
+
+  const opening = [];
+  for await (const _ of speak(OPENING, { made: opening }));      // it also warms the models: the first words are the slow ones
+  return {
+    /** Speech for `text`, in pieces of 80 ms, as soon as each is made. */
+    async *say(text, { signal } = {}) {
+      text = tidy(text);
+      if (/[\p{L}\p{N}]/u.test(text)) yield* speak(text, { signal, opening });
     },
   };
+}
+
+/** The sounding, on a thread of its own: pieces in order, `fresh` on the first of a sentence. */
+async function createSounder(file) {
+  const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { sounder: file } }), asked = [];
+  worker.on("message", (m) => { const { resolve, reject } = asked.shift(); m instanceof Error ? reject(m) : resolve(m); });
+  worker.on("error", (e) => { for (const { reject } of asked.splice(0)) reject(e); });
+  const ask = (m) => new Promise((resolve, reject) => { asked.push({ resolve, reject }); worker.postMessage(m); });
+  await ask({});                          // loaded
+  return (x, fresh) => ask({ x, fresh });
+}
+
+if (!isMainThread && workerData?.sounder) {
+  const model = await ort.InferenceSession.create(workerData.sounder, { intraOpNumThreads: 1, interOpNumThreads: 1 });
+  let memory, line = Promise.resolve();
+  parentPort.on("message", ({ x, fresh }) => { line = line.then(async () => {
+    if (!x) return parentPort.postMessage(null);
+    if (fresh) memory = blank(model.inputMetadata);
+    const made = await model.run({ latent: floats(x, [1, 1, 32]), ...memory });
+    memory = carry(made);
+    parentPort.postMessage(made.audio_frame.data);
+  }).catch((e) => parentPort.postMessage(e)); });
 }

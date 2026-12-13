@@ -198,18 +198,24 @@ trust. If it fails in step 3, the fallback is that any real words stop the voice
 
 ### 4.3 Mouth
 
-Kokoro 82M v1.0 (hexgrad, Apache-2.0, int8, about 145 MB) through sherpa-onnx, speaker am_michael,
-English. A fixed speaker, not an imitated clip, so the voice can't drift between or within
-sentences; Albi chose Michael from four (13 December), after Pocket TTS with VCTK speaker 286 still
-changed as sentences ended.
+```js
+for await (const pcm of mouth.say(text, { signal })) …
+```
 
-Kokoro makes a whole clause before any of it sounds: on this Mac, warm, four threads, 0.7 s for
-"Tokyo.", 1.1 s for a 2 s sentence, 3 s for a 5 s one. So a long sentence is split at its commas
-(clauses of six words or more), and each plays as soon as it is made; the rest is made faster than
-it plays. Pocket streamed its first sound in about 60 ms; this costs about 0.7 s per reply.
+Pocket TTS (Kyutai, about 200 MB, CC-BY-4.0), English, on this machine. It makes 80 ms of sound at a
+time, and our loop passes each piece on as it is made. A voice is one short clip it imitates; Monad's
+comes from the VCTK dataset (CC-BY-4.0), speaker 286, the clearest of 17 measured, with half the breath of the one before; never a real person's without their consent.
+Text goes to the mouth sentence by sentence; half a sentence would be said as if it ended there.
 
-It says only words in its lexicon and skips the rest ("753", "BC"), so numbers, years, money,
-percents, ordinals and short capitals it doesn't know become words first.
+Every sentence is spoken as the one after a fixed opening line that nobody hears, with the variety at
+0.3 (its authors' own setting since September). Measured on 17 sentences, eight times each:
+
+| | Each sentence from the clip alone, 0.7 | After the opening, 0.3 |
+|---|---|---|
+| Cut off while still sounding | 72 of 136 | 0 of 128 |
+| Words Parakeet heard wrong | 12.3% | 1.7% |
+| How far the pitch wanders | 20.9 Hz | 8.8 Hz |
+| First sound | 25 ms | 52 ms |
 
 ### 4.4 Sound runs in its own process
 

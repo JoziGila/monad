@@ -460,6 +460,8 @@ input.addEventListener("input", () => {
 input.addEventListener("blur", () => { if (state === "idle") orb.dataset.state = "idle"; });
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); speak(); }
+  // what they type is the box's: a page's own keys (a game's space, WASD, arrows) never take it
+  if (e.key !== "Escape" && !e.altKey && !e.metaKey && !e.ctrlKey) e.stopPropagation();
 });
 
 function speak() {

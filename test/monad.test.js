@@ -446,3 +446,20 @@ test("--extension is a path from where they typed it, not from inside the world"
     assert.ok(existsSync(join(at, "loaded")));
   } finally { child.kill(); }
 });
+
+test("typing in the box reaches the box, even when the page has keys of its own", { skip: !chromium && "Playwright is not installed" }, async () => {
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-keys-"));
+  const f = await fauxRuntime();
+  const dir = mkdtempSync(join(tmpdir(), "monad-keys-world-"));
+  const app = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
+  writeFileSync(app.world.path("ui", "game.html"), `<main><p>game</p><script>onkeydown = (e) => { if (e.key === " " || e.key === "d") e.preventDefault(); };</script></main>`);
+  await app.screen.present({ file: "game.html" });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(app.url);
+    await page.click("#input");
+    await page.keyboard.type("remove the screen");
+    assert.equal(await page.inputValue("#input"), "remove the screen");
+  } finally { await browser.close(); await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+});

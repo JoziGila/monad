@@ -32,7 +32,7 @@ const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq uni
 
 export async function createAgent({
   world, screen, src, model: modelSpec, thinking, modelRuntime, extensions, crash,
-  onState, onNotice, onThought, onNeedsAuth, onSpeech = () => {}, listening = () => false,
+  onState, onNotice, onThought, onNeedsAuth, onSpeech = () => {}, listening = () => false, onNews = null,
 }) {
   const prompt = () => read(join(src, "prompt.md"));
   let mcpTrouble = "";
@@ -200,12 +200,13 @@ export async function createAgent({
         promptSnippet: "Speak aloud, while they talk with you by voice",
         parameters: Type.Object({
           text: Type.String({ description: "Plain speech: the answer first, one or two short sentences. Empty when they are mid-sentence or ask you to wait: you wait, silent. If you were stopped by a filler (uh, mm), noise or a nod, don't use empty: use earlier \"back\"." }),
-          earlier: Type.Optional(Type.Union([Type.Literal("back")], { description: "back, with no text: they only nodded or asked you to continue, so what you were saying plays on from where it stopped." })),
+          earlier: Type.Optional(Type.Union([Type.Literal("back"), Type.Literal("let_go")], { description: "What you were saying when a sound stopped you. back with no text: it was only a nod or noise, so it plays on from where it stopped. back with text: you go back to it in your own words (\"Anyway, …\"). let_go: they moved on, so you drop it." })),
         }),
         async execute(id, { text = "", earlier }) {
           if (!listening()) return said("They aren't talking with you aloud, so nothing was spoken. Use present.");
           const back = earlier === "back" && !text.trim();
-          if (!text.trim() && !back) { if (!me.warming) heard?.(false); return { ...said("Silent."), terminate: true }; }   // they aren't done: wait without a word
+          if (earlier) onSpeech({ id, settled: true });                     // the thread is back in its own words, or let go
+          if (!text.trim() && !back) { if (!me.warming) heard?.(false); return { ...said(earlier ? "Let go." : "Silent."), terminate: true }; }   // they aren't done: wait without a word
           onSpeech({ id, text, done: true, back });
           me.cycle.presented = true;
           heard?.(true);
@@ -462,12 +463,14 @@ export async function createAgent({
       jobs.delete(name);
       s.dispose();
       if (job.stopped) return;
-      const v = await voice?.catch(() => null), to = v && !v.closed ? v : main, ts = to.session ?? session;   // back to whoever is talking with them
+      const v = await voice?.catch(() => null), back = `(Back from "${name}"${writes ? `; they see ui/${screen.file} (v${screen.version})` : ""}: ${result.slice(0, 4000)})`;
+      if (v && !v.closed && onNews?.(back)) return;                      // the voice tells it at the next quiet moment, never over a reply
+      const to = v && !v.closed ? v : main, ts = to.session ?? session;   // back to whoever is talking with them
       to.cycle.trigger ||= `back: ${name}`;
       if (!ts.isStreaming) to.cycle.yields = true;
       if (to === main) onState("working");
       return run(ts.sendCustomMessage(
-        { customType: "monad_done", content: `(Back from "${name}"${writes ? `; they see ui/${screen.file} (v${screen.version})` : ""}: ${result.slice(0, 4000)})`, display: true },
+        { customType: "monad_done", content: back, display: true },
         { deliverAs: "steer", triggerTurn: true },
       ));
     });

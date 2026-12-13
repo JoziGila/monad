@@ -85,7 +85,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime, crash,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
-    listening: () => !!voice, onSpeech: (e) => voice?.talk.speech(e),
+    listening: () => !!voice, onSpeech: (e) => voice?.talk.speech(e), onNews: (text) => !!voice?.talk.news(text),
   });
   connect = createConnect({
     runtime: agent.models,

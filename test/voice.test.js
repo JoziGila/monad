@@ -30,6 +30,7 @@ function talk(answer, { work = null, clock = Date.now } = {}) {
     for await (const piece of answer(words)) {
       any = true;
       if (piece === "[go on]") { t.talk.speech({ id, back: true, done: true }); return true; }
+      if (piece === "[settle]") { t.talk.speech({ id, settled: true }); continue; }
       t.talk.speech({ id, text: text += piece });
     }
     if (any) t.talk.speech({ id, text, done: true });
@@ -150,6 +151,60 @@ test("what was cut off is told once, with the first words after it", async () =>
   assert.deepEqual(t.timeline.story.map((e) => e.who), ["them", "monad", "them", "them"], "with what was heard, in order");
 });
 
+/** Talks about Roosevelt; a sound cuts it after the first sentence and `cutIn` is asked. */
+async function cutRoosevelt(answer, cutIn) {
+  const t = talk(answer);
+  t.heard = 1000;
+  t.say("Tell me about Roosevelt");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "floor" } });
+  t.say(cutIn);
+  return t;
+}
+
+test("thread: after a side question it is answered, then the voice goes back on its own, once", async () => {
+  const t = await cutRoosevelt(async function* (words) {
+    if (/what year/.test(words)) yield "2026. ";
+    else if (/thread is waiting/.test(words)) { yield "[settle]"; yield "Anyway, he broke up the trusts. "; }
+    else yield "He was the 26th president. He broke up the trusts. ";
+  }, "wait, what year is it?");
+  await until("the side answer", () => t.spoken.includes("2026."));
+  t.over();
+  await until("going back", () => t.spoken.includes("Anyway, he broke up the trusts."), 4000);
+  assert.match(t.told.at(-1), /Your thread is still open\. Not said yet: "He broke up the trusts\."[\s\S]*thread is waiting/);
+  t.over(); await pause(1500);
+  assert.equal(t.told.filter((w) => /thread is waiting/.test(w)).length, 1, "settled: never asked again");
+  t.talk.close();
+  assert.equal(t.timeline.thread, null);
+});
+
+test('thread: "never mind" lets it go, and it never comes back', async () => {
+  const t = await cutRoosevelt(async function* (words) {
+    if (/never mind/.test(words)) { yield "[settle]"; yield "Sure, a budget. "; }
+    else yield "He was the 26th president. He broke up the trusts. ";
+  }, "never mind, build me a budget");
+  await until("the answer", () => t.spoken.includes("Sure, a budget."));
+  t.over(); await pause(1500);
+  assert.ok(!t.told.some((w) => /thread is waiting/.test(w)), "no cue for a thread let go");
+  t.talk.close();
+});
+
+test("thread: news never plays over a reply; it comes in the next quiet, before the thread", async () => {
+  const t = await cutRoosevelt(async function* (words) {
+    if (/what year/.test(words)) yield "2026. ";
+    else if (/Back from/.test(words)) yield "The timeline is on your screen. ";
+    else yield "He was the 26th president. He broke up the trusts. ";
+  }, "wait, what year is it?");
+  await until("the side answer", () => t.spoken.includes("2026."));
+  t.talk.news('(Back from "timeline": done)');
+  await pause(400);
+  assert.equal(t.told.length, 2, "not while the answer plays");
+  t.over();
+  await until("the news", () => t.spoken.includes("The timeline is on your screen."), 4000);
+  assert.match(t.told[2], /^\(Back from "timeline": done\)\n\(Your thread is still open/, "the news first, then the thread");
+  t.talk.close();
+});
+
 test("a page that reports late doesn't end the answer that came after", async () => {
   const t = talk(async function* (words) { yield /price/.test(words) ? "Ten euros. " : "First, the plan. Then spring. "; });
   t.say("Tell me");
@@ -239,6 +294,19 @@ test("a conversation's numbers come from its log alone", () => {
   assert.deepEqual([s.stop.n, s.stop.p50], [3, 300]);
   assert.deepEqual([s.pauses, s.silence.n, s.voice.n, s.replaced], [3, 1, 1, 1]);
   assert.match(report(s), /first word +p50 2\.0 s/);
+});
+
+test("progress: first after 6 s, then every 12 s, three at most per piece of work", async () => {
+  let now = 1_000_000;
+  const work = { name: "timeline", steps: [] };
+  const t = talk(async function* () { yield "Getting there. "; }, { work, clock: () => now });
+  await until("live", () => t.sent.some((m) => m.state === "live"));
+  const updates = () => t.told.filter((w) => /Still at work/.test(w)).length;
+  for (const [wait, want] of [[5_000, 0], [2_000, 1], [11_000, 1], [2_000, 2], [13_000, 3], [13_000, 3]]) {
+    now += wait; await pause(260); t.over();
+    assert.equal(updates(), want, `after ${wait} ms more`);
+  }
+  t.talk.close();
 });
 
 test("Monad's steps become a few true words; housekeeping and secrets stay out", () => {

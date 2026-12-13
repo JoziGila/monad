@@ -24,11 +24,10 @@ export async function createAgent({
   let mcpTrouble = "";
 
   const now = () => {
-    const { width, height, scheme } = screen.viewport;
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const lines = [
-      `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}) on a ${width}×${height} px stage, a ${sizeClass(screen.viewport)}, in ${scheme} mode.`,
+      `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}).`,
     ];
     if (crash) {
       lines.push(`Note: promoted version ${crash.sha} crashed (code ${crash.code ?? crash.signal}) and rolled back to ${crash.back}.`);
@@ -143,8 +142,7 @@ export async function createAgent({
           setWake({ at: Date.now() + params.wake_in_minutes * 60_000, why: String(params.why || "").slice(0, 300) });
         }
 
-        const { width, height, scheme } = screen.viewport;
-        const seen = `ui/${target} (v${v}) on a ${sizeClass(screen.viewport)} (${width}×${height} stage, ${scheme})`;
+        const seen = `ui/${target} (v${v})`;
         const lines = [report.unseen
           ? `${seen} is up, but Monad isn't open right now; they'll see it when they come back.`
           : cut.length

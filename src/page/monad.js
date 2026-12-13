@@ -391,7 +391,6 @@ addEventListener("error", (e) => { problems.push(`error: ${e.message} (${(e.file
 addEventListener("unhandledrejection", (e) => { problems.push(`error: ${e.reason?.message || e.reason}`); });
 
 let resizeTimer;
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => reporter.report());
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => reporter.report(), 250);

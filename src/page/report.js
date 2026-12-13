@@ -8,7 +8,6 @@ function viewportOf(stage) {
     width: Math.round(r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
     height: Math.round(r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)),
     window: [innerWidth, innerHeight],
-    scheme: document.documentElement.classList.contains("dark") ? "dark" : "light",
   };
 }
 

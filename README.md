@@ -68,15 +68,17 @@ something.
 
 ## Why a screen
 
-- **One answer that grows.** A follow-up or a correction changes the screen
-  you already have, and everything you asked before stays in force.
+- **One surface it keeps.** Not a new answer per message: your work and
+  anything still running stay on screen, each request shifts it, and
+  everything you asked before stays in force.
 - **It never shows you a broken screen.** Each one is laid out unseen at your
   window size first. If anything would be cut off, you never see it; the agent
   hears what to fix.
 - **It sees what you see.** After every screen it gets a picture drawn by your
   own page, at your size, in your theme.
-- **Everything is a control.** Buttons, chips and sliders reach the agent.
-  Pages update from live data on their own, with no new turn.
+- **The screen works on its own.** Sorting, sliders, details, countdowns
+  and live data happen in the page at once; a tap reaches the agent only
+  when it needs new data or judgment.
 - **Nothing is lost.** Every screen is a commit. `Alt ←` and `Alt →` scrub
   back through all of them.
 - **It reaches the world.** Web search, page reading and a real browser. MCP
@@ -115,6 +117,8 @@ monad/
   world/           the agent's world, its own git repo
     ui/            pages, data and components
     bin/           scripts the agent writes
+    mind/          what the agent has learned, as markdown pages
+    files/         the person's things: what they hand over, what it makes to keep
 ~/.monad/keys/     logins and secrets, outside the clone
 ```
 

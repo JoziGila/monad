@@ -27,7 +27,7 @@ export function createScreen(world) {
   const last = world.screens().at(-1);
   let v = last?.v ?? 1, file = last?.file ?? "home.html";
   let html = (last && world.fileAt(last.commit, file)) || readUi(file);
-  let viewport = { width: 1280, height: 640, window: [1440, 900], scheme: "dark" };
+  let viewport = { width: 1280, height: 640, window: [1440, 900] };
   let waiting = null;                 // the present awaiting its render report: { v, resolve }
   let lastReport = { v: 0, problems: [] };
   let overlay = null;

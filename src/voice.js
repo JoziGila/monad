@@ -7,6 +7,7 @@
 import { appendFileSync } from "node:fs";
 
 const QUIET = 1000;              // ms without a sound from anyone before it may go on
+const STILL = 12_000;            // ms of quiet, while work goes on, before Monad says how it is going
 const UNFINISHED = 4000;         // ms of silence after an unfinished sentence before Monad hears of it
 const ALONE = 3 * 60_000;        // ms nobody speaks, with nothing at work, before it ends
 const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
@@ -21,6 +22,36 @@ export const plain = (html = "", most = 1200) => {
   const t = html.replace(/<(script|style|template|svg)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
   return t.length > most ? `${t.slice(0, most)}…` : t;
 };
+
+/**
+ * One of Monad's steps, as a few words the voice can say while it waits: a web search names its
+ * query, a page read its site, a present what it fills. Housekeeping (reading its own skills, small
+ * commands) says nothing. Only the query and host names leave a command, never the rest of it.
+ */
+export function stepNote(tool, args = {}) {
+  const name = String(tool || "").replace(/^[a-z]+__/, "");
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+  const clip = (t) => String(t).replace(/\s+/g, " ").trim().slice(0, 80);
+  if (name === "bash") {
+    const cmd = String(args.command || "");
+    const search = cmd.match(/(?:^|[\s;&|(])(?:bin\/)?web\s+search\s+(?:"([^"]+)"|'([^']+)'|([^|;&\n-][^|;&\n]*?))(?:\s+-n\s+\d+)?\s*(?:$|[|;&\n)])/);
+    if (search) return `Searching the web for "${clip(search[1] || search[2] || search[3])}"`;
+    const urls = [...cmd.matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => host(m[0])).filter(Boolean);
+    const sites = [...new Set(urls)].slice(0, 3);
+    if (/(?:^|[\s;&|(])(?:bin\/)?web\s+(?:read|open)\b/.test(cmd) && sites.length) return `Reading ${sites.join(", ")}`;
+    if (/\bcurl\b/.test(cmd) && sites.length) return `Fetching data from ${sites.join(", ")}`;
+    return "";
+  }
+  if (name === "present") return args.at ? `Filling in the ${clip(String(args.at).replace(/^#/, "").replace(/[-_]/g, " "))} on the screen` : "Putting it on the screen";
+  if (name === "write" || name === "edit") {
+    const path = String(args.path || "");
+    if (/(^|\/)ui\/.+\.html$/.test(path)) return "Drafting the screen";
+    if (/(^|\/)ui\/.+\.json$/.test(path)) return "Updating the numbers on the screen";
+    return "";
+  }
+  if (name === "read" || name === "ls" || name === "grep" || name === "find") return "";
+  return name ? `Using ${clip(name.replace(/[-_]/g, " "))}` : "";
+}
 
 /** What can be spoken of the text so far, and the rest. Whole sentences: the mouth says half of one as if it ended there. */
 export function speakable(text) {
@@ -57,7 +88,8 @@ export function quietBefore(pcm, at) {
 
 /**
  * One conversation, from the mic opening to its end.
- *   mind      the one Monad: { hear(words) -> Promise<said anything>, jobs: names at work }
+ *   mind      the one Monad: { hear(words) -> Promise<said anything>, jobs: names at work,
+ *             progress(): [{ name, steps: [{ tool, args }] }] taken since it was last asked }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
  *   log(entry), names(), ended(reason)
  * Monad's speech arrives through speech({ id, text, done, goOn }), its text so far each time.
@@ -223,6 +255,11 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (held && !unfinished) return void resume();
     if (unfinished && t - unfinished > UNFINISHED) { unfinished = 0; news.push("(They went quiet after an unfinished sentence.)"); }
     if (news.length) return void turn();
+    if (mind.jobs.length && t - lastSound > STILL) {
+      lastSound = t;
+      const going = mind.progress().map(({ name, steps }) => [name, [...new Set(steps.map((s) => stepNote(s.tool, s.args)).filter(Boolean))].slice(-3)]).filter(([, notes]) => notes.length);
+      if (going.length) return void turn(`(Still at work: ${going.map(([name, notes]) => `"${name}": ${notes.join("; ")}`).join(" · ")}. Tell them in a few words how it is going.)`);
+    }
     if (!mind.jobs.length && t - lastWords > ALONE) finish("Voice closed after three quiet minutes.");
   }, 200);
   tick.unref?.();

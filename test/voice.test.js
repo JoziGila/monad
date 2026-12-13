@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { converse, heardOf, plain, speakable } from "../src/voice.js";
+import { converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
 import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
 import { trusted } from "../src/server.js";
 import { startMonad } from "../src/monad.js";
@@ -19,10 +19,10 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
 
 /** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time ("[go on]" goes on). */
-function talk(answer) {
+function talk(answer, { work = null, clock = Date.now } = {}) {
   const t = { told: [], spoken: [], sent: [], log: [], dropped: [] };
   let n = 0;
-  const mind = { jobs: [], async hear(words) {
+  const mind = { get jobs() { return work ? [work.name] : []; }, progress: () => (work ? [{ name: work.name, steps: work.steps.splice(0) }] : []), async hear(words) {
     t.told.push(words);
     const id = `say${++n}`;
     let text = "", any = false;
@@ -38,7 +38,7 @@ function talk(answer) {
     hear: (pcm, speaking) => { t.speaking = speaking; },
     say: (reply, part, text) => { t.spoken.push(text); on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) }); on({ reply, part, ms: 1000 }); },
     drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
-  t.talk = converse({ mind, openSound, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
+  t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
     send: (m) => { t.sent.push(m); if (m.drop) setTimeout(() => t.talk.played(m.drop, t.heard ?? 500)); } });
   t.say = (text) => t.on({ ear: { type: "words", text, took: { pause: 320, words: 200 } } });
   t.sounded = () => t.sent.filter(Buffer.isBuffer).length;
@@ -162,6 +162,27 @@ test("a nod leaves it talking", async () => {
   t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });
   assert.deepEqual(t.dropped, []);
   t.talk.close();
+});
+
+test("while work goes on, a quiet stretch brings word of how it is going, never secrets", async () => {
+  let now = Date.now();
+  const work = { name: "Tirana weather", steps: [{ tool: "bash", args: { command: 'curl -s -H "Authorization: Bearer sk-secret" https://api.open-meteo.com/v1/forecast' } }] };
+  const t = talk(async function* () { yield "Fetching it now. "; }, { work, clock: () => now });
+  await pause(50);
+  now += 13_000;
+  await until("an update", () => t.told[0]);
+  assert.match(t.told[0], /Still at work: "Tirana weather": Fetching data from api\.open-meteo\.com/);
+  assert.doesNotMatch(t.told[0], /sk-secret/);
+  now += 13_000; await pause(300);
+  assert.equal(t.told.length, 1, "nothing new done, nothing to tell");
+  t.talk.close();
+});
+
+test("Monad's steps become a few true words; housekeeping and secrets stay out", () => {
+  assert.equal(stepNote("bash", { command: 'web search "rainfall Tirana 2026" -n 5' }), 'Searching the web for "rainfall Tirana 2026"');
+  assert.equal(stepNote("bash", { command: "bin/web read https://www.meteoblue.com/x https://en.wikipedia.org/wiki/Tirana --max 4000" }), "Reading meteoblue.com, en.wikipedia.org");
+  assert.equal(stepNote("bash", { command: "ls -la screen/" }), "");
+  assert.equal(stepNote("present", { html: "<main/>" }), "Putting it on the screen");
 });
 
 test("what was heard, to the word; what can be spoken; a screen as words", () => {

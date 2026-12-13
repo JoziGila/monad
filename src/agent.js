@@ -213,13 +213,7 @@ export async function createAgent({
           task: Type.String({ description: "What to do, in a line or two." }),
           screen: Type.Optional(Type.Boolean({ description: "It builds or changes the screen." })),
         }),
-        async execute(_id, { name, task, screen: writes = false }) {
-          if (jobs.has(name)) return said(`"${name}" is already at work.`);
-          if (writes && writer()) return said(`Not started: "${writer()}" is changing the screen. Ask them: replace it (stop it, then do this), or after it?`);
-          if (!writes && [...jobs.values()].filter((j) => !j.screen).length >= READERS) return said(`${READERS} lookups are running already.`);
-          await fork(name, task, writes);
-          return { ...said(`Started "${name}". It isn't done until you hear it is.`), terminate: true };
-        },
+        execute: (id, args) => begin(id, args),
       });
 
       pi.registerTool({
@@ -239,15 +233,20 @@ export async function createAgent({
 
     pi.on("message_update", (e) => {
       const ev = e.assistantMessageEvent;
+      // work starts the moment it is asked for, not after the words written beside it
+      if (ev?.type === "toolcall_end" && ev.toolCall.name === "do" && !copy) begin(ev.toolCall.id, ev.toolCall.arguments);
       if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;
       const call = ev.partial?.content?.[ev.contentIndex];
-      if (call?.type === "toolCall" && call.name === "say" && listening()) onSpeech({ id: call.id, text: String(call.arguments?.text ?? "") });
+      if (call?.type === "toolCall" && call.name === "say" && listening()) { me.cycle.spoke = true; onSpeech({ id: call.id, text: String(call.arguments?.text ?? "") }); }
       if (call?.type === "toolCall" && call.name === "present" && (copy ? me.screen : !writer())) {
         screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
       }
     });
 
     // each step as it starts, for the voice to say while it waits
+    // a copy's steps, for saying how its work is going
+    if (copy) pi.on("tool_execution_start", (e) => { if (!e.parentToolCallId) me.steps.push({ tool: e.toolName, args: e.args }); });
+
     pi.on("tool_execution_end", (e) => {
       if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId);
     });
@@ -388,6 +387,19 @@ export async function createAgent({
   }
   try { setWake(JSON.parse(readFileSync(wakeFile, "utf8"))); } catch {}
 
+  /** Start a copy once per call: as soon as its call is written, or else when it runs. */
+  const begun = new Map();
+  function begin(id, { name = "", task = "", screen: writes = false } = {}) {
+    if (!begun.has(id)) begun.set(id, (async () => {
+      if (jobs.has(name)) return said(`"${name}" is already at work.`);
+      if (writes && writer()) return said(`Not started: "${writer()}" is changing the screen. Ask them: replace it (stop it, then do this), or after it?`);
+      if (!writes && [...jobs.values()].filter((j) => !j.screen).length >= READERS) return said(`${READERS} lookups are running already.`);
+      await fork(name, task, writes);
+      return { ...said(`Started "${name}". It isn't done until you hear it is.`), terminate: true };
+    })());
+    return begun.get(id);
+  }
+
   /** A copy of the session as it was when they asked, working beside it; its last words come back. */
   async function fork(name, task, writes) {
     const file = session.sessionFile;
@@ -396,7 +408,7 @@ export async function createAgent({
     const last = leaf && manager.getEntry(leaf);
     if (last?.type === "message" && last.message.role === "assistant") leaf = last.parentId;   // before the call that forks it
     manager.createBranchedSession(leaf);
-    const job = { screen: writes, cycle: { ...freshCycle(), started: Date.now(), trigger: name } };
+    const job = { screen: writes, steps: [], cycle: { ...freshCycle(), started: Date.now(), trigger: name } };
     const { session: s } = await createAgentSession({
       cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: await loaderFor(job), tools: ["+present"],
       sessionManager: manager, sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile: file },
@@ -416,6 +428,7 @@ export async function createAgent({
       s.dispose();
       if (job.stopped) return;
       main.cycle.trigger ||= `back: ${name}`;
+      if (!session.isStreaming) main.cycle.yields = true;
       onState("working");
       return run(session.sendCustomMessage(
         { customType: "monad_done", content: `(Back from "${name}"${writes ? `; they see ui/${screen.file} (v${screen.version})` : ""}: ${result.slice(0, 4000)})`, display: true },
@@ -436,15 +449,20 @@ export async function createAgent({
     /** Keep the mind they chose for the next start. */
     remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
     /** Their words, said aloud: answered like typing; resolves true once something was said back. */
-    hear(text) {
+    async hear(text) {
       heard?.(false);
+      // a turn that only reports (a copy back, earlier words) and hasn't spoken yet gives way:
+      // the next one has the news and their words together, and answers them first
+      if (session.isStreaming && main.cycle.yields && !main.cycle.spoke) await session.abort();
       const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
-      main.cycle.aloud = true;             // silence is an answer too: no nudge to show something
+      main.cycle.aloud = main.cycle.yields = true;   // silence is an answer too: no nudge to show something
       this.say(`${text}\n\n(Said aloud.)`);
       return answered;
     },
     /** The copies at work, by name. */
     get jobs() { return [...jobs.keys()]; },
+    /** What each copy did since this was last asked. */
+    progress: () => [...jobs].map(([name, job]) => ({ name, steps: job.steps.splice(0) })),
     get model() {
       return session.model?.provider && session.model.provider !== "unknown"
         ? `${session.model.provider}/${session.model.id}`

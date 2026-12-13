@@ -73,7 +73,7 @@ export function clauses(text) {
 
 export async function createMouth(dir) {
   const tts = new sherpa.OfflineTts({
-    model: { kokoro: { model: join(dir, "model.int8.onnx"), voices: join(dir, "voices.bin"), tokens: join(dir, "tokens.txt"), lexicon: join(dir, "lexicon-us-en.txt"), lang: "en-us" }, numThreads: 4 },
+    model: { kokoro: { model: join(dir, "model.int8.onnx"), voices: join(dir, "voices.bin"), tokens: join(dir, "tokens.txt"), lexicon: join(dir, "lexicon-us-en.txt") }, numThreads: 4 },
   });
   const lexicon = new Set(readFileSync(join(dir, "lexicon-us-en.txt"), "utf8").split("\n").map((l) => l.slice(0, l.indexOf(" "))));
   await tts.generateAsync({ text: "Ready.", sid: MICHAEL, speed: 1 });          // the first words are the slow ones

@@ -1,5 +1,6 @@
-// <m-timer seconds="300" label="Tea"></m-timer> or <m-timer until="2026-12-10T21:00:00Z">
-// Counts down by itself with a ring. With data-action, it taps itself when it reaches zero.
+// <m-timer id="tea" seconds="300" label="Tea"></m-timer>, or until="2026-12-10T21:00:00Z" (ISO).
+// Counts down by itself with a ring; keep the same id and value so a redraw doesn't restart it.
+// With data-action, it taps itself when it reaches zero. Size with style="--size: 8rem".
 customElements.define("m-timer", class extends HTMLElement {
   static observedAttributes = ["seconds", "until", "label"];
   connectedCallback() {

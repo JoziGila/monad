@@ -1,6 +1,11 @@
 // <m-chart type="line">[{"label":"Mon","value":12}, ...]</m-chart>
-// A quiet chart with labels on the data. JSON inside the tag, or set `el.value` from a script.
-// Types: line (default), area, bar, spark. Hover shows values locally; it never wakes the agent.
+// A quiet chart with labels on the data. JSON inside the tag, or set `el.value` from a script:
+// an array of numbers, of {label, value}, or {labels, series: [{name, values}]}, whose first series
+// is the story, drawn strongest. New data tweens lines and bars to their new values.
+// type: line (default), area, bar, spark (a tiny inline trend). format: percent, currency:EUR,
+// compact, fixed:1, int. highlight: the bar label or index that gets the accent.
+// It fills its box: give it a height (style="height: 12rem") or put it in a .fill container.
+// Hover shows values locally; it never wakes the agent.
 
 const NS = "http://www.w3.org/2000/svg";
 const format = (n, spec = "") => {

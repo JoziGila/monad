@@ -1,8 +1,3 @@
----
-name: shadcn-html
-description: "Reference for rarely used shadcn/Basecoat markup (item, alert, dialog, empty, tooltip). Skip it for plain cards, buttons, tables and text."
----
-
 # shadcn/ui in plain HTML (Basecoat)
 
 The page loads Basecoat (MIT, basecoatui.com), shadcn/ui's design system as CSS classes, and

@@ -2,11 +2,11 @@
 // Text is private thought; `present` is speech. Context is pi's own: the conversation only
 // grows, and pi compacts its older part into a summary near the limit.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, getAgentDir,
-  formatSkillsForPrompt, loadSkillsFromDir, createMcpExtension, createCodemodeExtension,
+  createMcpExtension, createCodemodeExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { fillById, resolveScreenFile, sizeClass } from "./screen.js";
@@ -69,10 +69,10 @@ export async function createAgent({
       if (thinking && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
       const sections = e.systemPromptOptions.sections;
       if (bridged()) {
-        sections.world = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
+        sections.bridge = `Your tools reach you through Claude Code, under its prefix: wherever this says present, call ${PREFIX}present (and ${PREFIX}read, ${PREFIX}bash, ${PREFIX}edit, ${PREFIX}write).`;
       }
-      // the pieces in world/ui/ are skills; pi appends a section patch only when they change
-      sections.skills = formatSkillsForPrompt(loadSkillsFromDir({ dir: world.path("ui"), source: "world" }).skills, "read").trim();
+      // pi sends this once and patches it only when a file comes or goes, so the cache holds
+      sections.world = world.tree().join("\n");
       return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
@@ -260,13 +260,6 @@ export async function createAgent({
     const model = runtime.getModel(provider, rest.join("/"));
     if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
     await session.setModel(model);
-  }
-
-  // link pi's full transcript into world/log/session.jsonl
-  const sessionFile = session.sessionManager.getSessionFile();
-  if (sessionFile) {
-    const link = world.path("log", "session.jsonl");
-    try { rmSync(link, { force: true }); symlinkSync(sessionFile, link); } catch {}
   }
 
   session.subscribe((e) => {

@@ -117,7 +117,7 @@ monad/
   world/           the agent's world, its own git repo
     ui/            pages, data and components
     bin/           scripts the agent writes
-    mind/          what the agent has learned, as markdown pages
+    mind/          what the agent knows and how things are done, as markdown pages
     files/         the person's things: what they hand over, what it makes to keep
 ~/.monad/keys/     logins and secrets, outside the clone
 ```

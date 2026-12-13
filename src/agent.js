@@ -27,7 +27,8 @@ const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch
 const MAX_WAKE = 24 * 60;  // minutes
 const READERS = 3;         // copies that only look things up, at once
 const WARM = 4 * 60_000;   // ms: the prompt cache lasts 5 minutes from its last use
-const QUICK = "claude-sonnet-5-5";   // the voice, on a Claude plan: it must answer at once
+const QUICK = "claude-sonnet-5-5";
+const VOICE_TOOLS = ["read", "present", "say", "do", "stop"];   // the voice, on a Claude plan: it must answer at once
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
 export async function createAgent({
@@ -489,6 +490,7 @@ export async function createAgent({
     await s.bindExtensions({});
     await s.setModel((bridged() && models.getModel(BRIDGE_PROVIDER, QUICK)) || session.model);
     s.setThinkingLevel("off");
+    s.setActiveToolsByName(VOICE_TOOLS);              // it talks and hands off: a shell or an edit is a round trip they wait through
     me.session = s;
     const lately = recent(session.messages);
     me.lately = lately ? `(The conversation lately, for reference; do knows all of it:\n${lately})\n\n` : "";

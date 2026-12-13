@@ -1,0 +1,261 @@
+// Voice: Monad's ears and mouth. The one Monad (agent.js) hears their words like typing and
+// answers with its say tool; this carries sound and time: when to listen, when to fall silent, and
+// how to go on from where it was cut off. It decides nothing about what to say.
+//
+// Trust: words are the person's, and go to Monad as theirs. Nothing here runs a model or a tool.
+
+import { appendFileSync } from "node:fs";
+
+const QUIET = 1000;              // ms without a sound from anyone before it may go on
+const UNFINISHED = 4000;         // ms of silence after an unfinished sentence before Monad hears of it
+const ALONE = 3 * 60_000;        // ms nobody speaks, with nothing at work, before it ends
+const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
+
+/** What was said aloud, with its timings, one JSON line each. What was typed or built is in pi's own transcript. */
+export function journal(file) {
+  return { log: (entry) => appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`) };
+}
+
+/** A screen as words: what a person would read, without markup. */
+export const plain = (html = "", most = 1200) => {
+  const t = html.replace(/<(script|style|template|svg)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+  return t.length > most ? `${t.slice(0, most)}…` : t;
+};
+
+/** What can be spoken of the text so far, and the rest. Whole sentences: the mouth says half of one as if it ended there. */
+export function speakable(text) {
+  const end = /^[\s\S]*?[.!?…]["')]?(?=\s)/, out = [];
+  for (let m; (m = end.exec(text)); ) { out.push(m[0].trim()); text = text.slice(m[0].length); }
+  return [out.filter(Boolean), text];
+}
+
+/** The words that came out of the speakers in `ms`, from parts of known length: right to a word or two. */
+export function heardOf(parts, ms) {
+  const out = [];
+  for (const p of parts) {
+    if (ms <= 0) break;
+    if (p.ms === undefined || ms < p.ms - 60) {
+      const long = p.ms ?? p.text.length * 65;
+      out.push(p.text.slice(0, Math.round(p.text.length * Math.min(1, ms / long))).replace(/\s*\S*$/, ""));
+      return { text: out.join(" ").trim(), all: false };
+    }
+    out.push(p.text); ms -= p.ms;
+  }
+  return { text: out.join(" ").trim(), all: out.length === parts.length };
+}
+
+/** Where the last pause before sample `at` is: the quietest 20 ms of the second and a half before it. */
+export function quietBefore(pcm, at) {
+  let best = 0, least = Infinity;
+  for (let i = Math.max(0, Math.floor(at) - 36_000); i + 480 <= Math.min(at, pcm.length); i += 240) {
+    let sum = 0;
+    for (let j = i; j < i + 480; j++) sum += pcm[j] * pcm[j];
+    if (sum <= least) { least = sum; best = i; }
+  }
+  return best;
+}
+
+/**
+ * One conversation, from the mic opening to its end.
+ *   mind      the one Monad: { hear(words) -> Promise<said anything>, jobs: names at work }
+ *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
+ *   log(entry), names(), ended(reason)
+ * Monad's speech arrives through speech({ id, text, done, goOn }), its text so far each time.
+ */
+export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
+  let reply = null, count = 0, over = false, live = false, asking = null;
+  let making = false, lastSound = clock(), lastWords = clock(), held = null, unfinished = 0;
+  const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
+
+  /** What the page shows of it: waiting on an answer, and the work going on. */
+  let shown = "";
+  function status() {
+    const m = { type: "voice", doing: mind.jobs, thinking: !!asking };
+    if (JSON.stringify(m) !== shown) { shown = JSON.stringify(m); send(m); }
+  }
+
+  const sound = openSound({ names: names(), on: fromSound });
+
+  /** They spoke over it: fall silent at once, and keep what wasn't heard, so it can go on from there. */
+  function hold() {
+    const r = reply;
+    if (!r) return;
+    reply = null;
+    sound.drop(r.id);
+    if (!r.sounded) { if (!r.done) muted.add(r.say); return; }
+    send({ type: "voice", drop: r.id });
+    held = r; r.at = clock();
+    r.heard = new Promise((done) => { r.report = done; setTimeout(() => done(0), 250); }).then((ms) => { r.report = null; r.from += ms; close(r); return r.from; });
+  }
+
+  /** Nobody took the floor after all: go on from the last pause before it stopped. */
+  async function resume() {
+    const r = held;
+    const ms = await r?.heard;
+    if (!r || held !== r || reply || over) return;
+    held = null; reply = r;
+    r.id = ++count; r.made = 0; r.saying = undefined;
+    let before = 0, k = 0;
+    while (k < r.parts.length && r.parts[k].ms !== undefined && before + r.parts[k].ms <= ms) before += r.parts[k++].ms;
+    r.from = before;
+    r.made = k;
+    for (let i = k; i < r.parts.length; i++) {
+      const p = r.parts[i];
+      if (p.ms === undefined) { p.pcm = []; sound.say(r.id, i, p.text); continue; }     // it was stopped while being made
+      const all = Int16Array.from(p.pcm.flatMap((x) => [...x])), at = i === k ? quietBefore(all, (ms - before) * 24) : 0;
+      if (i === k) r.from += at / 24;
+      play(r, i, all.subarray(at)); r.made++;
+    }
+    settle(r);
+  }
+
+  /** The story keeps what was heard of a reply. True when that was all of it. */
+  function close(r) {
+    const { text, all } = heardOf(r.parts, r.from), fresh = text.slice(r.logged).trim();
+    if (fresh) log({ type: "spoken", who: "monad", text: fresh, cut: all ? undefined : true });
+    r.logged = Math.max(r.logged, text.length);
+    return all && r.done;
+  }
+
+  /** Their words, or news, go to Monad, with how much of a cut-off answer they heard. */
+  async function turn(words = "", took) {
+    hold();
+    const lead = [];
+    const ask = asking = { took, asked: clock() };
+    await held?.heard;
+    if (asking !== ask) return;
+    if (held) {
+      const all = held.parts.map((p) => p.text).join(" "), heard = all.slice(0, held.logged), rest = all.slice(held.logged).trim();
+      if (held.done && !rest) held = null;
+      else lead.push(`(They spoke over you. They heard: "${heard || "nothing"}". ${held.done ? `Not said yet: "${rest}". If they only nod along or want you to go on, say with go_on, and the rest is spoken as it was. Otherwise answer them` : "If they only nod along, say the rest. Otherwise answer them"}; come back to the rest only if it still matters.)`);
+      if (held && !held.done) { muted.add(held.say); held = null; }
+    }
+    lead.push(...news.splice(0));
+    status();
+    const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => setTimeout(r, ANSWER, false))]);
+    if (asking === ask) asking = null;
+    if (!answered && took && !over) unfinished = clock();
+    status();
+  }
+
+  /** Monad is speaking: its words so far, spoken a whole sentence at a time. */
+  function speech({ id, text = "", done = false, goOn = false }) {
+    if (over || muted.has(id)) return;
+    if (goOn) {
+      asking = null;
+      if (held) return void resume();
+      return void news.push("(Nothing is left over to go on with. Answer them in words.)");
+    }
+    let r = reply;
+    if (r?.say !== id) {
+      if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
+      else {
+        hold();
+        r = reply = { id: ++count, say: id, parts: [], made: 0, done: false, sounded: false, asked: asking?.asked ?? clock(), took: asking?.took, from: 0, logged: 0, text: "", seen: 0 };
+      }
+      asking = null;
+      status();
+    }
+    const speak = (part) => { if (!part) return; r.parts.push({ text: part, pcm: [] }); r.clause ??= clock(); if (reply === r) sound.say(r.id, r.parts.length - 1, part); };
+    r.text += text.slice(r.seen); r.seen = Math.max(r.seen, text.length);
+    const [ready, rest] = speakable(r.text);
+    ready.forEach(speak); r.text = rest;
+    if (!done) return;
+    speak(r.text.trim()); r.text = "";
+    r.done = true;
+    if (r.parts.length && held && held !== r) held = null;
+    settle(r);
+  }
+
+  /** All of a reply is made: the page says when it has been heard. */
+  function settle(r) {
+    if (reply !== r || !r.done || r.made < r.parts.length) return;
+    if (r.parts.length) send({ type: "voice", end: r.id }); else reply = null;
+  }
+
+  function play(r, part, pcm) {
+    if (r.saying !== part) { r.saying = part; send({ type: "voice", says: r.parts[part].text, reply: r.id }); }
+    const head = Buffer.alloc(4); head.writeUInt32LE(r.id);
+    send(Buffer.concat([head, Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)]));
+  }
+
+  function fromSound(m) {
+    if (over) return;
+    if (m.ready) { live = true; send({ type: "voice", state: "live" }); }
+    else if (m.failed || m.gone) finish(`Voice stopped: ${m.failed || "its sound process ended"}`);
+    else if (m.pcm) {
+      if (m.reply !== reply?.id) return;
+      const r = reply;
+      if (!r.sounded) {
+        held = null;                                       // this is the answer now
+        r.sounded = true;
+        if (r.took) log({ type: "spoke", ...r.took, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
+      }
+      r.parts[m.part].pcm.push(m.pcm);
+      play(r, m.part, m.pcm);
+    } else if (m.ms !== undefined) {
+      if (m.reply !== reply?.id) return;
+      reply.parts[m.part].ms = m.ms; reply.made++;
+      settle(reply);
+    } else if (m.ear) hear(m.ear);
+  }
+
+  function hear(ear) {
+    lastSound = clock();
+    if (ear.type === "sound") { making = true; return; }
+    if (ear.type === "floor") return hold();
+    making = false;
+    if (ear.type !== "words") { if (!unfinished) resume(); return; }
+    lastWords = clock(); unfinished = 0;
+    log({ type: "spoken", who: "them", text: ear.text });
+    send({ type: "voice", words: ear.text });
+    turn(ear.text, ear.took);
+  }
+
+  // going on, and news, wait for a quiet moment
+  const tick = setInterval(() => {
+    if (over || !live) return;
+    status();
+    const t = clock();
+    if (making && t - lastSound > 35_000) making = false;                       // ears that never finished
+    if (making || reply || asking || t - lastSound < QUIET) return;
+    if (held && !unfinished) return void resume();
+    if (unfinished && t - unfinished > UNFINISHED) { unfinished = 0; news.push("(They went quiet after an unfinished sentence.)"); }
+    if (news.length) return void turn();
+    if (!mind.jobs.length && t - lastWords > ALONE) finish("Voice closed after three quiet minutes.");
+  }, 200);
+  tick.unref?.();
+
+  function finish(reason) {
+    if (over) return;
+    over = true;
+    clearInterval(tick);
+    if (reply?.sounded) close(reply);
+    sound.close();
+    send({ type: "voice", state: "off", reason });
+    ended(reason);
+  }
+
+  return {
+    /** 40 ms of their microphone, 16-bit 16 kHz. */
+    mic(pcm) {
+      if (!live || pcm.length !== 1280) return;
+      const x = new Float32Array(640);
+      for (let i = 0; i < 640; i++) x[i] = pcm.readInt16LE(i * 2) / 32768;
+      sound.hear(x, !!reply?.sounded);
+    },
+    /** The page played this much of a reply, and has stopped. */
+    played(id, ms, gaps = 0) {
+      if (gaps > 40) log({ type: "voice", stuttered: gaps, of: ms });
+      const r = [held, reply].find((x) => x?.id === id);
+      if (!r) return;
+      lastSound = clock();
+      if (r.report) return r.report(ms);
+      if (r !== reply) return;                             // too late: it was given up waiting for
+      reply = null; r.from += ms;
+      close(r);
+    },
+    speech,
+    close: () => finish("Voice off."),
+  };
+}

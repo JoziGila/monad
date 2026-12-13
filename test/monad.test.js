@@ -3,8 +3,8 @@
 
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
@@ -415,4 +415,34 @@ e2e("a second page opened at another kind of size wakes the agent", async () => 
   await phone.close();
   script.length = 0;
 });
+});
+
+test("the mind chosen on the connect screen is kept for the next start", async () => {
+  const keys = mkdtempSync(join(tmpdir(), "monad-mind-keys-"));
+  process.env.PI_CODING_AGENT_DIR = keys;
+  const f = await fauxRuntime({ tokensPerSecond: 5000 });
+  writeFileSync(join(keys, "monad-model"), `${f.model}\n`);
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-mind-")), port: 0, modelRuntime: f.runtime });
+  try {
+    assert.equal(app.agent.model, f.model, "started on the remembered mind without a flag");
+    app.agent.remember("claude-bridge/claude-opus-5-5");
+    assert.equal(readFileSync(join(keys, "monad-model"), "utf8").trim(), "claude-bridge/claude-opus-5-5");
+  } finally { await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+  // an unknown remembered mind is ignored rather than fatal
+  process.env.PI_CODING_AGENT_DIR = keys;
+  writeFileSync(join(keys, "monad-model"), "nowhere/nothing\n");
+  const g = await fauxRuntime({ tokensPerSecond: 5000 });
+  const again = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-mind-")), port: 0, modelRuntime: g.runtime });
+  await again.close();
+  delete process.env.PI_CODING_AGENT_DIR;
+});
+
+test("--extension is a path from where they typed it, not from inside the world", async () => {
+  const at = mkdtempSync(join(tmpdir(), "monad-ext-"));
+  writeFileSync(join(at, "mine.js"), `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(join(at, "loaded"))}, "yes");`);
+  const child = spawn(process.execPath, [join(here, "src", "monad.js"), "--no-open", "--port", "0", "--dir", join(at, "world"), "--extension", "mine.js"], { cwd: at, env: { ...process.env, MONAD_PORT: "", MONAD_MODEL: "", MONAD_KEYS: join(at, "keys"), PI_CODING_AGENT_DIR: join(at, "keys", "pi") }, stdio: "ignore" });
+  try {
+    for (let i = 0; i < 200 && !existsSync(join(at, "loaded")); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(existsSync(join(at, "loaded")));
+  } finally { child.kill(); }
 });

@@ -1,6 +1,11 @@
-// The agent: a stock pi session living in world/, plus one verb of its own: `present`.
-// Text is private thought; `present` is speech. Context is pi's own: the conversation only
-// grows, and pi compacts its older part into a summary near the limit.
+// The agent: one stock pi session living in world/, with its own verbs: `present` speaks on the
+// screen, `say` speaks aloud while they talk by voice, and `do` forks a copy of the session (all of
+// its memory) for slow work, so the conversation stays free; `stop` ends one. Text is private
+// thought. Context is pi's own: the conversation only grows, and pi compacts its older part near
+// the limit. One copy at a time may change the screen; the rest only look things up.
+//
+// Trust: what they say aloud arrives as their words, the same as typing. A copy's result returns
+// as an event, marked as its own.
 
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
@@ -14,13 +19,16 @@ import { BRIDGE_PROVIDER, OPUS } from "./auth.js";
 
 const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed|invalid x-api-key|401/i;
 const PREFIX = "mcp__custom-tools__";
+const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const MAX_WAKE = 24 * 60;  // minutes
+const READERS = 3;         // copies that only look things up, at once
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
 export async function createAgent({
   world, screen, src, model: modelSpec, thinking, modelRuntime, extensions, crash,
-  onState, onNotice, onThought, onNeedsAuth,
+  onState, onNotice, onThought, onNeedsAuth, onSpeech = () => {}, listening = () => false,
 }) {
+  const prompt = () => read(join(src, "prompt.md"));
   let mcpTrouble = "";
 
   const now = () => {
@@ -39,8 +47,10 @@ export async function createAgent({
     return lines.join("\n\n");
   };
 
-  let cycle = freshCycle();
-  const meter = () => meterLine(cycle, session.model?.contextWindow);
+  const main = { cycle: freshCycle() };
+  const jobs = new Map();               // copies at work: name -> { screen, session, cycle }
+  const writer = () => [...jobs].find(([, j]) => j.screen)?.[0];
+  let heard = null;                     // resolves when what they last said aloud has an answer
   const bridged = () => session.model?.provider === BRIDGE_PROVIDER;
   const toolName = (name) => (bridged() ? PREFIX + name : name);
 
@@ -56,7 +66,8 @@ export async function createAgent({
   let session;
   let wake = null, wakeTimer = null;
 
-  const extension = (pi) => {
+  const extension = (pi, me = main) => {
+    const copy = me !== main;
     pi.on("session_start", (_e, ctx) => {
       ctx.ui.notify = (text) => {
         if (!/^MCP servers need attention/.test(text)) return;
@@ -96,6 +107,10 @@ export async function createAgent({
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(id, params) {
+        const holder = writer();
+        if (copy ? !me.screen : holder) throw new Error(copy
+          ? "This copy only looks things up; the screen is not yours. End with what you found."
+          : `"${holder}" is changing the screen. Wait for it, or stop it first.`);
         const target = params.file ? resolveScreenFile(params.file) : screen.file;
         if (!target) throw new Error(`Invalid screen file "${params.file}". Use a relative filename inside ui/ (e.g. "home.html").`);
         const fullPath = world.path("ui", target);
@@ -130,13 +145,13 @@ export async function createAgent({
 
         const whole = !params.at || typeof params.html !== "string";
         const wantLook = whole && Boolean(session.model?.input?.includes("image"));
-        cycle.presented = true;
+        me.cycle.presented = true;
         const report = await screen.present({ stream: id, file: target, look: wantLook, checkControls: whole });
         const v = report.v;
         const cut = report.problems.filter((p) => p.startsWith("cut off"));
-        cycle.cut = cut.length ? v : null;
+        me.cycle.cut = cut.length ? v : null;
         // only commit clean, fitting screens so Alt-arrow history stays crisp
-        if (!cut.length) world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`);
+        if (!cut.length) world.commit(`v${v} ${target}: ${me.cycle.trigger || "update"}`);
 
         if (params.wake_in_minutes) {
           setWake({ at: Date.now() + params.wake_in_minutes * 60_000, why: String(params.why || "").slice(0, 300) });
@@ -164,42 +179,102 @@ export async function createAgent({
       },
     });
 
+    if (!copy) {
+      // the voice: words spoken as they are written
+      pi.registerTool({
+        name: "say",
+        label: "Say",
+        description: "Speak to them aloud, while they talk with you by voice. Spoken as you write it.",
+        promptSnippet: "Speak aloud, while they talk with you by voice",
+        parameters: Type.Object({
+          text: Type.String({ description: "Plain speech: the answer first, one or two short sentences." }),
+          go_on: Type.Optional(Type.Boolean({ description: "They only nodded or asked you to continue: the rest of what you were saying plays as it was. Leave text empty." })),
+        }),
+        async execute(id, { text = "", go_on }) {
+          if (!listening()) return said("They aren't talking with you aloud, so nothing was spoken. Use present.");
+          onSpeech({ id, text, done: true, goOn: !!go_on });
+          me.cycle.presented = true;
+          heard?.(true);
+          return said(go_on ? "Going on where you were." : "Said.");
+        },
+      });
+
+      // forks: a copy with all of this conversation, for work that takes more than a moment
+      pi.registerTool({
+        name: "do",
+        label: "Do",
+        description:
+          "Hand slow work to a copy of yourself that knows all you know, so you stay free to talk. " +
+          "With screen, it may change the screen (one at a time); without, it only looks things up (" + READERS + " at a time). " +
+          "Its result comes back to you as an event.",
+        promptSnippet: "Fork a copy of yourself for slow work; its result comes back to you",
+        parameters: Type.Object({
+          name: Type.String({ description: "A few words for it, as you'd say it to them." }),
+          task: Type.String({ description: "What to do, in a line or two." }),
+          screen: Type.Optional(Type.Boolean({ description: "It builds or changes the screen." })),
+        }),
+        async execute(_id, { name, task, screen: writes = false }) {
+          if (jobs.has(name)) return said(`"${name}" is already at work.`);
+          if (writes && writer()) return said(`Not started: "${writer()}" is changing the screen. Ask them: replace it (stop it, then do this), or after it?`);
+          if (!writes && [...jobs.values()].filter((j) => !j.screen).length >= READERS) return said(`${READERS} lookups are running already.`);
+          await fork(name, task, writes);
+          return said(`Started "${name}". It isn't done until you hear it is.`);
+        },
+      });
+
+      pi.registerTool({
+        name: "stop",
+        label: "Stop",
+        description: "Stop a copy at work, by its name.",
+        parameters: Type.Object({ name: Type.String() }),
+        async execute(_id, { name }) {
+          const job = jobs.get(name);
+          if (!job) return said(`Nothing called "${name}" is at work.`);
+          job.stopped = true;
+          await job.session.abort();
+          return said(`Stopped "${name}".`);
+        },
+      });
+    }
+
     pi.on("message_update", (e) => {
       const ev = e.assistantMessageEvent;
       if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;
       const call = ev.partial?.content?.[ev.contentIndex];
-      if (call?.type === "toolCall" && call.name === "present") {
+      if (call?.type === "toolCall" && call.name === "say" && listening()) onSpeech({ id: call.id, text: String(call.arguments?.text ?? "") });
+      if (call?.type === "toolCall" && call.name === "present" && (copy ? me.screen : !writer())) {
         screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
       }
     });
 
+    // each step as it starts, for the voice to say while it waits
     pi.on("tool_execution_end", (e) => {
       if (e.toolName === "present" && e.isError) screen.settleStream(e.toolCallId);
     });
 
     pi.on("tool_result", (e) => {
-      if (e.parentToolCallId || --cycle.waiting !== 0) return;
+      if (e.parentToolCallId || --me.cycle.waiting !== 0) return;
       const words = e.content.filter((c) => c.type !== "image");
       const pictures = e.content.filter((c) => c.type === "image");
-      return { content: [...words, { type: "text", text: `\n${meter()}` }, ...pictures] };
+      return { content: [...words, { type: "text", text: `\n${meterLine(me.cycle, session.model?.contextWindow)}` }, ...pictures] };
     });
 
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
-      cycle.steps += 1;
-      cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
+      me.cycle.steps += 1;
+      me.cycle.waiting = (m.content || []).filter((c) => c.type === "toolCall").length;
       const u = m.usage;
       if (u) {
-        cycle.cost += u.cost?.total || 0;
-        cycle.wrote += u.output || 0;
-        cycle.fresh += u.input || 0;
-        cycle.read += u.cacheRead || 0;
-        cycle.cached += u.cacheWrite || 0;
-        cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
+        me.cycle.cost += u.cost?.total || 0;
+        me.cycle.wrote += u.output || 0;
+        me.cycle.fresh += u.input || 0;
+        me.cycle.read += u.cacheRead || 0;
+        me.cycle.cached += u.cacheWrite || 0;
+        me.cycle.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
       }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
-      if (text) onThought(text);
+      if (text && !copy) onThought(text);
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length") {
         for (const c of m.content || []) {
           if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);
@@ -212,12 +287,12 @@ export async function createAgent({
     });
 
     pi.on("agent_before_settle", (e) => {
-      if (!cycle.trigger || cycle.nudged) return;
-      const content = !cycle.presented
+      if (copy || !me.cycle.trigger || me.cycle.nudged) return;
+      const content = !me.cycle.presented
         ? `Nothing reached them this turn: your words are private, and no present ran. ${toolName("present")} is available; if the screen should change, call it now. If not, you can stop.`
-        : cycle.cut && `v${cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
+        : me.cycle.cut && `v${me.cycle.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
       if (!content) return;
-      cycle.nudged = true;
+      me.cycle.nudged = true;
       return {
         entries: [...e.entries, { type: "custom_message", customType: "monad_nudge", content, display: false }],
         continue: true,
@@ -225,28 +300,33 @@ export async function createAgent({
     });
 
     pi.on("agent_settled", () => {
-      world.commit(`turn: ${cycle.trigger || "turn"}`);
-      cycle = freshCycle();
+      if (copy) return;
+      heard?.(false);
+      world.commit(`turn: ${me.cycle.trigger || "turn"}`);
+      main.cycle = freshCycle();
       onState("idle", wake);
     });
   };
 
   const agentDir = getAgentDir();
-  const loader = new DefaultResourceLoader({
-    cwd: world.dir, agentDir,
-    noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
-    appendSystemPromptOverride: () => [],
-    extensionFactories: [extension, createMcpExtension(), createCodemodeExtension()],
-  });
-  await loader.reload();
+  const loaderFor = async (me) => {
+    const loader = new DefaultResourceLoader({
+      cwd: world.dir, agentDir,
+      noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+      systemPromptOverride: prompt,
+      appendSystemPromptOverride: () => [],
+      extensionFactories: [(pi) => extension(pi, me), createMcpExtension(), createCodemodeExtension()],
+    });
+    await loader.reload();
+    return loader;
+  };
 
   const runtime = modelRuntime ?? await ModelRuntime.create();
   ({ session } = await createAgentSession({
     cwd: world.dir, agentDir,
     modelRuntime: runtime,
-    resourceLoader: loader,
-    tools: ["+present"],
+    resourceLoader: await loaderFor(main),
+    tools: ["+present", "+say", "+do", "+stop"],
     sessionManager: SessionManager.continueRecent(world.dir, world.path(".state", "sessions")),
   }));
   await session.bindExtensions({});
@@ -255,11 +335,15 @@ export async function createAgent({
     compaction: { modelOverrides: { [`${BRIDGE_PROVIDER}/${OPUS}`]: { reserveTokens: 800_000 } } },
   });
 
-  if (modelSpec) {
-    const [provider, ...rest] = modelSpec.split("/");
+  // A flag or MONAD_MODEL wins; otherwise the mind they last chose on the connect screen, kept in
+  // pi's own folder, so a restart (or a handover) keeps Claude rather than whatever signed in last.
+  const chosen = join(agentDir, "monad-model");
+  const spec = modelSpec || read(chosen);
+  if (spec) {
+    const [provider, ...rest] = spec.split("/");
     const model = runtime.getModel(provider, rest.join("/"));
-    if (!model) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
-    await session.setModel(model);
+    if (model) await session.setModel(model);
+    else if (modelSpec) throw new Error(`Unknown model "${modelSpec}". Use provider/id, for example anthropic/${OPUS}.`);
   }
 
   // link pi's full transcript into world/log/session.jsonl
@@ -272,8 +356,8 @@ export async function createAgent({
   session.subscribe((e) => {
     if (e.type !== "agent_start") return;
     // a new run supersedes a pending wake; a nudge or queued steer starts the same run again
-    if (!cycle.started) {
-      cycle.started = Date.now();
+    if (!main.cycle.started) {
+      main.cycle.started = Date.now();
       if (wake) setWake(null);
     }
     onState("working");
@@ -295,7 +379,7 @@ export async function createAgent({
     const w = wake;
     setWake(null);
     if (!w || session.isStreaming) return;
-    cycle.trigger ||= `wake: ${w.why || "check in"}`;
+    main.cycle.trigger ||= `wake: ${w.why || "check in"}`;
     onState("working");
     run(session.sendCustomMessage(
       { customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, display: true },
@@ -303,6 +387,42 @@ export async function createAgent({
     ));
   }
   try { setWake(JSON.parse(readFileSync(wakeFile, "utf8"))); } catch {}
+
+  /** A copy of the session as it was when they asked, working beside it; its last words come back. */
+  async function fork(name, task, writes) {
+    const file = session.sessionFile;
+    const manager = SessionManager.open(file, world.path(".state", "forks"), world.dir);
+    let leaf = manager.getLeafId();
+    const last = leaf && manager.getEntry(leaf);
+    if (last?.type === "message" && last.message.role === "assistant") leaf = last.parentId;   // before the call that forks it
+    manager.createBranchedSession(leaf);
+    const job = { screen: writes, cycle: { ...freshCycle(), started: Date.now(), trigger: name } };
+    const { session: s } = await createAgentSession({
+      cwd: world.dir, agentDir, modelRuntime: runtime, resourceLoader: await loaderFor(job), tools: ["+present"],
+      sessionManager: manager, sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile: file },
+    });
+    await s.bindExtensions({});
+    await s.setModel(session.model);
+    s.setThinkingLevel(session.thinkingLevel);
+    job.session = s;
+    jobs.set(name, job);
+    const brief = `(You are a copy of yourself, forked to do "${name}": ${task}\n${writes ? "The screen is yours until you finish." : "You only look things up; the screen is not yours."} The conversation goes on without you; your last words go back to it, so end with what you did or found, in a few plain lines.)`;
+    s.prompt(brief).then(() => {
+      const m = s.messages.findLast((x) => x.role === "assistant");
+      const words = (m?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+      return m?.stopReason === "error" ? `it failed: ${friendly(m.errorMessage)}` : words || "it finished without a word.";
+    }, (e) => `it failed: ${friendly(e.message)}`).then((result) => {
+      jobs.delete(name);
+      s.dispose();
+      if (job.stopped) return;
+      main.cycle.trigger ||= `back: ${name}`;
+      onState("working");
+      return run(session.sendCustomMessage(
+        { customType: "monad_done", content: `(Back from "${name}"${writes ? `; they see ui/${screen.file} (v${screen.version})` : ""}: ${result.slice(0, 4000)})`, display: true },
+        { deliverAs: "steer", triggerTurn: true },
+      ));
+    });
+  }
 
   const run = (p) => p.catch((err) => {
     if (AUTH.test(err.message)) onNeedsAuth(err.message);
@@ -313,6 +433,17 @@ export async function createAgent({
   return {
     session,
     runtime,
+    /** Keep the mind they chose for the next start. */
+    remember(spec) { try { writeFileSync(chosen, `${spec}\n`); } catch {} },
+    /** Their words, said aloud: answered like typing; resolves true once something was said back. */
+    hear(text) {
+      heard?.(false);
+      const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
+      this.say(`${text}\n\n(Said aloud.)`);
+      return answered;
+    },
+    /** The copies at work, by name. */
+    get jobs() { return [...jobs.keys()]; },
     get model() {
       return session.model?.provider && session.model.provider !== "unknown"
         ? `${session.model.provider}/${session.model.id}`
@@ -320,7 +451,7 @@ export async function createAgent({
     },
 
     say(text) {
-      cycle.trigger ||= text;
+      main.cycle.trigger ||= text;
       if (session.isStreaming) return run(session.steer(text));
       onState("working");
       return run(session.prompt(text));
@@ -333,14 +464,14 @@ export async function createAgent({
       ));
       const message = { customType: "ui_event", content: `ui_event ${body}`, display: true, details: ev };
       if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));   // context for the next turn, e.g. a card they opened
-      cycle.trigger ||= `tap: ${label || action}`;
+      main.cycle.trigger ||= `tap: ${label || action}`;
       onState("working");
       return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
     },
 
     window(note) {
       if (session.isStreaming) return;
-      cycle.trigger ||= "window resized";
+      main.cycle.trigger ||= "window resized";
       onState("working");
       return run(session.sendCustomMessage({ customType: "monad_window", content: note, display: true }, { deliverAs: "steer", triggerTurn: true }));
     },
@@ -349,6 +480,7 @@ export async function createAgent({
     stop() { return session.abort(); },
     async dispose() {
       clearTimeout(wakeTimer);
+      for (const j of jobs.values()) { j.stopped = true; await j.session.abort(); }
       await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
       session.dispose();
     },
@@ -363,6 +495,7 @@ function freshCycle() {
   };
 }
 
+const said = (text) => ({ content: [{ type: "text", text }] });
 const friendly = (message = "") => message.split("\n")[0].slice(0, 240);
 
 /** One line of what this turn has cost so far (including cache hit rate when reported). */

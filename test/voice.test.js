@@ -233,6 +233,19 @@ test("a nod under it pauses it, and it plays on from the same spot without askin
   t.talk.close();
 });
 
+test("paused under their sound, the ears still hear it as over the voice, so a nod is judged as a nod", async () => {
+  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
+  t.heard = 1400;
+  t.say("Tell me");
+  await until("sound", () => t.sounded() === 2);
+  t.on({ ear: { type: "sound" } });
+  t.talk.mic(Buffer.alloc(1280));
+  assert.equal(t.speaking, true, "the nod model is told the voice is speaking");
+  t.on({ ear: { type: "nod" } });
+  await until("the rest", () => heardSound(t, 2)[0]);
+  t.talk.close();
+});
+
 test("real words while it is paused always reach Monad, even with no sign they took the floor", async () => {
   const t = talk(async function* (words) { yield /budget/.test(words) ? "Sure, a budget. " : "It is a long story. And it goes on. "; });
   t.heard = 1400;

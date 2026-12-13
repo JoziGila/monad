@@ -176,7 +176,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (held.done && !rest) held = null;
       else {
         thread = { heard, unsaid: rest };
-        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was not meant for you (a stray word, noise, someone else), a nod, or a wish that you go on, say with earlier "back" and no text: it plays on from where it stopped. Otherwise answer them.)`);
+        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, say with earlier "back" and no text: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered.)`);
       }
     }
     const cut = lead.length;
@@ -262,7 +262,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (decide(ear.type, state()) === "pause") return hold();
     if (ear.type === "sound" || ear.type === "floor") return;
     making = false;
-    if (ear.type !== "words") { if (!unfinished && decide("nod", state()) === "resume") resume(); return; }
+    if (ear.type !== "words") { if (!unfinished && !asking && decide("nod", state()) === "resume") resume(); return; }   // not while Monad weighs their words
     lastWords = clock(); unfinished = 0;
     log({ type: "spoken", who: "them", text: ear.text });
     send({ type: "voice", words: ear.text });
@@ -313,7 +313,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (!live || pcm.length !== 1280) return;
       const x = new Float32Array(640);
       for (let i = 0; i < 640; i++) x[i] = pcm.readInt16LE(i * 2) / 32768;
-      sound.hear(x, !!reply?.sounded);
+      sound.hear(x, !!reply?.sounded || !!held);     // paused under their sound still counts as speaking: the nod model keeps judging it
     },
     /** The page played this much of a reply, and has stopped. */
     played(id, ms, gaps = 0) {

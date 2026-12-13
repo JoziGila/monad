@@ -64,9 +64,9 @@ test("talking over it stops it, and the next words say how much was heard", asyn
   t.say("Tell me");
   await until("sound", () => t.sounded() === 2);
   t.on({ ear: { type: "sound" } });
-  assert.deepEqual(t.dropped, [], "a sound alone changes nothing");
+  assert.deepEqual(t.dropped, [1], "a sound pauses it at once");
   t.on({ ear: { type: "floor" } });
-  assert.deepEqual(t.dropped, [1]);
+  assert.deepEqual(t.dropped, [1], "and it stays paused while they take the floor");
   t.say("Wait, stop");
   await until("the second turn", () => t.told[1]);
   assert.match(t.told[1], /^\(A sound stopped you\. They heard: "First, the price\."\. Not said yet: "Then the plan for spring\."[\s\S]*Wait, stop$/);
@@ -126,6 +126,21 @@ test('"wait, I\'m thinking" after a cut-off keeps it quiet, even through a cough
   t.talk.close();
 });
 
+test("a hmm under the voice pauses it, and with no floor taken it goes on at once while Monad hears it", async () => {
+  const t = talk(async function* (words) { if (/Tell me/.test(words)) { yield "First, the price. "; yield "Then the plan for spring."; } });
+  t.say("Tell me the plan");
+  await until("the reply sounds", () => t.sounded() > 0);
+  const before = t.sounded();
+  t.on({ ear: { type: "sound" } });
+  t.say("Hmm.");
+  await until("Monad heard it", () => t.told.length === 2);
+  assert.match(t.told[1], /without taking the floor[\s\S]*Hmm\.$/);
+  await until("it goes on where it stopped, without waiting for Monad", () => t.sounded() > before, 2000);
+  await pause(100);
+  assert.ok(!t.told.some((w) => /went quiet/.test(w)));
+  t.talk.close();
+});
+
 test("what was cut off is told once, with the first words after it", async () => {
   const t = talk(async function* (words) { if (words === "Tell me") yield "First, the price. Then the plan for spring. "; });
   t.heard = 1000;
@@ -155,12 +170,15 @@ test("a page that reports late doesn't end the answer that came after", async ()
   t.talk.close();
 });
 
-test("a nod leaves it talking", async () => {
+test("a nod pauses it for a moment, and it goes on where it stopped", async () => {
   const t = talk(async function* () { yield "It is a long story. "; });
   t.say("Tell me");
   await until("sound", () => t.sounded());
+  const before = t.sounded();
   t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });
-  assert.deepEqual(t.dropped, []);
+  assert.deepEqual(t.dropped, [1]);
+  await until("it goes on", () => t.sounded() > before, 2000);
+  assert.equal(t.told.length, 1, "no new turn: the same words play on");
   t.talk.close();
 });
 

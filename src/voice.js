@@ -150,9 +150,10 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   }
 
   /** Their words, or news, go to Monad, with how much of a cut-off answer they heard. */
-  async function turn(words = "", took) {
-    hold();
+  async function turn(words = "", took, aside = false) {
     const lead = [];
+    if (aside) lead.push("(Said while you are still speaking, without taking the floor: you go on unless it needs an answer. If it doesn't, call say with no text.)");
+    else hold();
     const ask = asking = { took, asked: clock() };
     await held?.heard;
     if (asking !== ask) return;
@@ -167,7 +168,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     status();
     const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => setTimeout(r, ANSWER, false))]);
     if (asking === ask) asking = null;
-    if (!answered && took && !over) unfinished = clock();
+    if (!answered && took && !aside && !over) unfinished = clock();
     status();
   }
 
@@ -179,7 +180,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (held) return void resume();
       return void news.push("(Nothing is left over to go on with. Answer them in words.)");
     }
-    let r = reply;
+    let r = reply ?? (held?.say === id ? held : null);   // paused while still being written: the rest joins it
     if (r?.say !== id) {
       if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
       else {
@@ -234,16 +235,21 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     } else if (m.ear) hear(m.ear);
   }
 
+  let floor = false;             // the ears heard them take the floor over the voice
   function hear(ear) {
     lastSound = clock();
-    if (ear.type === "sound") { making = true; return; }
-    if (ear.type === "floor") return hold();
+    // any voice under it pauses it at once; it plays on from there unless they take the floor
+    if (ear.type === "sound") { making = true; if (reply?.sounded) hold(); return; }
+    if (ear.type === "floor") { floor = true; return hold(); }
     making = false;
-    if (ear.type !== "words") { if (!unfinished) resume(); return; }
+    if (ear.type !== "words") { floor = false; if (!unfinished) resume(); return; }
     lastWords = clock(); unfinished = 0;
     log({ type: "spoken", who: "them", text: ear.text });
     send({ type: "voice", words: ear.text });
-    turn(ear.text, ear.took);
+    const aside = !!held && !held.told && !floor;   // a "hmm" under the voice: it goes on at once, and Monad still hears it
+    floor = false;
+    if (aside) resume();
+    turn(ear.text, ear.took, aside);
   }
 
   // going on, and news, wait for a quiet moment

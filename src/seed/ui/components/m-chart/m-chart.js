@@ -158,7 +158,7 @@ customElements.define("m-chart", class extends HTMLElement {
       d.series[0].values.forEach((v, i) => {
         const on = hl !== null && (hl === String(i) || hl === d.labels[i]);
         const y0 = y(Math.max(0, lo)), y1 = y(v);
-        const r = el("rect", { x: x(i) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y0 - y1)), rx: Math.min(6, bw / 3), fill: on ? "var(--primary)" : "var(--chart-2)", opacity: on || hl === null ? 1 : 0.55 });
+        const r = el("rect", { x: x(i) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y0 - y1)), rx: Math.min(6, bw / 3), fill: on ? "var(--primary)" : "var(--chart-1)", opacity: on || hl === null ? 1 : 0.55 });
         if (animate) r.animate([{ transform: `translateY(${ih}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 700, delay: i * 35, easing, fill: "backwards" });
         svg.append(r);
         if (n <= 16 && iw / n > 30) svg.append(el("text", { x: x(i), y: Math.min(y0, y1) - 6, "text-anchor": "middle", class: on ? "end" : "" }, format(v, f)));

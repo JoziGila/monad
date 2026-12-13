@@ -27,6 +27,7 @@ function talk(answer, { work = null, clock = Date.now } = {}) {
     t.told.push(words);
     const id = `say${++n}`;
     let text = "", any = false;
+    t.talk.speech({ begun: true });                    // the model's first word, as the agent reports it
     for await (const piece of answer(words)) {
       any = true;
       if (piece === "[go on]") { t.talk.speech({ id, back: true, done: true }); return true; }
@@ -57,6 +58,8 @@ test("their words are answered aloud, and the story keeps what was heard", async
   t.over();
   assert.deepEqual(t.log.filter((e) => e.type === "spoken").map((e) => [e.who, e.text]), [["them", "Who was Theodore Roosevelt?"], ["monad", "The 26th president, from 1901 to 1909. Want him on the screen?"]]);
   assert.ok(t.log.some((e) => e.type === "spoke" && e.total >= 520), "every reply's timing is logged");
+  const spoke = t.log.find((e) => e.type === "spoke");
+  assert.ok(spoke.begun <= spoke.first && spoke.first <= spoke.clause, "in stages: the model's first word, then say's, then a whole sentence");
   t.talk.close();
 });
 
@@ -294,7 +297,7 @@ test("a conversation's numbers come from its log alone", () => {
   const log = [
     { at: at(0), type: "spoke", total: 900 },
     { at: at(1), type: "open" },
-    { at: at(2), type: "spoke", total: 1200 }, { at: at(3), type: "spoke", total: 2000 },
+    { at: at(2), type: "spoke", total: 1200, begun: 300, first: 500, clause: 700 }, { at: at(3), type: "spoke", total: 2000, begun: 900, first: 1100, clause: 1500 },
     { at: at(4), type: "paused", reply: 1, after: 250 }, { at: at(5), type: "resumed", reply: 1, after: 800, by: "silence" },
     { at: at(6), type: "paused", reply: 2, after: 400 }, { at: at(7), type: "resumed", reply: 2, after: 1500, by: "voice" },
     { at: at(8), type: "paused", reply: 3, after: 300 }, { at: at(9), type: "replaced", reply: 3 },
@@ -307,6 +310,8 @@ test("a conversation's numbers come from its log alone", () => {
   assert.deepEqual([s.stop.n, s.stop.p50], [3, 300]);
   assert.deepEqual([s.pauses, s.silence.n, s.voice.n, s.replaced], [3, 1, 1, 1]);
   assert.match(report(s), /first word +p50 2\.0 s/);
+  assert.deepEqual([s.begun.p50, s.say.p50, s.sentence.p50], [900, 1100, 1500]);
+  assert.match(report(s), /model +p50 900 ms/);
 });
 
 test("progress: first after 6 s, then every 12 s, three at most per piece of work", async () => {

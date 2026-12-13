@@ -248,6 +248,7 @@ export async function createAgent({
 
     pi.on("message_update", (e) => {
       const ev = e.assistantMessageEvent;
+      if (me.voice && listening()) onSpeech({ begun: true });          // the model's first word, timed
       // work starts the moment it is asked for, not after the words written beside it
       if (ev?.type === "toolcall_end" && ev.toolCall.name === "do" && talks) begin(ev.toolCall.id, ev.toolCall.arguments, me);
       if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;

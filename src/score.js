@@ -22,6 +22,10 @@ export function score(entries) {
   return {
     from: entries[0]?.at, to: entries.at(-1)?.at,
     first: spread(of("spoke").map((e) => e.total)),              // their pause → its first sound
+    // the wait, in stages from when Monad was asked: the model's first word, the first word of say, a whole sentence
+    begun: spread(of("spoke").filter((e) => e.begun !== undefined).map((e) => e.begun)),
+    say: spread(of("spoke").filter((e) => e.first !== undefined).map((e) => e.first)),
+    sentence: spread(of("spoke").map((e) => e.clause)),
     stop: spread(paused.map((e) => e.after)),                    // their sound → its voice stops
     pauses: paused.length,
     silence: spread(resumed.filter((e) => e.by === "silence").map((e) => e.after)),
@@ -38,6 +42,9 @@ export function report(s) {
   return [
     `${s.from ?? "?"} → ${s.to ?? "?"}`,
     line("first word", s.first),
+    line("  model", s.begun),
+    line("  say", s.say),
+    line("  sentence", s.sentence),
     line("stop", s.stop),
     `pauses ${s.pauses}: resumed by silence ${s.silence.n} (p50 ${ms(s.silence.p50)}), by the voice ${s.voice.n} (p50 ${ms(s.voice.p50)}), replaced ${s.replaced}`,
   ].join("\n");

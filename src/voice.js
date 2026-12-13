@@ -190,8 +190,9 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   }
 
   /** Monad is speaking: its words so far, spoken a whole sentence at a time. */
-  function speech({ id, text = "", done = false, back = false, settled = false }) {
+  function speech({ id, text = "", done = false, back = false, settled = false, begun = false }) {
     if (over || muted.has(id)) return;
+    if (begun) { if (asking) asking.begun ??= clock(); return; }
     if (settled) { thread = null; return; }
     if (back) {
       asking = null;
@@ -203,12 +204,13 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
       else {
         hold();
-        r = reply = { id: ++count, say: id, parts: [], made: 0, done: false, sounded: false, asked: asking?.asked ?? clock(), took: asking?.took, from: 0, logged: 0, text: "", seen: 0 };
+        r = reply = { id: ++count, say: id, parts: [], made: 0, done: false, sounded: false, asked: asking?.asked ?? clock(), begun: asking?.begun, took: asking?.took, from: 0, logged: 0, text: "", seen: 0 };
       }
       asking = null;
       status();
     }
     const speak = (part) => { if (!part) return; r.parts.push({ text: part, pcm: [] }); r.clause ??= clock(); if (reply === r) sound.say(r.id, r.parts.length - 1, part); };
+    if (text.trim()) r.first ??= clock();
     r.text += text.slice(r.seen); r.seen = Math.max(r.seen, text.length);
     const [ready, rest] = speakable(r.text);
     ready.forEach(speak); r.text = rest;
@@ -242,7 +244,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
         letGo();                                           // this is the answer now
         r.sounded = true;
         lastSaid = clock();
-        if (r.took) log({ type: "spoke", ...r.took, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
+        if (r.took) log({ type: "spoke", ...r.took, begun: r.begun && r.begun - r.asked, first: r.first && r.first - r.asked, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
       }
       r.parts[m.part].pcm.push(m.pcm);
       play(r, m.part, m.pcm);

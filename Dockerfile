@@ -17,6 +17,17 @@ RUN for e in gridcraft:$GRIDCRAFT deckcraft:$DECKCRAFT wordcraft:$WORDCRAFT; do 
       && cp LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md /out/licenses/$name/ || exit 1; \
     done
 
+# SearXNG, Monad's free search (src/search.js): many engines at once, so none throttles an agent. AGPL-3.0,
+# run unchanged as its own program. Built on the same base as the image, so the venv runs as copied.
+FROM node:22-bookworm-slim AS search
+ARG SEARXNG=master
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv python3-dev build-essential \
+ && git clone -q --depth 1 --branch $SEARXNG https://github.com/searxng/searxng.git /opt/searxng/src \
+ && python3 -m venv /opt/searxng \
+ && /opt/searxng/bin/pip install -q -U pip setuptools wheel pyyaml msgspec typing-extensions pybind11 \
+ && cd /opt/searxng/src && /opt/searxng/bin/pip install -q --use-pep517 --no-build-isolation -e . \
+ && rm -rf /root/.cache
+
 FROM node:22-bookworm-slim
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
@@ -39,6 +50,7 @@ RUN npm ci --no-audit --no-fund \
  && npm cache clean --force
 COPY --from=office /out/bin/ /usr/local/bin/
 COPY --from=office /out/licenses/ /usr/share/licenses/
+COPY --from=search /opt/searxng /opt/searxng
 COPY src ./src
 COPY checks ./checks
 

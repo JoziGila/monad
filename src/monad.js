@@ -19,6 +19,7 @@ import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
 import { lockFromEnv } from "./lock.js";
 import { startBrowser } from "./browser.js";
+import { startSearch } from "./search.js";
 import { converse, journal, plain, stepNote } from "./voice.js";
 import { loadKeys } from "./hush.js";
 
@@ -279,6 +280,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   await new Promise((r) => server.listen(port, host, r));
   const url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".state", "server.json"), JSON.stringify({ url, repo }));
+  const search = await startSearch({ state: world.path(".state"), log: (text) => console.log(`  ${text}`) }).catch(() => null);
   if (probe) {
     browser = await startBrowser({ url, log: (text) => console.log(`  ${text}`) });
     screen.useProbe(browser);
@@ -295,6 +297,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       voice?.talk.close();
       await agent.dispose();
       await browser?.close();
+      search?.close();
       server.closeAllConnections();
       server.close();
     },

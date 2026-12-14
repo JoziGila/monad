@@ -142,9 +142,13 @@ monad/
 by default (skip it with `npm install --omit=optional`). Type `/connect` or
 `/model` to switch.
 
-**Web search** is free and needs no key: DuckDuckGo's results over plain
-HTTP. Your own [SearXNG](https://github.com/searxng/searxng) (`SEARXNG_URL`),
-a `BRAVE_API_KEY` or an `EXA_API_KEY` is used instead if you add one.
+**Web search** is free and needs no key. Monad runs its own
+[SearXNG](https://github.com/searxng/searxng), which asks many engines at once,
+so none of them throttles an agent searching at full pace. The image has it; on
+your machine, install it in a folder and point `MONAD_SEARXNG` at it (a venv in
+`bin/`, the source in `src/`), or set `SEARXNG_URL` to one you run. Without it,
+search falls back to DuckDuckGo's results over plain HTTP. A `BRAVE_API_KEY` or
+an `EXA_API_KEY` is used instead if you add one.
 Secrets live in `~/.monad/keys`, outside the clone, so nothing can commit them; Monad adds a key to a call itself, so no shell or helper ever
 holds one.
 

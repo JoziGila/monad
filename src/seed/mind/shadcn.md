@@ -50,14 +50,6 @@ small, dl, table, ul), and Tailwind's divide-y gives rows their hairlines.
 <label class="label gap-3"><input class="input" type="checkbox" role="switch" name="alerts" checked> Alerts</label>
 <textarea class="textarea" name="note"></textarea>
 
-<!-- questions: every open choice in one form, sent with one tap; the proposal first, with its source -->
-<form class="card" data-action="answers"><header><h2>Two things before I build it</h2></header><section class="grid gap-5">
-  <fieldset class="grid gap-2"><legend class="label">Line of therapy</legend>
-    <label class="label font-normal gap-3"><input class="input" type="radio" name="line" value="second" checked> Second line, after platinum <span class="badge" data-variant="outline">proposed · its phase 2</span></label>
-    <label class="label font-normal gap-3"><input class="input" type="radio" name="line" value="first"> First line</label>
-    <input class="input" name="line_other" placeholder="Something else"></fieldset>
-</section><footer><button class="btn">Go with these</button></footer></form>
-
 <!-- small things -->
 <div class="progress"><span style="width: 62%"></span></div>
 <kbd class="kbd">⌘K</kbd>

@@ -46,6 +46,12 @@ on your proposals, mark each "proposed" wherever it shows, and let the questions
 not trail it. Where a guide says to ask through a question tool or in a message, this form is that
 tool and the surface is that message. Never ask what you can look up.
 
+A source's way of working is part of the source. When a guide or its pages say how a job goes
+(which pages to read before you start, a plan before the queries, what to ask, what to report),
+that is how the job is done right: read them first, take every step they name, and keep the
+surface alive while you do. Speed never skips a step they require; a longer wait on a live surface
+beats a quick answer built the wrong way.
+
 It fits their screen, whatever its size, from a phone to a wall: everything is in view above where
 they type, reflowing by itself (container queries, cq units), and the screen itself never scrolls.
 What matters most leads, and what they asked to see is all there: twelve bikes is twelve rows, set

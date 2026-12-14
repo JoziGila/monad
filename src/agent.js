@@ -33,11 +33,16 @@ const GUIDE_CHARS = 16_000; // of one MCP server's own instructions in the promp
 // Runs after pi's MCP extension, which waits for the servers, so their tools are registered.
 // A server still connecting is named in pi's mcp_servers section; wait a little for its tools.
 const GUIDE_WAIT_MS = 5000;
+// Only the first prompt waits: a server that needs a sign-in or is down stays in mcp_servers, and
+// waiting on it every prompt would add GUIDE_WAIT_MS to every turn. Later prompts pick up a server
+// that connected meanwhile, as pi patches a changed section.
 const serverGuides = (pi) => {
+  let waited = false;
   pi.on("before_agent_start", async (e) => {
     const sections = e.systemPromptOptions.sections;
     const namespaces = () => new Set(pi.getAllTools().map((tool) => tool.namespace?.name).filter(Boolean));
-    const pending = [...(sections.mcp_servers ?? "").matchAll(/^- (\S+) \(/gm)].map((m) => m[1]);
+    const pending = waited ? [] : [...(sections.mcp_servers ?? "").matchAll(/^- (\S+) \(/gm)].map((m) => m[1]);
+    waited = true;
     for (const until = Date.now() + GUIDE_WAIT_MS; pending.some((name) => !namespaces().has(name)) && Date.now() < until;) {
       await new Promise((r) => setTimeout(r, 100));
     }

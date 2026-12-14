@@ -123,8 +123,7 @@ async function read(urls, max, js) {
 }
 
 // ---- search ---------------------------------------------------------------------------------
-// Free and keyless: DuckDuckGo's plain HTML results, fetched, or through Chromium when it wants a
-// browser. A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no shell
+// Free and keyless, plain HTTP: DuckDuckGo's HTML results (its lite page if the first says nothing). A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no shell
 // holds a key, src/hush.js).
 
 /** Monad's door for a keyed call, or the key itself when web runs on its own. */
@@ -155,6 +154,22 @@ function ddgResults(html, n) {
   return out;
 }
 
+/** DuckDuckGo's lite page, as results. */
+function liteResults(html, n) {
+  const out = [];
+  const plain = (h) => decode((h || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+  const links = [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>|<a[^>]*class=['"]result-link['"][^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const snippets = [...html.matchAll(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/g)].map((m) => plain(m[1]));
+  links.forEach((m, i) => {
+    let href = decode(m[1] || m[3]);
+    const real = /[?&]uddg=([^&]+)/.exec(href);
+    if (real) href = decodeURIComponent(real[1]);
+    if (href.startsWith("//")) href = "https:" + href;
+    if (out.length < n && !/duckduckgo\.com\/y\.js/.test(href)) out.push({ title: plain(m[2] || m[4]), url: href, snippet: snippets[i] || "" });
+  });
+  return out;
+}
+
 async function search(q, n) {
   const json = async (res) => { if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); return res.json(); };
   let k;
@@ -166,14 +181,14 @@ async function search(q, n) {
     const r = await json(await fetch(k.url, { method: "POST", headers: { "content-type": "application/json", "x-api-key": k.key }, body: JSON.stringify({ query: q, numResults: n, contents: { text: { maxCharacters: 400 } } }) }));
     return r.results.map((x) => ({ title: x.title, url: x.url, snippet: x.text }));
   }
-  const page = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
-  let found = [];
-  try {
-    const res = await fetch(page, { headers: { "user-agent": UA, "accept-language": "en,*;q=0.5" }, signal: AbortSignal.timeout(15000) });
-    if (res.ok) found = ddgResults(await res.text(), n);
-  } catch {}
-  if (!found.length) found = ddgResults((await render(page, { wait: 500 })).html, n);   // it asked for a browser
-  if (!found.length) throw new Error("search found nothing (DuckDuckGo may be asking for a check); try other words, or web browse a site's own search page");
+  const get = async (url, body) => {
+    const res = await fetch(url, { method: body ? "POST" : "GET", body, headers: { "user-agent": UA, "accept-language": "en,*;q=0.5", ...(body ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, signal: AbortSignal.timeout(15000) });
+    return res.ok ? res.text() : "";
+  };
+  const form = `q=${encodeURIComponent(q)}`;
+  let found = ddgResults(await get(`https://html.duckduckgo.com/html/?${form}`).catch(() => ""), n);
+  if (!found.length) found = liteResults(await get("https://lite.duckduckgo.com/lite/", form).catch(() => ""), n);
+  if (!found.length) throw new Error("search found nothing (DuckDuckGo may be asking for a check); try other words, or web read a site's own search page");
   return found;
 }
 

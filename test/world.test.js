@@ -53,3 +53,13 @@ test("installed packages stay out of history, and a lock left by a killed save i
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a screen's version gets its own commit even when an earlier save already took its changes", async () => {
+  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-race-")), seed);
+  writeFileSync(world.path("ui", "home.html"), "<main><h1>Tide tables</h1></main>");
+  world.commit("turn: something else");               // queued first, it saves the new page
+  await world.commit("v7 home.html: show the tides");   // and the screen's own commit still lands
+  const v7 = world.screens().find((s) => s.v === 7);
+  assert.ok(v7, "v7 is in the history");
+  assert.match(world.fileAt(v7.commit, "home.html"), /Tide tables/);
+});

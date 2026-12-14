@@ -66,10 +66,13 @@ export function openWorld(dir, seed) {
     /** Commit every change, in the background and in order. Resolves when saved; a failed or
      * timed-out save is logged and skipped, and the next one picks its changes up. */
     commit(message) {
+      // a screen's commit is always made, even when an earlier save already took its changes:
+      // history finds a screen by its version, so each one needs its own commit
+      const screen = SCREEN_MSG.test(message);
       return (saving = saving.then(async () => {
-        if (!(await gitAsync("status", "--porcelain"))) return;
+        if (!screen && !(await gitAsync("status", "--porcelain"))) return;
         await gitAsync("add", "-A");
-        await gitAsync("commit", "-q", "-m", message.slice(0, 200));
+        await gitAsync("commit", "-q", ...(screen ? ["--allow-empty"] : []), "-m", message.slice(0, 200));
       }).catch((e) => {
         rmSync(join(dir, ".git", "index.lock"), { force: true });
         console.error(`monad: could not save "${message.slice(0, 60)}": ${e.killed ? "git took too long" : e.message.split("\n")[0]}`);

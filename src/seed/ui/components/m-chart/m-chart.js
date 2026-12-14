@@ -202,7 +202,8 @@ customElements.define("m-chart", class extends HTMLElement {
         const r = el("rect", { x: x(i) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y0 - y1)), rx: Math.min(6, bw / 3), fill: on ? "var(--highlight, var(--primary))" : "var(--chart-1)", opacity: on || hl === null ? 1 : 0.55 });
         if (animate) r.animate([{ transform: `translateY(${ih}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 700, delay: i * 35, easing, fill: "backwards" });
         svg.append(r);
-        if (n <= 16 && iw / n > 30) svg.append(el("text", { x: x(i), y: Math.min(y0, y1) - 6, "text-anchor": "middle", class: on ? "end" : "" }, format(v, f)));
+        const note = on && this.getAttribute("note");   // the note rides on its bar's value, so it never lands on a neighbour
+        if (note || (n <= 16 && iw / n > 30)) svg.append(el("text", { x: x(i), y: Math.min(y0, y1) - 6, "text-anchor": !note ? "middle" : i > n * 0.7 ? "end" : i < n * 0.3 ? "start" : "middle", class: on ? "end" : "" }, format(v, f) + (note ? `  ${note}` : "")));
       });
     } else {
       d.series.forEach((s, si) => {
@@ -228,7 +229,7 @@ customElements.define("m-chart", class extends HTMLElement {
       svg.append(el("text", { class: "target-label", x: W - right, y: y(target) - 6, "text-anchor": "end" }, this.getAttribute("target-label") || format(target, f)));
     }
     const note = this.getAttribute("note");
-    if (!spark && note && hl !== null) {
+    if (!spark && !bar && note && hl !== null) {
       const i = d.labels.findIndex((l, k) => hl === l || hl === String(k));
       if (i >= 0) {
         const vy = y(d.series[0].values[i]);

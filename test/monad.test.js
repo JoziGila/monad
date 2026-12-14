@@ -60,6 +60,9 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
     const text = result.content.map((c) => c.text).join("");
     assert.match(text, /tides: 42 \(authorised\)/);
     assert.match(text, /"meterInside":false/);
+    // the server's whole guide is in the prompt, not only its first line
+    const prompt = JSON.stringify(mcp.agent.session.messages);
+    assert.match(prompt, /<mcp_guides>.*mcp__notes.*ask which notebook they mean/);
   } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
 });
 

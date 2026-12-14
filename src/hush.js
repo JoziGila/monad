@@ -73,15 +73,17 @@ export default function (pi) {
   pi.on("tool_call", (e) => { if (e.toolName === "bash" && e.input) e.input.command = hushed(e.input.command); });
   const door = process.env.MONAD_DOOR;
   if (!door) return;
+  const hosts = keyHosts();
+  const held = new Set(Object.keys(hosts).filter((n) => process.env[n]?.startsWith(STANDIN)).map((n) => hosts[n]));
+  // each model keeps its own path (a provider's models don't all share one base address)
+  const through = (m) => {
+    if (!m?.baseUrl || m.baseUrl.startsWith(door)) return;
+    const u = new URL(m.baseUrl);
+    if (held.has(u.hostname)) m.baseUrl = `${door}/${u.protocol.slice(0, -1)}/${u.host}${u.pathname.replace(/\/$/, "")}`;
+  };
   pi.on("session_start", (_e, ctx) => {
-    const held = new Set(Object.values(keyHosts()).filter((h, i) => process.env[Object.keys(keyHosts())[i]]?.startsWith(STANDIN)));
-    const seen = new Set();
-    for (const m of ctx.modelRegistry.getAll()) {
-      if (seen.has(m.provider) || !m.baseUrl) continue;
-      const u = new URL(m.baseUrl);
-      if (!held.has(u.hostname)) continue;
-      seen.add(m.provider);
-      pi.registerProvider(m.provider, { baseUrl: `${door}/${u.protocol.slice(0, -1)}/${u.host}${u.pathname.replace(/\/$/, "")}` });
-    }
+    for (const m of ctx.modelRegistry.getAll()) through(m);
+    through(ctx.model);   // the one it runs on may be its own copy
   });
+  pi.on("model_select", (e) => through(e.model));
 }

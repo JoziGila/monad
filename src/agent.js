@@ -174,7 +174,7 @@ export async function createAgent({
             : `They now see ${seen}.`];
         lines.push(...report.problems);
         if (cut.length) lines.push(MAKE_FIT);
-        else if (!report.unseen && !report.problems.length) lines.push("Nothing is cut off or broken.");
+        else if (!report.problems.length && (!report.unseen || report.image)) lines.push("Nothing is cut off or broken.");
         if (params.wake_in_minutes) lines.push(`You'll be woken at ${clock(wake.at)}.`);
 
         const shot = report.image;

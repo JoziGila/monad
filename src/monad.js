@@ -134,7 +134,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     const file = last?.file ?? "home.html";
     writeFileSync(world.path("ui", file), (last && world.fileAt(last.commit, file)) ?? readFileSync(join(src, "seed", "ui", "home.html"), "utf8"));
     const shown = await screen.present({ file, look: Boolean(last) });
-    world.commit(`v${shown.v} ${file}: ${last ? "back to an earlier session" : "a new session"}`);
+    await world.commit(`v${shown.v} ${file}: ${last ? "back to an earlier session" : "a new session"}`);
     if (last) agent.keepPicture(shown.image);
     screen.broadcast({ type: "sessions", list: await agent.sessions() });
   }).catch((e) => notice({ level: "error", text: e.message })));

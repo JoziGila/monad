@@ -204,7 +204,7 @@ export async function createAgent({
         me.cycle.cut = cut.length ? v : null;
         // only commit clean, fitting screens so Alt-arrow history stays crisp
         if (!cut.length) {
-          world.commit(`v${v} ${target}: ${me.cycle.trigger || "update"}`);
+          await world.commit(`v${v} ${target}: ${me.cycle.trigger || "update"}`);
           keepPicture(report.image);
         }
 

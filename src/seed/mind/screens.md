@@ -28,7 +28,7 @@ See also [[shadcn]] for the class vocabulary.
   ```html
   <input type="range" id="kg" min="15" max="30" value="30">
   <m-table id="bikes"><table>…</table></m-table>
-  <script>kg.oninput = () => bikes.filter((r) => r.Weight <= kg.value);</script>
+  <script>kg.oninput = () => bikes.filter((r) => r.Weight == null || r.Weight <= kg.value);</script>
   ```
   What they set in controls travels with their next tap or message, so you see it without asking.
   When a script changes something that isn't a control (a "Use 40%" button, a scenario switch), it

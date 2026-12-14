@@ -244,6 +244,31 @@ e2e("plain text is a caption above the box, never the screen, and needs no prese
   assert.doesNotMatch(await page.textContent("#stage"), /Here is the answer/);
 });
 
+e2e("long words page through the caption two lines at a time, ending whole", async () => {
+  const long = Array.from({ length: 30 }, (_, i) => `Sentence ${i + 1} carries a few more words.`).join(" ");
+  script.push(() => fauxAssistantMessage(long));
+  await said("long answer");
+  await settle();
+  const first = await page.textContent("#caption");
+  assert.match(first, /^Sentence 1 /);
+  assert.ok(first.length < long.length, "one page, not all of it");
+  assert.equal(await page.getAttribute("#caption", "title"), long, "the whole of it on hover");
+  const fits = await page.evaluate(() => { const c = document.querySelector("#caption"); return c.scrollHeight <= c.clientHeight + 1; });
+  assert.ok(fits, "a page fits its two lines");
+});
+
+e2e("a table whose filter hides every row is reported empty", async () => {
+  const html = `<m-table id="bikes"><table><thead><tr><th>Bike</th><th>Range</th></tr></thead><tbody><tr><td>A</td><td>65 km</td></tr><tr><td>B</td><td>not stated</td></tr><tr><td>C</td><td>90 km</td></tr></tbody></table></m-table>
+<script>customElements.whenDefined("m-table").then(() => bikes.filter((r) => r.Range >= 500))</script>`;
+  script.push(() => fauxAssistantMessage([present({ file: "bikes.html", html })]));
+  await said("bikes");
+  await settle();
+  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  assert.match(result.content.map((c) => c.text).join(""), /shows 0 of 3 rows/);
+  const range = await page.evaluate(() => bikes.rows.map((r) => r.Range));
+  assert.deepEqual(range, [65, null, 90], "a gap doesn't turn the column into text");
+});
+
 e2e("a turn with no words and no present is nudged once", async () => {
   let nudge = "";
   script.push(() => fauxAssistantMessage([]));

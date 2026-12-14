@@ -69,6 +69,13 @@ export function overflow(stage) {
     const o = getComputedStyle(el);
     if (parseFloat(o.fontSize) < 12.5 && o.visibility !== "hidden" && el.getClientRects().length) tiny.push(el);
   }
+  // a table whose rows are all hidden (a filter that passes nothing) reads as an empty answer
+  for (const t of stage.querySelectorAll("table")) {
+    const rows = [...(t.tBodies[0]?.rows ?? [])];
+    if (rows.length && rows.every((r) => r.hidden || !r.getClientRects().length)) {
+      found.push(`empty: ${describe(t.closest("m-table") || t)} shows 0 of ${rows.length} rows (its filter or style hides them all).`);
+    }
+  }
   if (tiny.length) found.push(`too small to read: ${tiny.length} text${tiny.length > 1 ? "s" : ""} under 13px (${tiny.slice(0, 3).map(describe).join("; ")}).`);
   return found;
 }

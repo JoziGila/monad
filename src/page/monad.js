@@ -492,7 +492,7 @@ function presence(next, at, wake) {
     unbusy();
     // a clear finish: the work line says so, then goes quiet
     if (finished && (caption.dataset.kind === "step" || caption.dataset.kind === "you")) say(steps > 1 ? `Done · ${steps} steps` : "Done", "done");
-    if (caption.dataset.kind === "monad") fadeCaption(4000 + caption.textContent.length * 30);
+    if (caption.dataset.kind === "monad" && !paging) fadeCaption(4000 + caption.textContent.length * 30);
   }
 }
 
@@ -505,24 +505,51 @@ function placeholder() {
 
 // The work line: Monad's own words as it writes them (spoken too, while they talk), and between
 // them the step it is on, in plain words. Nothing here is guessed: words and steps are real.
-let wordsAt = 0;
+let wordsAt = 0, paging = false;
 function words({ text, done }) {
   const line = text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
   if (!line) return;
   wordsAt = Date.now();
-  // while it is being written, the latest words; once done, all of it (a short answer must never lose its end)
-  const max = done ? 480 : 220;
-  say(line.length > max ? `…${line.slice(-max)}` : line, "monad");
-  if (done && state !== "working") fadeCaption(4000 + line.length * 30);
+  // while it is being written, the latest words, as much as two lines hold; once done, all of it,
+  // two lines at a time like subtitles (a short answer must never lose its end)
+  if (!done) {
+    paging = false;
+    const tail = line.length > 170 ? `…${line.slice(-170).replace(/^\S*\s/, "")}` : line;
+    return say(tail, "monad");
+  }
+  const pages = paginate(line.length > 600 ? `${line.slice(0, 600).replace(/\s\S*$/, "")}…` : line);
+  const show = (i) => {
+    say(pages[i], "monad");
+    caption.title = line;
+    paging = i < pages.length - 1;
+    if (i < pages.length - 1) captionTimer = setTimeout(() => show(i + 1), 1800 + pages[i].length * 45);
+    else if (state !== "working") fadeCaption(4000 + pages[i].length * 30);
+  };
+  show(0);
+}
+/** Words split into captions that each fit the line's two rows. */
+function paginate(line) {
+  caption.dataset.kind = "monad";
+  const out = [], words = line.split(" ");
+  let page = "";
+  for (const w of words) {
+    const next = page ? `${page} ${w}` : w;
+    caption.textContent = next;
+    if (page && caption.scrollHeight > caption.clientHeight + 1) { out.push(page); page = w; }
+    else page = next;
+  }
+  if (page) out.push(page);
+  return out;
 }
 function step(text) {
   steps += 1;
-  if (Date.now() - wordsAt < 4000 && caption.dataset.kind === "monad") return;   // its own words lead
+  if (paging || (Date.now() - wordsAt < 4000 && caption.dataset.kind === "monad")) return;   // its own words lead
   say(text, "step");
 }
 
 function say(text, kind = "you") {
   clearTimeout(captionTimer);
+  if (kind !== "monad") paging = false;
   caption.textContent = text;
   caption.dataset.kind = kind;
   caption.setAttribute("data-on", "");

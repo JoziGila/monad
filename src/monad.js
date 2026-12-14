@@ -90,7 +90,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     // its words: spoken while they talk (the voice captions them as heard), else a caption above the box
-    onSpeech: (e) => (voice ? voice.talk.speech(e) : screen.broadcast({ type: "words", id: e.id, text: e.text.slice(-600), done: e.done })),
+    onSpeech: (e) => (voice ? voice.talk.speech(e) : screen.broadcast({ type: "words", id: e.id, text: e.done ? e.text.slice(0, 1200) : e.text.slice(-600), done: e.done })),
     onStep: ({ tool, args }) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text }); },
     listening: () => !!voice, onNews: (text) => !!voice?.talk.news(text),
   });

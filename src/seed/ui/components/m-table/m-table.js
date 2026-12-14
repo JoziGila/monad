@@ -4,6 +4,8 @@
 // From a script (a slider, chips, a search box), the table is the data:
 //   table.rows                      every row as {Header: value}, numbers parsed: [{Bike: "Vado", Range: 120, ...}]
 //   table.filter(row => row.Range >= 100)   shows only the rows that pass; filter() shows all again
+//   A number column may have gaps ("not stated", "–"): there the value is null, and a test that
+//   compares it fails, so keep the unknowns unless they asked otherwise: r.Range == null || r.Range >= 100
 //   table.sort("Range", "descending")       sorts by a header, as a header tap does
 // Their sort and filter go with every tap and message they send you, so you see what they see.
 const css = `
@@ -37,7 +39,7 @@ customElements.define("m-table", class extends HTMLElement {
     const names = this.heads.map((h, i) => text(h).replace(/[↑↓]/g, "").trim() || `col${i + 1}`);
     return Object.fromEntries(names.map((n, i) => {
       const t = text(r.cells[i]);
-      return [n, this.heads[i]?.dataset.sort === "num" ? num(t) ?? t : t];
+      return [n, this.heads[i]?.dataset.sort === "num" ? num(t) : t];
     }));
   }
 
@@ -64,7 +66,9 @@ customElements.define("m-table", class extends HTMLElement {
   enhance() {
     const rows = this.body;
     this.heads.forEach((th, c) => {
-      const numeric = rows.length && rows.every((r) => !r.cells[c] || num(r.cells[c].textContent) !== null || !r.cells[c].textContent.trim());
+      // numbers when most filled cells are: a gap ("not stated") doesn't turn the column into text
+      const filled = rows.map((r) => r.cells[c]?.textContent.trim()).filter(Boolean);
+      const numeric = filled.length > 0 && filled.filter((t) => num(t) !== null).length * 2 > filled.length;
       if (numeric) { th.classList.add("num"); rows.forEach((r) => r.cells[c]?.classList.add("num")); }
       // a header tap sorts and goes no further, so a card around the table neither opens nor fires
       if (!th.dataset.sort) { th.dataset.sort = numeric ? "num" : "text"; th.onclick = (e) => { e.stopPropagation(); this.sort(c); }; }

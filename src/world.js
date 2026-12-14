@@ -2,24 +2,37 @@
 // It is its own plain git repository (world/.git), completely separate from Monad's engine repo.
 // Every presented screen is a git commit, so history, restore, and Alt-arrow scrubbing come straight from git.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const WORLD_IGNORE = ".state/\n";
 const SCREEN_MSG = /^v(\d+) ([^\s:]+)/;
 
-export function openWorld(dir, seed) {
-  const fresh = !existsSync(join(dir, "ui", "home.html"));
-  for (const d of ["ui", "bin", ".state"]) mkdirSync(join(dir, d), { recursive: true });
-  if (fresh) for (const d of ["ui", "mind"]) cpSync(join(seed, d), join(dir, d), { recursive: true, force: false });
-  if (!existsSync(join(dir, ".gitignore"))) writeFileSync(join(dir, ".gitignore"), WORLD_IGNORE);
+/** Copy the seed into the world as plain new files (rw-r--r--), keeping any file already there.
+ * Written by hand, not cpSync: copying file modes onto some network volumes left seed files unreadable. */
+function plant(from, to) {
+  mkdirSync(to, { recursive: true });
+  for (const e of readdirSync(from, { withFileTypes: true })) {
+    const src = join(from, e.name), dst = join(to, e.name);
+    if (e.isDirectory()) plant(src, dst);
+    else if (!existsSync(dst)) writeFileSync(dst, readFileSync(src), { mode: 0o644 });
+    if (e.isFile()) chmodSync(dst, 0o644);
+  }
+}
 
+export function openWorld(dir, seed) {
+  for (const d of ["ui", "bin", ".state"]) mkdirSync(join(dir, d), { recursive: true });
   const git = (...args) =>
     execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (!existsSync(join(dir, ".git"))) git("init", "-q", "-b", "main");
 
-  if (!existsSync(join(dir, ".git"))) {
-    git("init", "-q", "-b", "main");
+  // A world with no first commit is new, or its first start died half way: (re)plant the seed and commit it.
+  let born = true;
+  try { git("rev-parse", "-q", "--verify", "HEAD"); } catch { born = false; }
+  if (!born || !existsSync(join(dir, "ui", "home.html"))) for (const d of ["ui", "mind"]) plant(join(seed, d), join(dir, d));
+  if (!existsSync(join(dir, ".gitignore"))) writeFileSync(join(dir, ".gitignore"), WORLD_IGNORE);
+  if (!born) {
     git("config", "user.name", "Monad");
     git("config", "user.email", "monad@localhost");
     git("add", "-A");

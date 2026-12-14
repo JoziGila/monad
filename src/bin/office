@@ -9,10 +9,10 @@ import { extname, join, resolve } from "node:path";
 
 const HELP = `office new <file.xlsx|.pptx|.docx>          an empty file
 office apply <file> <batch.jsonl>          commands, one per line ({"command": id, "params": {...}} or id={json}),
-                                           applied whole or not at all; ids: <engine> commands --search <word>
+                                           applied whole or not at all; ids: gridcraft-cli commands --search <word>, deckcraft-cli commands <word>, wordcraft-cli commands
 office render <file> [--sheet S | --slide N | --page N] [out.png]
                                            how a sheet, slide or page looks, to look at before it is ready
-office check <file>                        what is wrong in it: formulas (xlsx), structure (docx), slides as pictures (pptx)`;
+office check <file>                        what is wrong in it: formulas (xlsx), structure (docx), the story in slide titles (pptx)`;
 
 const ENGINES = { ".xlsx": "gridcraft-cli", ".xlsm": "gridcraft-cli", ".csv": "gridcraft-cli", ".pptx": "deckcraft-cli", ".docx": "wordcraft-cli" };
 const [verb, file, ...rest] = process.argv.slice(2);
@@ -28,16 +28,20 @@ function run(args) {
   try { return execFileSync(engine, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 }); }
   catch (e) {
     if (e.code === "ENOENT") fail(`office: ${engine} isn't installed here (it ships in Monad's image)`);
-    fail(`${engine}: ${(e.stderr || e.message).trim()}`);
+    const why = (e.stderr || e.message).trim();
+    fail(why.startsWith(engine) ? why : `${engine}: ${why}`);
   }
 }
+
+/** An engine's own output, without the lines about where it saved the temporary file. */
+const quiet = (text) => text.split("\n").filter((l) => !l.includes(temp)).join("\n");
 
 /** The batch as [id, params] pairs, from JSON lines or id={json} lines. */
 function commands(path) {
   return readFileSync(path, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((line, i) => {
     try {
       if (line.startsWith("{")) { const c = JSON.parse(line); return [c.command, c.params ?? {}]; }
-      const m = /^([\w.-]+)\s*(?:=|\s)\s*(\{.*\})?$/.exec(line);
+      const m = /^([\w.-]+)(?:\s*=?\s*(\{.*\}))?$/.exec(line);
       return [m[1], m[2] ? JSON.parse(m[2]) : {}];
     } catch { fail(`office: line ${i + 1} of ${path} isn't a command: ${line.slice(0, 120)}`); }
   });
@@ -60,10 +64,10 @@ try {
       process.stdout.write(run(["run", "--in", file, "--script", join(temp, "b.jsonl"), "--out", out, "--quiet"]));
     } else if (engine === "deckcraft-cli") {
       writeFileSync(join(temp, "b.txt"), list.map(([id, params]) => `${id}=${JSON.stringify(params)}`).join("\n"));
-      process.stdout.write(run(["run", "--in", file, "--cmd-file", join(temp, "b.txt"), "--save", out]));
+      process.stdout.write(quiet(run(["run", "--in", file, "--cmd-file", join(temp, "b.txt"), "--save", out])));
     } else {
       writeFileSync(join(temp, "b.json"), JSON.stringify({ commands: list.map(([command, params]) => ({ command, params })) }));
-      process.stdout.write(run(["run", "--file", resolve(file), "--script", join(temp, "b.json"), "--save", out]));
+      process.stdout.write(quiet(run(["run", "--file", resolve(file), "--script", join(temp, "b.json"), "--save", out])));
     }
     renameSync(out, file);   // all of it, or nothing: the file only changes once every command ran
     console.log(`Applied ${list.length} command${list.length === 1 ? "" : "s"} to ${file}.`);
@@ -77,9 +81,9 @@ try {
     if (engine === "gridcraft-cli") process.stdout.write(run(["check", file, "--max-report", "10"]));
     else if (engine === "wordcraft-cli") process.stdout.write(run(["validate", file]));
     else {
-      const info = JSON.parse(run(["info", file]));
-      run(["render", file, "--all", "--scale", "1", join(temp, "slides")]);
-      console.log(`${info.slides?.length ?? 0} slides. Render them (office render ${file} --slide N) and look: nothing clipped, hidden or overlapping, every number sourced.`);
+      const { slides = [] } = JSON.parse(run(["info", file]));
+      for (const sl of slides) console.log(`${sl.index}: ${sl.title || "(no title)"}`);
+      console.log(`${slides.length} slides; the story should read from the titles alone. Render each (office render ${file} --slide N) and look: nothing clipped, hidden or overlapping, every number sourced.`);
     }
   } else fail(HELP);
 } finally {
@@ -97,7 +101,8 @@ async function renderSheet(out) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
     await page.goto(`file://${html}`);
-    await page.screenshot({ path: out, fullPage: true });
+    const table = page.locator("table").first();   // the sheet itself, not the empty page around it
+    if (await table.count()) await table.screenshot({ path: out }); else await page.screenshot({ path: out, fullPage: true });
     await context.close();
   } finally { await browser.close(); }
 }

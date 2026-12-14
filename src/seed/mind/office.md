@@ -17,8 +17,9 @@ screen is where they see it first; the file is what they take away. See [[sheets
 - `office render files/x.pptx --slide 2 files/proofs/x-3.png`: how it looks (sheets: `--sheet`,
   documents: `--page`). Read the picture and fix what is wrong before you say it is ready.
 - `office check files/x.xlsx`: formulas recalculated and compared, the file read back.
-- The engines answer the rest: `gridcraft-cli commands --search border` lists command ids and their
-  parameters (`deckcraft-cli`, `wordcraft-cli` the same); `gridcraft-cli cat files/x.xlsx --range
+- The engines answer the rest: `gridcraft-cli commands --search border`, `deckcraft-cli commands
+  title` and `wordcraft-cli commands` list command ids and their parameters; `deckcraft-cli run --in
+  x.pptx --print --cmd 'slide.inspect={"index":0}'` gives a slide's shapes and their ids; `gridcraft-cli cat files/x.xlsx --range
   A1:F20` reads values; `info` tells what is in a file; `convert` writes .pdf, .csv, .md.
 
 ## Who builds it

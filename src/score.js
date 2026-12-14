@@ -18,14 +18,13 @@ export function conversations(entries) {
 /** The numbers of some entries: first word, stop delay, and what came of each pause. */
 export function score(entries) {
   const of = (type) => entries.filter((e) => e.type === type);
-  const resumed = of("resumed"), paused = of("paused");
+  const resumed = of("resumed"), paused = of("paused"), spoke = of("spoke");
+  const stage = (key) => spread(spoke.map((e) => e[key]).filter((x) => x !== undefined));
   return {
     from: entries[0]?.at, to: entries.at(-1)?.at,
-    first: spread(of("spoke").map((e) => e.total)),              // their pause → its first sound
+    first: stage("total"),                                       // their pause → its first sound
     // the wait, in stages from when Monad was asked: the model's first word, the first word of say, a whole sentence
-    begun: spread(of("spoke").filter((e) => e.begun !== undefined).map((e) => e.begun)),
-    say: spread(of("spoke").filter((e) => e.first !== undefined).map((e) => e.first)),
-    sentence: spread(of("spoke").map((e) => e.clause)),
+    begun: stage("begun"), say: stage("first"), sentence: stage("clause"),
     stop: spread(paused.map((e) => e.after)),                    // their sound → its voice stops
     pauses: paused.length,
     silence: spread(resumed.filter((e) => e.by === "silence").map((e) => e.after)),

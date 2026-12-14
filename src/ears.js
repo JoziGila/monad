@@ -79,46 +79,41 @@ async function writer(dir, names) {
   const f = (x) => join(dir, x), bpe = f("bpe.vocab");
   if (!existsSync(bpe)) writeFileSync(bpe, readFileSync(f("tokens.txt"), "utf8").split("\n").filter(Boolean).map((l) => `${l.split(" ")[0]}\t-1.0`).join("\n") + "\n");
   const model = await sherpa.OfflineRecognizer.createAsync({
-    featConfig: { sampleRate: RATE, featureDim: 80 },
+    featConfig: FEAT,
     modelConfig: { transducer: { encoder: f("encoder.int8.onnx"), decoder: f("decoder.int8.onnx"), joiner: f("joiner.int8.onnx") }, tokens: f("tokens.txt"), modelType: "nemo_transducer", numThreads: 2, provider: "cpu", debug: 0, ...(names.length ? { modelingUnit: "bpe", bpeVocab: bpe } : {}) },
     ...(names.length ? { decodingMethod: "modified_beam_search", maxActivePaths: 4, hotwordsScore: 2 } : {}),
   });
-  const hot = names.join("/");
-  return async (samples) => {
-    const stream = hot ? model.createStream(hot) : model.createStream();
-    stream.acceptWaveform({ samples, sampleRate: RATE });
-    return ((await model.decodeAsync(stream)) ?? model.getResult(stream)).text.trim();
-  };
+  return decode(model, names.join("/"));
 }
+
+const FEAT = { sampleRate: RATE, featureDim: 80 };
+/** Sound to text with a sherpa recognizer; `hot`: names to listen for. */
+const decode = (model, hot = "") => async (samples) => {
+  const stream = hot ? model.createStream(hot) : model.createStream();
+  stream.acceptWaveform({ samples, sampleRate: RATE });
+  return ((await model.decodeAsync(stream)) ?? model.getResult(stream)).text.trim();
+};
 
 /** Whisper turbo, heard beside Parakeet to compare the two on their real voice; too slow (~1.2 s a turn) to answer from. */
 async function whisper(dir) {
   const f = (x) => join(dir, x);
-  const model = await sherpa.OfflineRecognizer.createAsync({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { whisper: { encoder: f("encoder.int8.onnx"), decoder: f("decoder.int8.onnx"), language: "en", task: "transcribe" }, tokens: f("tokens.txt"), numThreads: 2, provider: "cpu", debug: 0 } });
-  return async (samples) => {
-    const stream = model.createStream();
-    stream.acceptWaveform({ samples, sampleRate: RATE });
-    return ((await model.decodeAsync(stream)) ?? model.getResult(stream)).text.trim();
-  };
+  return decode(await sherpa.OfflineRecognizer.createAsync({ featConfig: FEAT, modelConfig: { whisper: { encoder: f("encoder.int8.onnx"), decoder: f("decoder.int8.onnx"), language: "en", task: "transcribe" }, tokens: f("tokens.txt"), numThreads: 2, provider: "cpu", debug: 0 } }));
 }
 
 /** Chunks as one stretch of sound. */
 const flat = (chunks) => { const all = new Float32Array(chunks.length * CHUNK); chunks.forEach((c, i) => all.set(c, i * CHUNK)); return all; };
 
 export async function createEars({ dir, names = [], on }) {
-  const [speech, nods, write, done] = await Promise.all([speechDetector(join(dir, "speech.onnx")), nodDetector(join(dir, "nod.onnx")), writer(join(dir, "words"), names), turnEnd(join(dir, "turn.onnx"))]);
-  const second = existsSync(join(dir, "whisper")) ? await whisper(join(dir, "whisper")) : null;   // installed only to compare
-  let before = [], stretch = null, queue = Promise.resolve(), history = [];   // stretch: the speech going on now
+  const [speech, nods, write, done, second] = await Promise.all([speechDetector(join(dir, "speech.onnx")), nodDetector(join(dir, "nod.onnx")), writer(join(dir, "words"), names), turnEnd(join(dir, "turn.onnx")),
+    existsSync(join(dir, "whisper")) ? whisper(join(dir, "whisper")) : null]);   // whisper: installed only to compare
+  let stretch = null, queue = Promise.resolve(), history = [];   // stretch: the speech going on now; history: the last 8 s
 
   async function chunk(pcm, speaking) {
     const p = await speech(pcm), over = await nods(pcm, speaking);
     history.push(pcm); if (history.length > HISTORY) history.shift();
     if (!stretch) {
-      before.push(pcm);
-      if (before.length > BEFORE / MS) before.shift();
       if (p < SPEECH) return;
-      stretch = { sound: before, spoken: 0, quiet: 0, over: false, said: false, floor: false, nod: 0, noise: 0 };
-      before = [];
+      stretch = { sound: history.slice(-BEFORE / MS), spoken: 0, quiet: 0, over: false, said: false, floor: false, nod: 0, noise: 0 };
     } else stretch.sound.push(pcm);
     const s = stretch;
     if (p >= SILENCE) { s.spoken += MS; s.quiet = 0; s.judged = false; } else s.quiet += MS;
@@ -127,14 +122,15 @@ export async function createEars({ dir, names = [], on }) {
       s.over = true; s.nod = Math.max(s.nod, over.nod); s.noise = Math.max(s.noise, over.noise);
       if (!s.floor && over.floor > SURE && s.spoken >= HEARD) { s.floor = true; on({ type: "floor" }); }
     }
-    if (s.quiet < PAUSE && s.sound.length * MS < LONGEST) return;
+    const short = s.sound.length * MS < LONGEST;
+    if (s.quiet < PAUSE && short) return;
     // a pause in their own turn: Smart Turn hears whether they are done, or only thinking
-    if (!s.over && s.spoken >= SHORTEST && s.sound.length * MS < LONGEST) {
+    if (!s.over && s.spoken >= SHORTEST && short) {
       if (!s.judged) { s.judged = true; s.done = (await done(flat(history))) > DONE; }
       if (!s.done && s.quiet < WAIT) return;
     }
 
-    stretch = null; before = s.sound.slice(-BEFORE / MS);
+    stretch = null;
     const nothing = () => s.said && on({ type: "nod" });
     if (s.spoken < SHORTEST || (s.over && !s.floor && (s.nod > SURE || s.noise > SURE))) return nothing();   // a nod, a cough, a clatter: it plays on
     const sound = flat(s.sound), t = performance.now(), text = await write(sound);

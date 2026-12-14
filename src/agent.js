@@ -25,6 +25,7 @@ const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed
 const PREFIX = "mcp__custom-tools__";
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const MAX_WAKE = 24 * 60;  // minutes
+const UNREAD = 400;        // chars of closing text worth a word to the next turn
 const READERS = 3;         // copies that only look things up, at once
 const GUIDE_CHARS = 16_000; // of one MCP server's own instructions in the prompt
 
@@ -70,6 +71,7 @@ export async function createAgent({
 }) {
   const prompt = () => read(join(src, "prompt.md"));
   let mcpTrouble = "";
+  let unread = 0;   // characters of private text the last turn wrote after its screen was shown
 
   const now = () => {
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
@@ -77,6 +79,10 @@ export async function createAgent({
     const lines = [
       `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}).`,
     ];
+    if (unread) {
+      lines.push(`Your last turn ended with ${unread} characters of text after its last present. No one read them: they never leave your context. When the surface holds the answer, the turn is over.`);
+      unread = 0;
+    }
     if (mcpTrouble) {
       lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; say so on the screen and leave their figures off.`);
     }
@@ -321,6 +327,8 @@ export async function createAgent({
       }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text && !copy) onThought(text);
+      // a closing summary after the screen is done: told once, at the start of the next turn
+      if (!copy && !me.voice && m.stopReason === "stop" && me.cycle.presented) unread = text.length > UNREAD ? text.length : 0;
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length") {
         for (const c of m.content || []) {
           if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);

@@ -69,7 +69,7 @@ test("after a restart the screen carries on from the last committed version and 
   const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
   const world = openWorld(dir, seed);
   writeFileSync(world.path("ui", "budget.html"), "<h1>Budget v7</h1>");
-  world.commit("v7 budget.html: show budget");
+  await world.commit("v7 budget.html: show budget");
   writeFileSync(world.path("ui", "budget.html"), "<h1>an unpresented draft</h1>");
   const screen = createScreen(world);
   assert.equal(screen.version, 7);

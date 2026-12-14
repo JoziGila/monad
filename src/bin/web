@@ -15,7 +15,7 @@ const HELP = `web: the internet from your shell
   web browse <url> [--shot file.png] [--wait ms]
                                        open it in Chromium, print the text, optionally save a
                                        picture you can look at with read
-Search is free (DuckDuckGo); a BRAVE_API_KEY or EXA_API_KEY in Monad's keys is used instead when there is one.
+Search is free (DuckDuckGo); SEARXNG_URL (your own SearXNG), or a BRAVE_API_KEY or EXA_API_KEY in Monad's keys, is used instead when set.
 For clicks, forms and sign-ins, write a script: require("playwright") works here, and
 chromium.connect(process.env.MONAD_BROWSER) reaches the browser Monad already runs.`;
 
@@ -123,7 +123,8 @@ async function read(urls, max, js) {
 }
 
 // ---- search ---------------------------------------------------------------------------------
-// Free and keyless, plain HTTP: DuckDuckGo's HTML results (its lite page if the first says nothing). A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no shell
+// Free and keyless, plain HTTP: DuckDuckGo's HTML results (its lite page if the first says nothing),
+// or their own SearXNG when SEARXNG_URL names one. A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no shell
 // holds a key, src/hush.js).
 
 /** Monad's door for a keyed call, or the key itself when web runs on its own. */
@@ -185,6 +186,10 @@ async function search(q, n) {
     const res = await fetch(url, { method: body ? "POST" : "GET", body, headers: { "user-agent": UA, "accept-language": "en,*;q=0.5", ...(body ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, signal: AbortSignal.timeout(15000) });
     return res.ok ? res.text() : "";
   };
+  if (process.env.SEARXNG_URL) {   // their own SearXNG: many engines at once, no quota
+    const r = await json(await fetch(`${process.env.SEARXNG_URL.replace(/\/$/, "")}/search?q=${encodeURIComponent(q)}&format=json`, { signal: AbortSignal.timeout(15000) }));
+    return (r.results || []).slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content || "" }));
+  }
   const form = `q=${encodeURIComponent(q)}`;
   let found = ddgResults(await get(`https://html.duckduckgo.com/html/?${form}`).catch(() => ""), n);
   if (!found.length) found = liteResults(await get("https://lite.duckduckgo.com/lite/", form).catch(() => ""), n);

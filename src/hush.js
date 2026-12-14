@@ -27,7 +27,7 @@ export function loadKeys(dir) {
   const names = new Set([...text.matchAll(/^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=/gm)].map((m) => m[1]));
   for (const name of Object.keys(process.env)) if (/_API_KEY$/.test(name)) names.add(name);
   names.add("MONAD_KEYS").add("PI_CODING_AGENT_DIR");
-  for (const keep of ["MONAD_ORIGIN", "MONAD_HOST", "MONAD_PORT"]) names.delete(keep);   // settings, not secrets
+  for (const keep of ["MONAD_ORIGIN", "MONAD_HOST", "MONAD_PORT", "SEARXNG_URL"]) names.delete(keep);   // settings, not secrets
   process.env.MONAD_HUSH = [...names].sort().join(" ");
 }
 

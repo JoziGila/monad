@@ -143,9 +143,9 @@ by default (skip it with `npm install --omit=optional`). Type `/connect` or
 `/model` to switch.
 
 **Web search** is free and needs no key: DuckDuckGo's results over plain
-HTTP. A `BRAVE_API_KEY` or `EXA_API_KEY` is used instead if you
-add one. Secrets live in `~/.monad/keys`, outside the clone, so nothing can
-commit them; Monad adds a key to a call itself, so no shell or helper ever
+HTTP. Your own [SearXNG](https://github.com/searxng/searxng) (`SEARXNG_URL`),
+a `BRAVE_API_KEY` or an `EXA_API_KEY` is used instead if you add one.
+Secrets live in `~/.monad/keys`, outside the clone, so nothing can commit them; Monad adds a key to a call itself, so no shell or helper ever
 holds one.
 
 ```sh

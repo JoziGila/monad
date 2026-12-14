@@ -1,5 +1,5 @@
 /* Monad's theme: shadcn/ui tokens, tuned to the Geist look. Neutral greys, crisp 1px borders,
-   colour only for state. Any shadcn theme can replace this file. Light in :root, dark under
+   one highlight to spend on what matters, and colour for state. Any shadcn theme can replace this file. Light in :root, dark under
    .dark, which the page sets on <html> from the system's scheme. */
 
 :root {
@@ -7,9 +7,15 @@
   --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* state colours, the only colour on screen */
+  /* secondary text that still reads: Basecoat's 0.556 grey fails contrast once it gets small */
+  --muted-foreground: oklch(0.47 0 0);
+
+  /* the one hue to spend: the focal thing, the step they'd take next, native controls */
+  --highlight: oklch(0.55 0.2 256);
+
+  /* state colours; warning is dark enough to read as text on white */
   --positive: oklch(0.62 0.16 150);
-  --warning: oklch(0.72 0.15 70);
+  --warning: oklch(0.58 0.15 62);
   --info: oklch(0.6 0.19 255);
 
   --chart-1: oklch(0.205 0 0);
@@ -34,14 +40,15 @@
   --primary-foreground: oklch(0.145 0 0);
   --secondary: oklch(0.235 0 0);
   --muted: oklch(0.235 0 0);
-  --muted-foreground: oklch(0.66 0 0);
+  --muted-foreground: oklch(0.74 0 0);
+  --highlight: oklch(0.7 0.16 250);
   --accent: oklch(0.255 0 0);
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 13%);
   --ring: oklch(0.556 0 0);
 
   --positive: oklch(0.72 0.17 150);
-  --warning: oklch(0.8 0.15 75);
+  --warning: oklch(0.82 0.15 78);
   --info: oklch(0.68 0.16 250);
 
   --chart-1: oklch(0.985 0 0);

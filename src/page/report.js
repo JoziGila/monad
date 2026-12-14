@@ -48,6 +48,7 @@ export function overflow(stage) {
     if (worstX > SPILL) parts.push(`${Math.round(worstX)}px too wide`);
     found.push(`cut off: the screen is ${parts.join(" and ")} for the ${v.width}×${v.height} stage (${cut.slice(0, 4).map(describe).join("; ")}).`);
   }
+  stage.toggleAttribute("data-cut", worstY > SPILL);   // what doesn't fit stays in view, faded where it is cut
   const hidden = [];
   for (const el of stage.querySelectorAll("*")) {
     const o = getComputedStyle(el);
@@ -61,6 +62,14 @@ export function overflow(stage) {
       found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}.`);
     }
   }
+  // text too small to read on this stage, wherever its size came from (an arbitrary text-[10px] too)
+  const tiny = [];
+  for (const el of stage.querySelectorAll("*")) {
+    if (el.closest("svg") || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    const o = getComputedStyle(el);
+    if (parseFloat(o.fontSize) < 12.5 && o.visibility !== "hidden" && el.getClientRects().length) tiny.push(el);
+  }
+  if (tiny.length) found.push(`too small to read: ${tiny.length} text${tiny.length > 1 ? "s" : ""} under 13px (${tiny.slice(0, 3).map(describe).join("; ")}).`);
   return found;
 }
 
@@ -76,7 +85,7 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
       const data = await domToJpeg(document.body, {
         width: innerWidth, height: innerHeight, scale: 1, quality: 0.8,
         backgroundColor: getComputedStyle(document.body).backgroundColor,
-        filter: (n) => !["dock", "thought", "ghost", "aura"].includes(n.id),
+        filter: (n) => !["dock", "ghost", "aura"].includes(n.id),
       });
       return typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null;
     } catch (e) {

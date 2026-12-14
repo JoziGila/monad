@@ -1,0 +1,4 @@
+#!/bin/sh
+# pi: another mind, from your shell. A subagent is one run: pi -p --model <provider/id> "brief".
+# It shares your world, keys, MCP servers and browser; it does not share your conversation.
+exec node "$(dirname "$0")/../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" "$@"

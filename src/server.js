@@ -9,7 +9,7 @@ import { WebSocketServer } from "ws";
 import { iconSvg, nearbyIcons } from "./icons.js";
 import { local } from "./lock.js";
 import { PROBE_HEADER } from "./browser.js";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 
@@ -22,6 +22,11 @@ const TYPES = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".woff2": "font/woff2",
   ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
+
+// A would-be screen laid out at the person's size, for the agent and its subagents (src/bin/proof):
+// from this machine, with the token Monad hands to the shells it starts.
+export const PROOF_HEADER = "x-monad-proof";
+process.env.MONAD_PROOF ||= randomBytes(24).toString("hex");
 
 export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), probeSecret = () => null }) {
   // the server's own headless page (src/browser.js): from this machine, with the secret only this process knows
@@ -54,6 +59,13 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
 
   const server = http.createServer(async (req, res) => {
     if (req.url === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }).end("ok"); return; }
+    if (req.url.split("?")[0] === "/proof" && req.method === "POST" && req.headers[PROOF_HEADER] === process.env.MONAD_PROOF && local(req.headers)) {
+      let html = "";
+      for await (const chunk of req) html += chunk;
+      const { problems, image } = await screen.proof(html, { picture: /[?&]picture\b/.test(req.url) });
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ viewport: screen.viewport, problems, image }));
+      return;
+    }
     if (!(await allowed(req.headers))) {
       res.writeHead(403).end("forbidden");
       return;

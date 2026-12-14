@@ -2,12 +2,27 @@
 #   docker build -t monad . && docker run -p 4747:4747 -v monad:/data -e MONAD_ORIGIN=... monad
 # The engine is owned by root and Monad runs as "monad", so its shell can't change its own code;
 # it changes the engine by opening a pull request (src/prompt.md, last lines).
+# Office engines (Excel, PowerPoint, Word), built from pinned upstream commits; MIT or Apache-2.0.
+FROM rust:1.95-bookworm AS office
+ARG GRIDCRAFT=0a7149122223aeceef92076189c9a6ab55c7f03b
+ARG DECKCRAFT=f6060fbf913d5bde377ae4e54f1feb9790feab7a
+ARG WORDCRAFT=d63e7af4c662ddb76732993000b5132e12b6d7f8
+ENV CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_TARGET_DIR=/target
+RUN for e in gridcraft:$GRIDCRAFT deckcraft:$DECKCRAFT wordcraft:$WORDCRAFT; do \
+      name=${e%%:*}; rev=${e#*:}; \
+      git init -q /src/$name && cd /src/$name \
+      && git fetch -q --depth 1 https://github.com/storytold/$name.git $rev && git checkout -q FETCH_HEAD \
+      && cargo build --release --locked -p $name-cli \
+      && mkdir -p /out/bin /out/licenses/$name && cp /target/release/$name-cli /out/bin/ \
+      && cp LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md /out/licenses/$name/ || exit 1; \
+    done
+
 FROM node:22-bookworm-slim
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     NODE_ENV=production
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates curl patch tini fonts-liberation fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends git ca-certificates curl patch tini fonts-liberation fonts-noto-color-emoji python3 python3-numpy \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \
@@ -22,6 +37,8 @@ RUN npm ci --no-audit --no-fund \
  && patch -d node_modules/pi-claude-bridge -p1 < patches/pi-claude-bridge.patch \
  && npx playwright install --with-deps chromium \
  && npm cache clean --force
+COPY --from=office /out/bin/ /usr/local/bin/
+COPY --from=office /out/licenses/ /usr/share/licenses/
 COPY src ./src
 COPY checks ./checks
 

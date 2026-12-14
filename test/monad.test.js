@@ -4,13 +4,14 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, cpSync } from "node:fs";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
 import { openWorld } from "../src/world.js";
 import { iconSvg, iconProblems } from "../src/icons.js";
 import { startMonad } from "../src/monad.js";
+import { scriptLimit } from "../src/agent.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -28,6 +29,13 @@ test("resolveScreenFile normalizes ui/ filenames and rejects path traversal", ()
   assert.equal(resolveScreenFile("plans/day1.html"), "plans/day1.html");
   assert.equal(resolveScreenFile("../secret.html"), null);
   assert.equal(resolveScreenFile("a/../../b.html"), null);
+});
+
+test("a codemode script keeps a large output unless it sets its own limit; other tools are untouched", () => {
+  assert.match(scriptLimit("codemode", { code: "return 1" }).code, /^\/\/ @options: \{"max_output_tokens": 25000\}\nreturn 1$/);
+  const own = '// @options: {"max_output_tokens": 5}\nreturn 1';
+  assert.equal(scriptLimit("codemode", { code: own }).code, own);
+  assert.deepEqual(scriptLimit("bash", { command: "ls" }), { command: "ls" });
 });
 
 test("icons are Lucide by name, and a wrong name comes back with the nearest real ones", () => {
@@ -101,7 +109,7 @@ const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];
 const closing = [];   // what the model writes after a tool result, when not just stopping
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
-const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await app.agent.session.waitForIdle(); await new Promise((r) => setTimeout(r, 400)); };
+const settle = async () => { for (const ms of [50, 150]) { await new Promise((r) => setTimeout(r, ms)); await app.agent.session.waitForIdle(); } };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
 describe("end to end", { skip: !chromium && "Playwright is not installed" }, () => {
@@ -126,6 +134,7 @@ before(async () => {
 after(async () => { await browser?.close(); await app?.close(); });
 
 const e2e = test;
+const WIDE = `<main id="m"><div style="width:900px;height:40px">wide</div></main>`;   // fits a desktop, cut on a phone
 
 e2e("the person speaks, the agent writes ui/home.html, the screen morphs, and world/.git commits", async () => {
   script.push(() => fauxAssistantMessage([
@@ -139,12 +148,16 @@ e2e("the person speaks, the agent writes ui/home.html, the screen morphs, and wo
   assert.match(commits, /^v2 home\.html: hello$/m);
 });
 
-e2e("each step ends with one meter line, and web is on PATH", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web" }), present()]));
+e2e("each step ends with one meter line, and web, proof and pi are on PATH", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web proof pi office" }), present()]));
   await said("meter");
   await settle();
   const [shell, shown] = toolResults().slice(-2);
   assert.match(shell, /bin\/web/);
+  assert.match(shell, /bin\/proof/);
+  assert.match(shell, /bin\/pi/);
+  assert.match(shell, /bin\/office/);
+  assert.match(shell, /bin\/office/);
   assert.doesNotMatch(shell, /\[meter\]/);
   assert.match(shown, /\[meter\]/);
 });
@@ -196,7 +209,7 @@ e2e("live JSON updates: a page fetches /ui/stats.json and reacts to monad.on('ch
   assert.equal(faux.state.callCount, calls);
 });
 
-e2e("a screen that doesn't fit is never shown: it is laid out unseen first, and the agent hears what to fix", async () => {
+e2e("a screen that doesn't fit stays in view, faded, and the agent is told and nudged until it fits", async () => {
   const tall = Array.from({ length: 60 }, (_, i) => `<p>line ${i}</p>`).join("");
   const boxed = `<div class="card h-24"><section>${Array.from({ length: 12 }, (_, i) => `<p>row ${i}</p>`).join("")}</section></div>`;
   const versionBefore = app.screen.version;
@@ -208,35 +221,61 @@ e2e("a screen that doesn't fit is never shown: it is laid out unseen first, and 
   script.push((ctx) => { nudge = lastInput(ctx); return fauxAssistantMessage([present({ file: "overflow.html", html: `<main id="m"><p id="fits">Fits</p><button>Dead</button></main>` })]); });
   await said("too much");
   await settle();
-  const [refused, shown] = toolResults().slice(-2);
-  assert.match(refused, /doesn't fit/);
-  assert.match(refused, /cut off: the screen is \d+px too tall/);
-  assert.match(refused, /cut off: div\.card\.h-24 .*hides \d+px of what it holds/);
-  assert.match(nudge, /no present ran/);
-  assert.equal(app.screen.version, versionBefore + 1, "the screen that doesn't fit never went out");
+  const [cut, shown] = toolResults().slice(-2);
+  assert.match(cut, /NOT FITTING/);
+  assert.match(cut, /cut off: the screen is \d+px too tall/);
+  assert.match(cut, /cut off: div\.card\.h-24 .*hides \d+px of what it holds/);
+  assert.match(nudge, /still cut off/);
+  assert.equal(app.screen.version, versionBefore + 2, "the cut screen was shown too");
   assert.equal(await page.textContent("#fits"), "Fits");
+  assert.equal(await page.getAttribute("#stage", "data-cut"), null);
   assert.doesNotMatch(shown, /data-action|can be tapped/, "a plain answer is not asked for buttons");
 });
 
-e2e("text is private thought, and a turn that never presents is nudged to present", async () => {
+e2e("plain text is a caption above the box, never the screen, and needs no present", async () => {
+  const calls = faux.state.callCount;
   script.push(() => fauxAssistantMessage("Here is the answer in prose."));
-  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">On screen</h1></main>` })]));
   await said("answer in text");
-  await page.waitForFunction(() => document.querySelector("#t")?.textContent === "On screen");
   await settle();
+  assert.equal(faux.state.callCount, calls + 1, "words alone are an answer: no nudge");
+  assert.match(await page.textContent("#caption"), /Here is the answer in prose/);
   assert.doesNotMatch(await page.textContent("#stage"), /Here is the answer/);
 });
 
-e2e("a long summary after the screen is done is named once, at the start of the next turn", async () => {
-  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Done</h1></main>` })]));
-  closing.push("To recap what I did: ".repeat(40));
-  await said("do it");
+e2e("a turn with no words and no present is nudged once", async () => {
+  let nudge = "";
+  script.push(() => fauxAssistantMessage([]));
+  script.push((ctx) => { nudge = lastInput(ctx); return fauxAssistantMessage("Done."); });
+  await said("silent");
   await settle();
-  let note = "";
-  script.push((ctx) => { note = JSON.stringify(ctx.messages.slice(-3)); return fauxAssistantMessage([present()]); });
-  await said("and again");
+  assert.match(nudge, /Nothing reached them/);
+});
+
+e2e("a file dropped in inbox/ wakes the agent with what it says, and is gone", async () => {
+  let heard = "";
+  script.push((ctx) => { heard = lastInput(ctx); return fauxAssistantMessage("Noted."); });
+  writeFileSync(app.world.path("inbox", "flights"), "flights are done: files/flights.md");
+  await new Promise((r) => setTimeout(r, 400));
   await settle();
-  assert.match(note, /ended with \d+ characters of text after its last present\. No one read them/);
+  assert.match(heard, /inbox\/flights: flights are done: files\/flights\.md/);
+  assert.equal(existsSync(app.world.path("inbox", "flights")), false);
+});
+
+e2e("proof checks a page file against their stage, and can picture it, without showing it", async () => {
+  writeFileSync(app.world.path("ui", "draft.html"), `<main id="m">${Array.from({ length: 80 }, (_, i) => `<p>line ${i}</p>`).join("")}</main>`);
+  writeFileSync(app.world.path("ui", "small.html"), `<main id="m"><h1>Small</h1></main>`);
+  const bin = new URL("../src/bin/proof", import.meta.url).pathname;
+  // never execFileSync here: proof calls back into this very process
+  const run = (args) => new Promise((done) => execFile(bin, args, { cwd: app.world.dir, encoding: "utf8" }, (e, out) => done({ out, code: e?.code ?? 0 })));
+  const bad = await run(["draft"]);
+  assert.equal(bad.code, 2, bad.out);
+  assert.match(bad.out, /cut off/);
+  const good = await run(["small.html", "--picture", "files/small.jpg"]);
+  assert.equal(good.code, 0, good.out);
+  assert.match(good.out, /Fits their \d+×\d+ stage/);
+  assert.match(good.out, /Picture: files\/small\.jpg/);
+  assert.deepEqual([...readFileSync(app.world.path("files", "small.jpg")).subarray(0, 2)], [0xff, 0xd8]);
+  assert.notEqual(app.screen.file, "draft.html");
 });
 
 e2e("the prompt stays byte-stable and each turn only appends, so the cache keeps hitting", async () => {
@@ -366,25 +405,47 @@ e2e("a present into an id that isn't there changes nothing and says so", async (
   assert.equal(await page.$("#lost"), null);
 });
 
-e2e("a resize reflows by itself; only a new kind of screen wakes the agent", async () => {
+e2e("a part a subagent built fills its element by id, unjudged", async () => {
+  mkdirSync(app.world.path("ui", "parts"), { recursive: true });
+  writeFileSync(app.world.path("ui", "parts", "today.html"), `<h3>Today</h3><p id="ready">Built elsewhere</p>`);
+  script.push(() => fauxAssistantMessage([present({ at: "today", part: "parts/today.html" })]));
+  await said("the part is ready");
+  await page.waitForSelector("#today #ready");
+  await settle();
+  assert.match(readFileSync(app.world.path("ui", "week.html"), "utf8"), /Built elsewhere/);
+  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  assert.ok(result.content.every((c) => c.type === "text"));
+});
+
+e2e("a resize reflows by itself; only a screen that no longer fits wakes the agent", async () => {
   script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m" class="grid grid-cols-3 gap-4"><article id="a">a</article><article id="b">b</article><article id="c">c</article></main>` })]));
   await said("three across");
   await page.waitForSelector("#c");
   await settle();
   const calls = faux.state.callCount;
   await page.setViewportSize({ width: 1100, height: 700 });
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(1000);
   assert.equal(faux.state.callCount, calls);
 
-  let note = "";
-  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present()]); });
   await page.setViewportSize({ width: 400, height: 800 });
   const columns = await page.evaluate(() => getComputedStyle(document.querySelector("#m")).gridTemplateColumns.split(" ").length);
   assert.equal(columns, 1);
-  await new Promise((r) => setTimeout(r, 1500));
-  await settle();
-  assert.match(note, /from desktop to phone/);
+  await page.waitForTimeout(1000);
+  assert.equal(faux.state.callCount, calls, "it reflowed to one column and still fits: nobody woken");
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(1000);
+
+  let note = "";
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: WIDE })]));
+  await said("wide");
+  await settle();
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Narrow</h1></main>` })]); });
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.waitForTimeout(1000);
+  await settle();
+  assert.match(note, /from desktop to phone.*no longer fits/);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(1000);
 });
 
 e2e("a view's script reruns when its text changes, and what it set survives later presents", async () => {
@@ -444,29 +505,35 @@ e2e("with every page closed, a screen is still laid out, checked and pictured", 
 
 e2e("a resize during a turn is heard once the turn ends", async () => {
   const heard = [];
-  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 3" })]));
-  for (let i = 0; i < 3; i++) script.push((ctx) => { heard.push(lastInput(ctx)); return fauxAssistantMessage(/phone/.test(lastInput(ctx)) ? [present()] : []); });
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: WIDE })]));
+  await said("wide again");
+  await settle();
+  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2" })]));
+  for (let i = 0; i < 3; i++) script.push((ctx) => { heard.push(lastInput(ctx)); return fauxAssistantMessage(/no longer fits/.test(lastInput(ctx)) ? [present({ file: "home.html", html: `<main id="m"><h1>Narrow</h1></main>` })] : "ok"); });
   await said("take a while");
   await page.waitForTimeout(500);
   await page.setViewportSize({ width: 400, height: 800 });
   await settle();
-  await page.waitForTimeout(2500);
-  await settle();
-  assert.ok(heard.some((t) => /from desktop to phone/.test(t)), heard.join("\n---\n"));
-  await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForTimeout(1500);
+  await settle();
+  assert.ok(heard.some((t) => /no longer fits/.test(t)), heard.join("\n---\n"));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(1000);
   await settle();
   script.length = 0;
 });
 
 e2e("a second page opened at another kind of size wakes the agent", async () => {
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: WIDE })]));
+  await said("wide once more");
+  await settle();
   let note = "";
-  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present()]); });
+  script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1>Narrow</h1></main>` })]); });
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
   await phone.goto(page.url());
-  await phone.waitForTimeout(2000);
+  await phone.waitForTimeout(1200);
   await settle();
-  assert.match(note, /from desktop to phone/);
+  assert.match(note, /no longer fits/);
   await phone.close();
   script.length = 0;
 });

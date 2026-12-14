@@ -10,7 +10,7 @@ import { createVoice } from "/page/voice.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
-const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status"), thoughtEl = $("#thought");
+const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // theme.css's curve (a module runs only once the stylesheets before it have loaded); a theme
 // without one gets CSS's own default, as the stylesheets do
@@ -47,9 +47,11 @@ function receive(msg) {
     case "notice": return say(msg.text, msg.level);
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
-    case "thought": return thought(msg.text);
+    case "words": return words(msg);
+    case "step": return step(msg.text);
     case "voice": return voice.receive(msg);
     case "proof": return inOrder(() => proof(msg));
+    case "proof-drop": return dropProof?.();
     case "sessions": return sessions.show(msg.list);
   }
 }
@@ -340,9 +342,10 @@ async function loaded(root, ms) {
 
 // ---------------------------------------------------------------- proof
 
-// Before a screen is shown, it is laid out here, unseen, on a stage of the same size: if it
-// doesn't fit, it never reaches them, and the agent hears what to fix.
-async function proof({ id, html }) {
+// A page file laid out here, on a stage of the same size, unseen: what is cut off or broken in it.
+// With hold (on the server's headless page only), it stays in view until the server has pictured it.
+let dropProof = null;
+async function proof({ id, html, hold }) {
   const layer = Object.assign(document.createElement("main"), { id: "proof" });
   try {
     await prepaint(html);
@@ -350,8 +353,11 @@ async function proof({ id, html }) {
     document.body.append(layer);
     autoload(layer);
     await loaded(layer, 1500);
+    if (hold) layer.dataset.hold = "";
     send({ type: "answer", id, answer: overflow(layer) });
+    if (hold) await new Promise((r) => { dropProof = r; setTimeout(r, 6000); });
   } finally {
+    dropProof = null;
     layer.remove();
   }
 }
@@ -461,18 +467,16 @@ addEventListener("resize", () => {
 
 // ---------------------------------------------------------------- dock
 
-let since = 0, clockIv, captionTimer;
+let captionTimer, steps = 0;
 
 function presence(next, at, wake) {
-  if (next === "working" && state !== "working") thoughtEl.hidden = true;
+  if (next === "working" && state !== "working") steps = 0;
+  const finished = state === "working" && next === "idle";
   state = next;
-  if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
   $("#composer").toggleAttribute("data-working", next === "working");
   placeholder();
-  clearInterval(clockIv);
   statusEl.removeAttribute("data-on"); statusEl.title = "";
-  if (next === "working") clockIv = setInterval(tick, 1000);
   if (next === "idle") {
     if (wake?.at) {
       statusEl.textContent = `back ${hm(wake.at)}`;
@@ -480,20 +484,33 @@ function presence(next, at, wake) {
       statusEl.title = "Monad will check back by itself then";
     }
     for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
-    if (caption.dataset.kind === "you") fadeCaption(2500);
+    // a clear finish: the work line says so, then goes quiet
+    if (finished && (caption.dataset.kind === "step" || caption.dataset.kind === "you")) say(steps > 1 ? `Done · ${steps} steps` : "Done", "done");
+    if (caption.dataset.kind === "monad") fadeCaption(4000 + caption.textContent.length * 30);
   }
 }
 
 // the line in the box: the conversation while there is one, else what words would do now
 function placeholder() {
   input.placeholder = voice.line || (zoom.current ? "Ask about this"
-    : state === "working" ? "Add to that, or press Esc to stop"
+    : state === "working" ? "Add to that"
     : state === "offline" ? "Reconnecting…" : "Say something");
 }
 
-function tick() {
-  const s = Math.round((Date.now() - since) / 1000);
-  if (s >= 8) { statusEl.textContent = `${s}s`; statusEl.setAttribute("data-on", ""); }
+// The work line: Monad's own words as it writes them (spoken too, while they talk), and between
+// them the step it is on, in plain words. Nothing here is guessed: words and steps are real.
+let wordsAt = 0;
+function words({ text, done }) {
+  const line = text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
+  if (!line) return;
+  wordsAt = Date.now();
+  say(line.length > 220 ? `…${line.slice(-220)}` : line, "monad");
+  if (done && state !== "working") fadeCaption(4000 + line.length * 30);
+}
+function step(text) {
+  steps += 1;
+  if (Date.now() - wordsAt < 4000 && caption.dataset.kind === "monad") return;   // its own words lead
+  say(text, "step");
 }
 
 function say(text, kind = "you") {
@@ -550,27 +567,7 @@ function waiting(msg) {
   say("A new screen is ready · Alt → or Esc to see it", "info-hold");
 }
 
-// Inner voice (Alt+T)
-let thoughtsOn = localStorage.getItem("monad.thoughts") === "1";
-let thoughtTimer;
-function thought(text) {
-  if (!thoughtsOn) return;
-  thoughtEl.textContent = text.replace(/\*\*|__|`/g, "");
-  thoughtEl.hidden = false;
-  thoughtEl.removeAttribute("data-fading");
-  clearTimeout(thoughtTimer);
-  thoughtTimer = setTimeout(() => thoughtEl.setAttribute("data-fading", ""), 12000);
-}
-
 addEventListener("keydown", (e) => {
-  if (e.altKey && e.code === "KeyT") {
-    e.preventDefault();
-    thoughtsOn = !thoughtsOn;
-    localStorage.setItem("monad.thoughts", thoughtsOn ? "1" : "0");
-    if (!thoughtsOn) thoughtEl.hidden = true;
-    say(thoughtsOn ? "Showing Monad's inner voice · Alt T to hide" : "Inner voice hidden", "info");
-    return;
-  }
   if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !input.value) {
     e.preventDefault();
     return send({ type: "scrub", step: e.key === "ArrowLeft" ? -1 : 1 });

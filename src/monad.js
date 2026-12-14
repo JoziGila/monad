@@ -19,7 +19,7 @@ import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
 import { lockFromEnv } from "./lock.js";
 import { startBrowser } from "./browser.js";
-import { converse, journal, plain } from "./voice.js";
+import { converse, journal, plain, stepNote } from "./voice.js";
 
 const src = import.meta.dirname;
 const repo = resolve(process.env.MONAD_REPO || join(src, ".."));
@@ -86,8 +86,10 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   agent = await createAgent({
     world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
-    onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
-    listening: () => !!voice, onSpeech: (e) => voice?.talk.speech(e), onNews: (text) => !!voice?.talk.news(text),
+    // its words: spoken while they talk (the voice captions them as heard), else a caption above the box
+    onSpeech: (e) => (voice ? voice.talk.speech(e) : screen.broadcast({ type: "words", id: e.id, text: e.text.slice(-600), done: e.done })),
+    onStep: ({ tool, args }) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text }); },
+    listening: () => !!voice, onNews: (text) => !!voice?.talk.news(text),
   });
   connect = createConnect({
     runtime: agent.models,
@@ -109,19 +111,18 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     kindTimer = setTimeout(() => {
       const now = sizeClass(screen.viewport), was = screen.shownClass;
       const cut = (screen.lastReport.v === screen.version ? screen.lastReport.problems : []).filter((p) => p.startsWith("cut off"));
-      const newKind = was && now !== was, newlyCut = cut.length && cutWoke !== screen.version;
-      if (!(newKind || newlyCut) || screen.overlaid) return;
+      // a screen that reflowed and still fits needs nobody: only one that no longer fits wakes the mind
+      const newlyCut = cut.length && cutWoke !== screen.version;
+      if (!newlyCut || screen.overlaid) { screen.shownClass = now; return; }
       if (state !== "idle") {
         missed = true;
         return;
       }
       screen.shownClass = now;
-      if (cut.length) cutWoke = screen.version;
+      cutWoke = screen.version;
       const [w, h] = screen.viewport.window;
-      const change = newKind ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
-      agent.window(cut.length
-        ? `${change} (${w}×${h} window), and ui/${screen.file} (v${screen.version}) no longer fits: ${cut.join(" ")} They can't scroll, so recompose it for this screen and present again.`
-        : `${change} (${w}×${h} window). It reflowed and everything still fits; recompose only if this kind of screen deserves a different layout.`);
+      const change = was && now !== was ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
+      agent.window(`${change} (${w}×${h} window), and ui/${screen.file} (v${screen.version}) no longer fits: ${cut.join(" ")} They can't scroll, so recompose it for this screen and present again.`);
     }, 800);
   };
 
@@ -163,12 +164,11 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       const { openSound } = await import("./sound.js");
       const mine = { page };
       mine.talk = converse({
-        mind: { hear: (words) => agent.hear(words), get jobs() { return agent.jobs; }, progress: () => agent.progress() }, openSound, send, log: aloud.log,
+        mind: { hear: (words) => agent.hear(words) }, openSound, send, log: aloud.log,
         names: () => [...new Set(`Monad ${plain(screen.html)}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
-        ended: (why, timeline) => { if (voice === mine) voice = null; agent.quiet(timeline); },
+        ended: () => { if (voice === mine) voice = null; },
       });
       voice = mine;
-      agent.listen().catch(() => {});   // its first words then hit a warm cache
     } catch (e) { send({ type: "voice", state: "off", reason: e.message }); }
   }
   const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };

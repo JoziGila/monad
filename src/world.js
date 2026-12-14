@@ -1,4 +1,5 @@
-// The world: one folder holding everything alive (ui/, bin/, mind/), and pi's sessions in .state/.
+// The world: one folder holding everything alive (ui/, bin/, mind/), inbox/ (a file there wakes
+// Monad), and pi's sessions in .state/.
 // It is its own plain git repository (world/.git), completely separate from Monad's engine repo.
 // Every presented screen is a git commit, so history, restore, and Alt-arrow scrubbing come straight from git.
 
@@ -9,7 +10,7 @@ import { join } from "node:path";
 const WORLD_IGNORE = ".state/\n";
 // Never history: installed packages and caches. Thousands of small files make every save crawl on a
 // network disk. Kept in .git/info/exclude so the world's own .gitignore stays its own.
-const NEVER = ["node_modules/", ".cache/", "__pycache__/", ".venv/"];
+const NEVER = ["node_modules/", ".cache/", "__pycache__/", ".venv/", "inbox/"];
 const READ_MS = 20_000, SAVE_MS = 120_000;
 const SCREEN_MSG = /^v(\d+) ([^\s:]+)/;
 
@@ -28,7 +29,7 @@ function plant(from, to, again) {
 }
 
 export function openWorld(dir, seed) {
-  for (const d of ["ui", "bin", ".state"]) mkdirSync(join(dir, d), { recursive: true });
+  for (const d of ["ui", "bin", "inbox", ".state"]) mkdirSync(join(dir, d), { recursive: true });
   // Reads are quick and synchronous, but bounded so a stuck git can't hang the server for good.
   const git = (...args) =>
     execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: READ_MS, killSignal: "SIGKILL" }).trim();

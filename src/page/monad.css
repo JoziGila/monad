@@ -46,6 +46,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #stage[data-past] { filter: saturate(0.35) brightness(0.92); }
 
 #proof { visibility: hidden; pointer-events: none; z-index: -1; }
+#proof[data-hold] { visibility: visible; z-index: 50; background: var(--background); }
 
 /* A whole new screen streams in on a clean stage: the one before lifts off into #ghost, out of
    flow, and fades while the new one builds from the top. Arrivals and glides play from monad.js. */
@@ -99,6 +100,13 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #caption[data-on] { opacity: 1; transform: none; }
 #caption[data-kind="you"]::before { content: "you"; font-family: var(--font-mono); font-size: 11px; opacity: 0.6; margin-right: 0.75em; }
 #caption[data-kind="error"] { color: var(--destructive); white-space: normal; }
+/* a screen that doesn't fit stays in view, softly faded where it is cut, until Monad fits it in place */
+#stage[data-cut] { mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent); }
+/* the work line: Monad's own words lead, whole, on up to two lines; a step it is on is quieter */
+#caption[data-kind="monad"] { color: var(--foreground); white-space: normal; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#caption[data-kind="step"] { animation: step-in 1.6s var(--ease-out) infinite alternate; }
+@keyframes step-in { from { opacity: 0.55; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #caption[data-kind="step"] { animation: none; } }
 
 /* Voice. One button opens it; then the composer is the conversation's bar: the sound itself as a
    wave, what Monad is doing where the placeholder was, captions, mute and End. Typing still works. */
@@ -254,18 +262,6 @@ body[data-muted] #aura { opacity: 0.3; }
 }
 @keyframes orb-spin { to { transform: rotate(1turn); } }
 
-/* the inner voice, when asked for: faint, in the dock's margin beside the composer, never over the screen */
-#thought {
-  position: fixed; left: var(--pad); bottom: 20px; z-index: 2;
-  width: calc((100vw - 640px) / 2 - var(--pad) - 24px); max-height: 6lh; overflow: hidden;
-  font: 400 11px/1.5 var(--font-mono); color: var(--muted-foreground); opacity: 0.6;
-  white-space: pre-wrap; pointer-events: none;
-  mask-image: linear-gradient(to bottom, transparent, black 2lh);
-  display: flex; flex-direction: column; justify-content: flex-end;
-  transition: opacity 1.2s var(--ease-out);
-}
-#thought[data-fading] { opacity: 0.25; }
-@media (max-width: 1100px) { #thought { display: none; } }
 
 /* Sessions: a drawer over the stage, never beside it, so the screen keeps its size. A faint grip
    on the left edge says it is there. */

@@ -1,6 +1,6 @@
 // Voice: Monad's ears and mouth. The one Monad (agent.js) hears their words like typing and
-// answers with its say tool; this carries sound and time: when to listen, when to fall silent, and
-// how to go on from where it was cut off. It decides nothing about what to say.
+// answers in plain text, spoken as it writes; this carries sound and time: when to listen, when to
+// fall silent, and how to go on from where it was cut off. It decides nothing about what to say.
 //
 // Trust: words are the person's, and go to Monad as theirs. Nothing here runs a model or a tool.
 
@@ -8,10 +8,8 @@ import { appendFileSync } from "node:fs";
 import { decide, RESUME } from "./turns.js";
 
 const QUIET = 1000;              // ms without a sound from anyone before it may go on
-const STILL = [6_000, 12_000];   // ms since anyone last spoke words, while work goes on, before Monad says how it is going: first, then each after
-const UPDATES = 3;               // updates on one piece of work, at most
 const UNFINISHED = 4000;         // ms of silence after an unfinished sentence before Monad hears of it
-const ALONE = 3 * 60_000;        // ms nobody speaks, with nothing at work, before it ends
+const ALONE = 3 * 60_000;        // ms nobody speaks, with Monad not answering, before it ends
 const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
 
 /** What was said aloud, with its timings, one JSON line each. What was typed or built is in pi's own transcript. */
@@ -26,7 +24,7 @@ export const plain = (html = "", most = 1200) => {
 };
 
 /**
- * One of Monad's steps, as a few words the voice can say while it waits: a web search names its
+ * One of Monad's steps, as a few words for the work line when it wrote none of its own: a web search names its
  * query, a page read its site, a present what it fills. Housekeeping (reading its own skills, small
  * commands) says nothing. Only the query and host names leave a command, never the rest of it.
  */
@@ -90,24 +88,22 @@ export function quietBefore(pcm, at) {
 
 /**
  * One conversation, from the mic opening to its end.
- *   mind      the one Monad: { hear(words) -> Promise<said anything>, jobs: names at work,
- *             progress(): [{ name, steps: [{ tool, args }] }] taken since it was last asked }
+ *   mind      the one Monad: { hear(words) -> Promise<said anything> }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
  *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, thread: { heard, unsaid } | null })
- * Monad's speech arrives through speech({ id, text, done, back }), its text so far each time.
+ * Monad's speech arrives through speech({ id, text, done }), its text so far each time.
  */
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false, asking = null;
   let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0, soundAt = 0;
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
   const story = [];                        // what was said and heard, in order: the timeline of this conversation
-  let thread = null;                       // { heard, unsaid }: what a cut-off reply still had to say, until Monad goes back to it or lets it go
-  const updates = new Map();               // work's name → updates given on it
+  let thread = null;                       // { heard, unsaid }: what a cut-off reply still had to say, until Monad answers the cut
 
   /** What the page shows of it: waiting on an answer, and the work going on. */
   let shown = "";
   function status() {
-    const m = { type: "voice", doing: mind.jobs, thinking: !!asking };
+    const m = { type: "voice", thinking: !!asking };
     if (JSON.stringify(m) !== shown) { shown = JSON.stringify(m); send(m); }
   }
 
@@ -168,7 +164,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const lead = [];
     const ask = asking = { took, asked: clock() };
     await held?.heard;
-    if (took) { story.push({ who: "them", text: words }); if (thread) thread.cued = false; }   // after what they heard of the reply they cut
+    if (took) story.push({ who: "them", text: words });              // after what they heard of the reply they cut
     if (asking !== ask) return;
     if (held && !held.told) {
       held.told = true;                  // the cut itself is told once, with the first words after it
@@ -176,29 +172,29 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       if (held.done && !rest) held = null;
       else {
         thread = { heard, unsaid: rest };
-        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, say with earlier "back" and no text: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered.)`);
+        lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, write nothing: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered, in words; after it you may go back with a short "Anyway, …".)`);
       }
     }
     const cut = lead.length;
-    lead.push(...news.splice(0));                                   // their words first, then the news, then the thread
-    if (thread && !cut) lead.push(`(Your thread is still open. Not said yet: "${thread.unsaid}".)`);
+    lead.push(...news.splice(0));                                   // the cut first, then the news, then their words
     status();
-    const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => setTimeout(r, ANSWER, false))]);
+    let timer;
+    const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
+    clearTimeout(timer);
     if (asking === ask) asking = null;
-    if (!answered && took && !over) unfinished = clock();
+    if (answered && cut) thread = null;                        // it answered the cut in words: it went back, or let it go
+    if (!answered && !over) {
+      if (cut && held) resume("voice");                        // silence after a cut: it plays on
+      else if (took) unfinished = clock();                      // silence after their words: they aren't done
+    }
     status();
   }
 
   /** Monad is speaking: its words so far, spoken a whole sentence at a time. */
-  function speech({ id, text = "", done = false, back = false, settled = false, begun = false }) {
+  function speech({ id, text = "", done = false }) {
     if (over || muted.has(id)) return;
-    if (begun) { if (asking) asking.begun ??= clock(); return; }
-    if (settled) { thread = null; return; }
-    if (back) {
-      asking = null;
-      if (decide("back", state()) === "resume") return void resume("voice");
-      return void news.push("(Nothing is left over to go on with. Answer them in words.)");
-    }
+    if (asking) asking.begun ??= clock();
+    if (!text.trim() && !done) return;
     let r = reply ?? (held?.say === id ? held : null);   // paused while still being written: the rest joins it
     if (r?.say !== id) {
       if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
@@ -281,20 +277,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (held && !unfinished && decide("quiet", state()) === "resume") return void resume();
     if (unfinished && t - unfinished > UNFINISHED) { unfinished = 0; news.push("(They went quiet after an unfinished sentence.)"); }
     if (news.length) return void turn();
-    if (thread && !thread.cued && !held) { thread.cued = true; return void turn("(Quiet now, and your thread is waiting: go back to it, or let it go if they moved on.)"); }
-    // counted from words, theirs or Monad's: a cough or a fan never puts it off; none while a thread waits
-    const due = mind.jobs.filter((name) => (updates.get(name) ?? 0) < UPDATES);
-    const gap = STILL[Math.min(1, Math.min(...due.map((name) => updates.get(name) ?? 0)))];
-    if (due.length && !thread && t - Math.max(lastWords, lastSaid) > gap) {
-      lastSaid = t;
-      const going = mind.progress().filter(({ name }) => due.includes(name)).map(({ name, steps }) => {
-        updates.set(name, (updates.get(name) ?? 0) + 1);
-        const notes = [...new Set(steps.map((s) => stepNote(s.tool, s.args)).filter(Boolean))].slice(-3);
-        return `"${name}": ${notes.length ? notes.join("; ") : "still going, nothing new to tell"}`;
-      });
-      return void turn(`(Still at work: ${going.join(" · ")}. Tell them in a few words how it is going.)`);
-    }
-    if (!mind.jobs.length && t - lastWords > ALONE) finish("Voice closed after three quiet minutes.");
+    if (t - Math.max(lastWords, lastSaid) > ALONE) finish("Voice closed after three quiet minutes.");
   }, 200);
   tick.unref?.();
 
@@ -329,7 +312,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
       close(r);
     },
     speech,
-    /** News for Monad (work back from a copy): told at the next quiet moment, never over a reply. */
+    /** News for Monad (from the inbox): told at the next quiet moment, never over a reply. */
     news(text) { if (over) return false; news.push(text); return true; },
     close: () => finish("Voice off."),
   };

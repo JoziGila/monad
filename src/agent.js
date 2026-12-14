@@ -13,6 +13,7 @@
 // marked as the inbox's, never as theirs.
 
 import hush from "./hush.js";
+import { stepsFile } from "./steps.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
@@ -535,6 +536,8 @@ export async function createAgent({
     },
 
     keepPicture,
+    /** Helpers at work in the background, with their steps so far. */
+    helpers: () => helpersIn(world.path(".state", "helpers")),
     async dispose() {
       clearTimeout(wakeTimer);
       clearTimeout(inboxTimer);
@@ -544,6 +547,17 @@ export async function createAgent({
       await runtime.dispose();
     },
   };
+}
+
+/** Helpers running in the background (bin/pi --bg), each with its steps so far (src/steps.js). */
+export function helpersIn(dir) {
+  let names = [];
+  try { names = readdirSync(dir).filter((n) => n.endsWith(".pid")).map((n) => n.slice(0, -4)).sort(); } catch { return []; }
+  return names.map((name) => {
+    let steps = [];
+    try { steps = readFileSync(stepsFile(dir, name), "utf8").split("\n").filter(Boolean); } catch {}
+    return { name, steps };
+  });
 }
 
 /** Helpers still running in the background (bin/pi --bg) stop with Monad: none goes on spending alone. */

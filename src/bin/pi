@@ -3,15 +3,17 @@
 // shares your world, MCP servers and browser, not your conversation. It never holds a key: its
 // providers call through Monad, which adds the key (src/hush.js).
 //   pi --bg <name> -p --model … "brief"   runs it in the background and returns at once. When it
-//   ends, inbox/<name> says it is ready, with its last words, or that it failed and why. One helper
+//   ends, inbox/<name> says it is ready, with its last words, or that it failed and why. While it
+//   runs, .state/helpers/<name>.steps holds its steps, a few words each (src/steps.js). One helper
 //   to a name at a time. Helpers still running stop when Monad stops.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { standIns } from "../hush.js";
+import { stepsFile } from "../steps.js";
 
 const cli = join(import.meta.dirname, "..", "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
-const hush = join(import.meta.dirname, "..", "hush.js");
+const hush = join(import.meta.dirname, "..", "hush.js"), steps = join(import.meta.dirname, "..", "steps.js");
 
 // from Monad: where pi's logins and MCP servers are, and which keys it can call with
 let env = process.env;
@@ -29,7 +31,7 @@ let args = process.argv.slice(2);
 const bg = args.indexOf("--bg");
 const name = bg < 0 ? null : (args[bg + 1] || "").replace(/[^\w.-]/g, "-");
 if (bg >= 0) args.splice(bg, 2);
-const run = ["-e", hush, ...args];
+const run = ["-e", hush, "-e", steps, ...args];
 const helpers = join(".state", "helpers");
 
 /** Whether a process is still running. */
@@ -66,6 +68,7 @@ if (bg < 0) {
 } else {
   const out = join(helpers, `${name}.out`), err = join(helpers, `${name}.err`);
   const [o, e] = [openSync(out, "w"), openSync(err, "w")];
+  writeFileSync(stepsFile(helpers, name), "");                         // its steps start empty, whatever ran under this name before
   const clean = scratch();
   const child = spawn(process.execPath, [cli, ...run], { stdio: ["ignore", o, e], env });
   child.on("exit", (code, signal) => {
@@ -78,7 +81,7 @@ if (bg < 0) {
     mkdirSync("inbox", { recursive: true });
     writeFileSync(join("inbox", name), news);
     // its news holds its last words: nothing of it is left to pile up
-    for (const f of [`${name}.pid`, `${name}.out`, `${name}.err`]) rmSync(join(helpers, f), { force: true });
+    for (const f of [`${name}.pid`, `${name}.out`, `${name}.err`, `${name}.steps`]) rmSync(join(helpers, f), { force: true });
     clean();
     process.exit(0);
   });

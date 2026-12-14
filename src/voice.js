@@ -9,7 +9,9 @@ import { decide, RESUME } from "./turns.js";
 
 const QUIET = 1000;              // ms without a sound from anyone before it may go on
 const UNFINISHED = 4000;         // ms of silence after an unfinished sentence before Monad hears of it
-const ALONE = 3 * 60_000;        // ms nobody speaks, with Monad not answering, before it ends
+const STILL = [10_000, 30_000];  // ms of quiet before a helper's new steps are told: the first time, then each after
+const UPDATES = 3;               // times one helper's steps are told, at most
+const ALONE = 3 * 60_000;        // ms nobody speaks, with no helper at work, before it ends
 const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
 
 /** What was said aloud, with its timings, one JSON line each. What was typed or built is in pi's own transcript. */
@@ -88,7 +90,8 @@ export function quietBefore(pcm, at) {
 
 /**
  * One conversation, from the mic opening to its end.
- *   mind      the one Monad: { hear(words) -> Promise<said anything> }
+ *   mind      the one Monad: { hear(words) -> Promise<said anything>,
+ *             helpers() -> [{ name, steps }]: helpers at work in the background, their steps so far }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
  *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, thread: { heard, unsaid } | null })
  * Monad's speech arrives through speech({ id, text, done }), its text so far each time.
@@ -99,6 +102,8 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
   const story = [];                        // what was said and heard, in order: the timeline of this conversation
   let thread = null;                       // { heard, unsaid }: what a cut-off reply still had to say, until Monad answers the cut
+  const told = new Map();                  // helper's name → { steps told, times told }
+  let lastStill = 0;                       // when steps were last told
 
   /** What the page shows of it: waiting on an answer, and the work going on. */
   let shown = "";
@@ -280,7 +285,19 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (held && !unfinished && decide("quiet", state()) === "resume") return void resume();
     if (unfinished && t - unfinished > UNFINISHED) { unfinished = 0; news.push("(They went quiet after an unfinished sentence.)"); }
     if (news.length) return void turn();
-    if (t - Math.max(lastWords, lastSaid) > ALONE) finish("Voice closed after three quiet minutes.");
+    const at = mind.helpers?.() ?? [], quiet = t - Math.max(lastWords, lastSaid, lastStill);
+    for (const name of told.keys()) if (!at.some((h) => h.name === name)) told.delete(name);   // it ended: its name is free again
+    // a helper's new steps, only in a quiet stretch and only when there is something new: never "still going"
+    if (!held && quiet > STILL[lastStill ? 1 : 0]) {
+      const fresh = at.flatMap(({ name, steps }) => {
+        const was = told.get(name) ?? { steps: 0, times: 0 };
+        if (was.times >= UPDATES || steps.length <= was.steps) return [];
+        told.set(name, { steps: steps.length, times: was.times + 1 });
+        return [`"${name}": ${[...new Set(steps.slice(was.steps))].slice(-2).join("; ")}`];
+      });
+      if (fresh.length) { lastStill = t; return void turn(`(Still at work: ${fresh.join(" · ")}. Tell them in a few words how it is going, or write nothing if they've moved on.)`); }
+    }
+    if (!at.length && t - Math.max(lastWords, lastSaid) > ALONE) finish("Voice closed after three quiet minutes.");
   }, 200);
   tick.unref?.();
 

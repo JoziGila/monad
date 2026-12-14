@@ -167,7 +167,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       const { openSound } = await import("./sound.js");
       const mine = { page };
       mine.talk = converse({
-        mind: { hear: (words) => agent.hear(words) }, openSound, send, log: aloud.log,
+        mind: { hear: (words) => agent.hear(words), helpers: () => agent.helpers() }, openSound, send, log: aloud.log,
         names: () => [...new Set(`Monad ${plain(screen.html)}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
         ended: () => { if (voice === mine) voice = null; },
       });

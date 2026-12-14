@@ -11,7 +11,8 @@ import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
 import { openWorld } from "../src/world.js";
 import { iconSvg, iconProblems } from "../src/icons.js";
 import { startMonad } from "../src/monad.js";
-import { scriptLimit } from "../src/agent.js";
+import { helpersIn, scriptLimit } from "../src/agent.js";
+import { noteSteps, stepsFile } from "../src/steps.js";
 import { standIns } from "../src/hush.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
@@ -333,8 +334,21 @@ e2e("a helper in the background that fails says so in the inbox, never ready", a
   assert.match(out, /nowhere is on it/);
   await until(() => /nowhere/.test(heard), 20000);
   assert.match(heard, /inbox\/nowhere: nowhere failed/);
-  for (const f of ["pid", "out", "err"]) assert.equal(existsSync(app.world.path(".state", "helpers", `nowhere.${f}`)), false, `no .${f} left once its news is in`);
+  for (const f of ["pid", "out", "err", "steps"]) assert.equal(existsSync(app.world.path(".state", "helpers", `nowhere.${f}`)), false, `no .${f} left once its news is in`);
   await settle();
+});
+
+test("a helper's steps are a few words each, and only steps of its own; the mind sees who is at work", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "steps-")), on = {};
+  noteSteps({ on: (event, fn) => { on[event] = fn; } }, stepsFile(dir, "prices"));
+  on.tool_execution_start({ toolName: "bash", args: { command: 'export KEY=sk-123; web search "gpu prices" -n 5' } });
+  on.tool_execution_start({ toolName: "bash", args: { command: "web read https://lambdalabs.com/pricing" }, parentToolCallId: "x" });
+  on.tool_execution_start({ toolName: "read", args: { path: "mind/office.md" } });
+  on.tool_execution_start({ toolName: "bash", args: { command: "web read https://www.lambdalabs.com/pricing" } });
+  writeFileSync(join(dir, "prices.pid"), "1");
+  assert.deepEqual(helpersIn(dir), [{ name: "prices", steps: ['Searching the web for "gpu prices"', "Reading lambdalabs.com"] }]);
+  assert.ok(!readFileSync(stepsFile(dir, "prices"), "utf8").includes("sk-123"), "a command never reaches the file");
+  assert.deepEqual(helpersIn(join(dir, "none")), []);
 });
 
 test("one helper to a name: a second with a live one's name is refused, and the first keeps its pid", async () => {

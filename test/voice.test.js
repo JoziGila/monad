@@ -21,9 +21,9 @@ const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.n
 
 /** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time; yielding nothing is silence. */
 function talk(answer, { clock = Date.now } = {}) {
-  const t = { told: [], spoken: [], sent: [], log: [], dropped: [] };
+  const t = { told: [], spoken: [], sent: [], log: [], dropped: [], helpers: [] };
   let n = 0;
-  const mind = { async hear(words) {
+  const mind = { helpers: () => t.helpers, async hear(words) {
     t.told.push(words);
     const id = `say${++n}`;
     let text = "";
@@ -209,6 +209,48 @@ test("their words come before news that waited: answered first, then the news", 
   await until("told", () => t.told.length === 2);
   assert.match(t.told[1], /Who is the president\?\n\(Answer them first\. Then, in a sentence, this news:\)\n\(inbox\/graph: graph is ready/);
   t.talk.close();
+});
+
+test("a helper's new steps are told in a quiet stretch, never twice and never more than three times", async () => {
+  let now = Date.now();
+  const t = talk(async function* (words) { if (/Still at work/.test(words)) yield "Still on it. "; }, { clock: () => now });
+  const quietFor = async (ms) => { now += ms; await pause(450); };
+  t.helpers = [{ name: "prices", steps: ['Searching the web for "gpu prices"'] }];
+  await pause(50);
+  await quietFor(9_000);
+  assert.equal(t.told.length, 0, "not before ten quiet seconds");
+  await quietFor(2_000);
+  await until("told", () => t.told.length === 1);
+  assert.equal(t.told[0], '(Still at work: "prices": Searching the web for "gpu prices". Tell them in a few words how it is going, or write nothing if they\'ve moved on.)');
+  t.over();
+  await quietFor(40_000);
+  assert.equal(t.told.length, 1, "nothing new: nothing said");
+  t.helpers[0].steps.push("Reading lambdalabs.com");
+  await until("told again", () => t.told.length === 2);
+  assert.match(t.told[1], /"prices": Reading lambdalabs\.com\./, "only what is new");
+  t.over();
+  t.helpers[0].steps.push("Reading a.com");
+  await quietFor(20_000);
+  assert.equal(t.told.length, 2, "after a line, thirty quiet seconds");
+  await quietFor(11_000);
+  await until("a third time", () => t.told.length === 3);
+  t.over();
+  t.helpers[0].steps.push("Reading c.com");
+  await quietFor(31_000);
+  assert.equal(t.told.length, 3, "three times at most");
+  t.talk.close();
+});
+
+test("the voice stays open while a helper works, and closes in a quiet three minutes after", async () => {
+  let now = Date.now();
+  const t = talk(async function* () {}, { clock: () => now });
+  t.helpers = [{ name: "report", steps: [] }];
+  await pause(50);
+  now += 4 * 60_000; await pause(450);
+  assert.equal(t.ended, undefined, "work going on keeps it open");
+  t.helpers = [];
+  await pause(450);
+  assert.match(t.ended ?? "", /three quiet minutes/);
 });
 
 test("a page that reports late doesn't end the answer that came after", async () => {

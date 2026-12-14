@@ -37,6 +37,14 @@ export function hushed(command) {
   return names.length && typeof command === "string" ? `unset ${names.join(" ")}\n${command}` : command;
 }
 
+/** This process's environment without the keys, for a program Monad starts that needs none. */
+export function keyless(env = process.env) {
+  const out = { ...env };
+  for (const n of (env.MONAD_HUSH || "").split(/\s+/)) if (n) delete out[n];
+  for (const n of ["MONAD_TOKEN", "MONAD_BROWSER"]) delete out[n];
+  return out;
+}
+
 /** For a helper: a stand-in for each key Monad holds, never the key. */
 export function standIns(env = process.env) {
   return Object.fromEntries(Object.keys(keyHosts()).filter((n) => env[n] && !env[n].startsWith(STANDIN)).map((n) => [n, STANDIN + n]));

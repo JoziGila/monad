@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { keyless } from "./hush.js";
 
 const freePort = () => new Promise((ok, fail) => {
   const s = createServer().once("error", fail);
@@ -35,7 +36,7 @@ export async function startSearch({ state, log = () => {} }) {
   ].join("\n"));
   const child = spawn(python, ["-m", "searx.webapp"], {
     cwd: src, stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, SEARXNG_SETTINGS_PATH: settings, SEARXNG_PORT: String(port), SEARXNG_BIND_ADDRESS: "127.0.0.1" },
+    env: { ...keyless(), SEARXNG_SETTINGS_PATH: settings, SEARXNG_PORT: String(port), SEARXNG_BIND_ADDRESS: "127.0.0.1" },
   });
   let tail = "";
   child.stderr.on("data", (d) => { tail = (tail + d).slice(-2000); });

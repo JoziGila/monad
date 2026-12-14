@@ -22,13 +22,14 @@ const http = require("node:http");
 http.createServer((req, res) => {
   const q = new URL(req.url, "http://x").searchParams;
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ results: [{ title: "Found " + q.get("q"), url: "https://example.org/a", content: process.env.SEARXNG_SETTINGS_PATH }] }));
+  res.end(JSON.stringify({ results: [{ title: "Found " + q.get("q"), url: "https://example.org/a", content: process.env.SEARXNG_SETTINGS_PATH + " secret:" + (process.env.FAKE_SECRET || "none") }] }));
 }).listen(Number(process.env.SEARXNG_PORT), "127.0.0.1");
 `);
   chmodSync(python, 0o755);
   const before = process.env.SEARXNG_URL;
   delete process.env.SEARXNG_URL;
   process.env.MONAD_SEARXNG = home;
+  process.env.FAKE_SECRET = "real"; process.env.MONAD_HUSH = "FAKE_SECRET";
   const state = join(home, "state");
   const search = await startSearch({ state });
   try {
@@ -43,10 +44,10 @@ http.createServer((req, res) => {
       if (!out.includes("Found")) await new Promise((r) => setTimeout(r, 100));
     }
     assert.match(out, /1\. Found tide tables/);
-    assert.match(out, /searxng\.yml/);
+    assert.match(out, /searxng\.yml secret:none/, "SearXNG runs without Monad's keys");
   } finally {
     search?.close();
-    delete process.env.MONAD_SEARXNG;
+    delete process.env.MONAD_SEARXNG; delete process.env.FAKE_SECRET; delete process.env.MONAD_HUSH;
     if (before) process.env.SEARXNG_URL = before; else delete process.env.SEARXNG_URL;
   }
 });

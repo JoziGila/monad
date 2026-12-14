@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import fs, { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -31,6 +31,24 @@ test("a world whose first start died before its first commit is finished on the 
     assert.deepEqual(world.screens().map((s) => s.file), ["home.html"]);
     assert.ok(world.tree().includes("mind/shadcn.md"));
     assert.equal(statSync(world.path("mind", "shadcn.md")).mode & 0o777, 0o644, "the broken seed file is written again");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("installed packages stay out of history, and a lock left by a killed save is cleared at start", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "world-"));
+  try {
+    openWorld(dir, seed);
+    mkdirSync(join(dir, "node_modules", "left-pad"), { recursive: true });
+    writeFileSync(join(dir, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");
+    writeFileSync(join(dir, "ui", "notes.html"), "<h1>Notes</h1>");
+    writeFileSync(join(dir, ".git", "index.lock"), "");
+    const world = openWorld(dir, seed);
+    await world.commit("v2 notes.html: notes");
+    assert.deepEqual(world.screens().map((s) => s.file), ["home.html", "notes.html"]);
+    assert.ok(!world.tree().some((p) => p.startsWith("node_modules/")));
+    assert.equal(execFileSync("git", ["ls-files", "node_modules"], { cwd: dir, encoding: "utf8" }), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

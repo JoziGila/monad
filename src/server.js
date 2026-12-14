@@ -1,5 +1,5 @@
-// One HTTP server: the page runtime, the living world's ui/, Lucide icons, vendor bundles,
-// one WebSocket, and one local route (/api/promote). Bound to localhost with Origin/Host checks.
+// One HTTP server: the page runtime, the living world's ui/, Lucide icons, vendor bundles and one
+// WebSocket, behind the lock (src/lock.js). /healthz is the one open route, and it says only "ok".
 
 import http from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -7,14 +7,11 @@ import { extname, join, normalize, sep } from "node:path";
 import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
 import { iconSvg, nearbyIcons } from "./icons.js";
+import { local } from "./lock.js";
 
 const require = createRequire(import.meta.url);
 
-// Who may use this server: only this machine, by name. The Host header must be a loopback name (a
-// DNS-rebound evil.com resolving to 127.0.0.1 still sends "Host: evil.com"), and a browser's Origin
-// must be that same host, not another local port; tools without an Origin (src/bin, tests) pass.
-const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-export const trusted = ({ host = "", origin }) => LOOPBACK.test(host) && (!origin || origin.toLowerCase() === `http://${host.toLowerCase()}`);
+export const trusted = local;
 const DAY = "max-age=86400";
 
 const TYPES = {
@@ -24,7 +21,7 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
 
-export function createServer({ src, world, screen, promote, onPage, onSound }) {
+export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers) }) {
   const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
   const mounts = [
     ["/page/", join(src, "page")],
@@ -48,7 +45,8 @@ export function createServer({ src, world, screen, promote, onPage, onSound }) {
   const inside = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) || p === base ? p : null; };
 
   const server = http.createServer(async (req, res) => {
-    if (!trusted(req.headers)) {
+    if (req.url === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }).end("ok"); return; }
+    if (!(await lock(req.headers))) {
       res.writeHead(403).end("forbidden");
       return;
     }
@@ -56,17 +54,6 @@ export function createServer({ src, world, screen, promote, onPage, onSound }) {
     let p;
     try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400).end("bad path"); return; }
 
-    if (p === "/api/promote") {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      try {
-        const out = await promote(body ? JSON.parse(body) : {});
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
-      } catch (e) {
-        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: e.message }));
-      }
-      return;
-    }
     if (p === "/" || p === "/index.html") return file(res, join(src, "page", "index.html"));
     if (vendor[p]) return file(res, vendor[p], DAY);
     const icon = /^\/icons\/([a-z0-9-]+)\.svg$/.exec(p);
@@ -85,8 +72,13 @@ export function createServer({ src, world, screen, promote, onPage, onSound }) {
   const wss = new WebSocketServer({
     server,
     path: "/ws",
-    verifyClient: ({ req }) => trusted(req.headers),
+    verifyClient: ({ req }, done) => lock(req.headers).then((ok) => done(ok, 403), () => done(false, 403)),
   });
+  // A ping every 30 s keeps proxies in front (Cloudflare drops a socket quiet for 100 s) from
+  // closing a page that is only watching.
+  const ping = setInterval(() => { for (const ws of wss.clients) ws.ping(); }, 30_000);
+  ping.unref();
+  server.on("close", () => clearInterval(ping));
   wss.on("connection", (ws) => {
     const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
     let detach = () => {};

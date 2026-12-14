@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // Monad: a chatless agent. You talk. It keeps a living screen.
 //
-//   src/monad.js [--dir path] [--port 4747] [--model provider/id] [--thinking low] [--extension path] [--no-open]
+//   src/monad.js [--dir path] [--host 127.0.0.1] [--port 4747] [--model provider/id] [--thinking low] [--extension path] [--no-open]
 //
 // The world defaults to world/ in the repo; MONAD_KEYS moves the keys folder from ~/.monad/keys.
-// Run `node src/boot.js` to run the `live` tag with self-updating handovers,
-// or this file directly to run the working tree as it is.
+// The engine (this folder) runs as it is: it changes by a pull request, never from inside a turn.
+// On the web, MONAD_ORIGIN and a login in front of it turn the lock on (src/lock.js).
 
 import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
-import { existsSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { realpathSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { openWorld } from "./world.js";
@@ -17,7 +17,7 @@ import { createScreen, sizeClass } from "./screen.js";
 import { createAgent } from "./agent.js";
 import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
-import { promote } from "./boot.js";
+import { lockFromEnv } from "./lock.js";
 import { converse, journal, plain } from "./voice.js";
 
 const src = import.meta.dirname;
@@ -31,7 +31,8 @@ async function main() {
   const { values } = parseArgs({
     args,
     options: {
-      dir: { type: "string", default: join(repo, "world") }, port: { type: "string", default: "4747" },
+      dir: { type: "string", default: process.env.MONAD_WORLD || join(repo, "world") },
+      host: { type: "string", default: process.env.MONAD_HOST || "127.0.0.1" }, port: { type: "string", default: process.env.MONAD_PORT || "4747" },
       model: { type: "string" }, thinking: { type: "string", default: "low" },
       extension: { type: "string", multiple: true, default: [] }, "no-open": { type: "boolean" },
     },
@@ -40,20 +41,19 @@ async function main() {
   const keys = resolve(process.env.MONAD_KEYS || join(homedir(), ".monad", "keys"));
   process.env.PI_CODING_AGENT_DIR ||= join(keys, "pi");
   try { process.loadEnvFile(join(keys, "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
-  // boot.js leaves this note when a promoted version crashed and the last live one came back
-  const crashFile = join(repo, ".monad", "crash.json");
-  const crash = existsSync(crashFile) ? JSON.parse(readFileSync(crashFile, "utf8")) : null;
-  rmSync(crashFile, { force: true });
-  const app = await startMonad({ dir, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension.map((e) => resolve(e)), crash });
-  console.log(`\n  Monad  ${app.url}\n  world  ${dir}\n  model  ${app.agent.model}\n`);
+  let lock;
+  try { lock = lockFromEnv(); } catch (e) { console.error(`  ! ${e.message}`); process.exit(1); }   // fails closed
+  const app = await startMonad({ dir, host: values.host, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension.map((e) => resolve(e)), lock });
+  console.log(`\n  Monad  ${process.env.MONAD_ORIGIN || app.url}\n  world  ${dir}\n  model  ${app.agent.model}\n`);
   if (!values["no-open"] && process.stdout.isTTY) openBrowser(app.url);
-  const quit = async () => { await app.close(); process.exit(0); };
+  // a redeploy drains first: no new turns, up to five minutes for the running one to end
+  const quit = async () => { await app.drain(5 * 60_000); await app.close(); process.exit(0); };
   process.on("SIGINT", quit);
   process.on("SIGTERM", quit);
 }
 
 /** Start a Monad: a world, its screen, an agent, and the HTTP/WS server. */
-export async function startMonad({ dir, port, model, thinking, extensions = [], modelRuntime, crash }) {
+export async function startMonad({ dir, host = "127.0.0.1", port, model, thinking, extensions = [], modelRuntime, lock }) {
   const world = openWorld(dir, join(src, "seed"));
   const screen = createScreen(world);
   const aloud = journal(world.path("log", "voice.jsonl"));
@@ -82,7 +82,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
   // fine-grained tool streaming lets Claude Code stream present's HTML while it is being written
   if (bridge) process.env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING ??= "1";
   agent = await createAgent({
-    world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime, crash,
+    world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
     listening: () => !!voice, onSpeech: (e) => voice?.talk.speech(e), onNews: (text) => !!voice?.talk.news(text),
@@ -235,15 +235,7 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     }
   };
 
-  const server = createServer({
-    src, world, screen, onPage, onSound,
-    promote: (body) => promote({
-      repo,
-      root: join(src, ".."),
-      sha: String(body.sha),
-      whenIdle: (exit) => whenIdle(() => self.close().then(exit)),
-    }),
-  });
+  const server = createServer({ src, world, screen, onPage, onSound, lock });
 
   const timers = new Map();
   const watcher = watch(world.path("ui"), { recursive: true }, (_event, filename) => {
@@ -256,12 +248,14 @@ export async function startMonad({ dir, port, model, thinking, extensions = [], 
     }
   });
 
-  await new Promise((r) => server.listen(port, "127.0.0.1", r));
+  await new Promise((r) => server.listen(port, host, r));
   const url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".state", "server.json"), JSON.stringify({ url, repo }));
 
   const self = {
     url, world, screen, agent,
+    /** Resolves when no turn is running, or after `ms`. */
+    drain: (ms) => new Promise((r) => { const t = setTimeout(r, ms); whenIdle(() => { clearTimeout(t); r(); }); }),
     async close() {
       for (const t of timers.values()) clearTimeout(t);
       watcher.close();

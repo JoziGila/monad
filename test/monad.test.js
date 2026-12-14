@@ -350,7 +350,7 @@ e2e("a view's script reruns when its text changes, and what it set survives late
   assert.deepEqual(await page.evaluate(() => window.__seen), [1, 2]);
 });
 
-e2e("the picture is drawn by the active page even with another page open", async () => {
+e2e("the server pictures the screen in its own headless page; no open page is asked to draw it", async () => {
   const other = await browser.newPage({ viewport: { width: 800, height: 600 } });
   const asked = { mine: 0, other: 0 };
   const count = (who) => (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"look":true')) asked[who]++; });
@@ -367,7 +367,23 @@ e2e("the picture is drawn by the active page even with another page open", async
   await other.close();
   const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
   assert.equal(result.content.at(-1).type, "image");
-  assert.deepEqual(asked, { mine: 1, other: 0 });
+  assert.deepEqual(asked, { mine: 0, other: 0 });
+});
+
+e2e("with every page closed, a screen is still laid out, checked and pictured", async () => {
+  await page.close();
+  try {
+    script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main><h1>Nobody watching</h1><button data-action="go">Go</button></main>` })]));
+    app.agent.say("while away");
+    await settle();
+    const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+    assert.match(result.content[0].text, /isn't open right now/);
+    assert.equal(result.content.at(-1).type, "image");
+  } finally {
+    page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.goto(app.url);
+    await page.waitForSelector("#stage main");
+  }
 });
 
 e2e("a resize during a turn is heard once the turn ends", async () => {
@@ -405,6 +421,7 @@ e2e("a new session starts fresh on the opening screen, and the drawer brings the
   script.push(() => fauxAssistantMessage([present({ html: `<main><h1 id="tides">Tide tables</h1></main>` })]));
   await said("show the tides");
   await settle();
+  const tides = toolResults().at(-1);
   const first = app.agent.session.sessionId;
 
   await page.keyboard.press("Alt+n");
@@ -418,7 +435,9 @@ e2e("a new session starts fresh on the opening screen, and the drawer brings the
 
   await page.keyboard.press("Control+Backslash");
   const earlier = page.locator("#sessions[data-open] .row:not([aria-current])").first();   // newest first
-  assert.equal(await earlier.locator(".name").textContent(), "Tide tables");
+  // the drawer shows the list it last had until the fresh one arrives
+  await page.waitForFunction(() => document.querySelector("#sessions[data-open] .row:not([aria-current]) .name")?.textContent === "Tide tables", null, { timeout: 5000 }).catch(() => {});
+  assert.equal(await earlier.locator(".name").textContent(), "Tide tables", JSON.stringify([tides, (await app.agent.sessions()).map((x) => x.title)]));
   await earlier.click();
   await page.waitForSelector("#stage #tides");
   await page.waitForSelector("#sessions", { state: "hidden" });

@@ -18,6 +18,7 @@ import { createAgent } from "./agent.js";
 import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
 import { lockFromEnv } from "./lock.js";
+import { startBrowser } from "./browser.js";
 import { converse, journal, plain } from "./voice.js";
 
 const src = import.meta.dirname;
@@ -53,7 +54,7 @@ async function main() {
 }
 
 /** Start a Monad: a world, its screen, an agent, and the HTTP/WS server. */
-export async function startMonad({ dir, host = "127.0.0.1", port, model, thinking, extensions = [], modelRuntime, lock }) {
+export async function startMonad({ dir, host = "127.0.0.1", port, model, thinking, extensions = [], modelRuntime, lock, probe = process.env.MONAD_PROBE !== "0" }) {
   const world = openWorld(dir, join(src, "seed"));
   const screen = createScreen(world);
   const aloud = journal(world.path("log", "voice.jsonl"));
@@ -235,7 +236,8 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     }
   };
 
-  const server = createServer({ src, world, screen, onPage, onSound, lock });
+  let browser = null;
+  const server = createServer({ src, world, screen, onPage, onSound, lock, probeSecret: () => browser?.secret });
 
   const timers = new Map();
   const watcher = watch(world.path("ui"), { recursive: true }, (_event, filename) => {
@@ -251,6 +253,11 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   await new Promise((r) => server.listen(port, host, r));
   const url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".state", "server.json"), JSON.stringify({ url, repo }));
+  if (probe) {
+    browser = await startBrowser({ url, log: (text) => console.log(`  ${text}`) });
+    screen.useProbe(browser);
+    browser?.fit(screen.viewport).catch((e) => console.log(`  ! the probe page didn't open: ${e.message}`));
+  }
 
   const self = {
     url, world, screen, agent,
@@ -261,6 +268,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       watcher.close();
       voice?.talk.close();
       await agent.dispose();
+      await browser?.close();
       server.closeAllConnections();
       server.close();
     },

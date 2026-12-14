@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
 import { iconSvg, nearbyIcons } from "./icons.js";
 import { local } from "./lock.js";
+import { PROBE_HEADER } from "./browser.js";
+import { timingSafeEqual } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 
@@ -21,7 +23,13 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
 
-export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers) }) {
+export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), probeSecret = () => null }) {
+  // the server's own headless page (src/browser.js): from this machine, with the secret only this process knows
+  const isProbe = (headers) => {
+    const want = probeSecret(), got = headers[PROBE_HEADER];
+    return Boolean(want && typeof got === "string" && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want)) && local(headers));
+  };
+  const allowed = async (headers) => isProbe(headers) || lock(headers);
   const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
   const mounts = [
     ["/page/", join(src, "page")],
@@ -46,7 +54,7 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
 
   const server = http.createServer(async (req, res) => {
     if (req.url === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }).end("ok"); return; }
-    if (!(await lock(req.headers))) {
+    if (!(await allowed(req.headers))) {
       res.writeHead(403).end("forbidden");
       return;
     }
@@ -72,15 +80,15 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
   const wss = new WebSocketServer({
     server,
     path: "/ws",
-    verifyClient: ({ req }, done) => lock(req.headers).then((ok) => done(ok, 403), () => done(false, 403)),
+    verifyClient: ({ req }, done) => allowed(req.headers).then((ok) => done(ok, 403), () => done(false, 403)),
   });
   // A ping every 30 s keeps proxies in front (Cloudflare drops a socket quiet for 100 s) from
   // closing a page that is only watching.
   const ping = setInterval(() => { for (const ws of wss.clients) ws.ping(); }, 30_000);
   ping.unref();
   server.on("close", () => clearInterval(ping));
-  wss.on("connection", (ws) => {
-    const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
+  wss.on("connection", (ws, req) => {
+    const page = { send: (s) => ws.readyState === 1 && ws.send(s), probe: isProbe(req.headers) };
     let detach = () => {};
     ws.on("message", (raw, binary) => {
       if (binary) return onSound(raw, page);          // the microphone, while its page has the voice

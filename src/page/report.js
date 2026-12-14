@@ -8,6 +8,7 @@ function viewportOf(stage) {
     width: Math.round(r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
     height: Math.round(r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)),
     window: [innerWidth, innerHeight],
+    dark: matchMedia("(prefers-color-scheme: dark)").matches,
   };
 }
 
@@ -101,7 +102,7 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
     }
   }
 
-  async function report(v = getVersion(), { look = false, checkControls = false } = {}) {
+  async function report(v = getVersion(), { look = false, checkControls = false, reply = false } = {}) {
     const found = [...new Set(problems.splice(0))];
     found.push(...overflow(stage));
     for (const i of stage.querySelectorAll("img[src]")) {
@@ -109,13 +110,13 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
     }
     if (checkControls) found.push(...controlProblems(stage));
     const image = look ? await capture() : null;
-    send({ type: "render", v, problems: found, viewport: viewportOf(stage), ...(image ? { image } : {}) });
+    send({ type: "render", v, reply, problems: found, viewport: viewportOf(stage), ...(image ? { image } : {}) });
   }
 
   async function settle(v, opts = {}) {
     clearTimeout(settleTimer);
     await loaded(stage, stage.querySelector("img") ? 3000 : 800);
-    settleTimer = setTimeout(() => report(v, opts), reduced ? 0 : 60);
+    settleTimer = setTimeout(() => report(v, { ...opts, reply: true }), reduced ? 0 : 60);
   }
 
   return { report, settle, viewport: () => viewportOf(stage) };

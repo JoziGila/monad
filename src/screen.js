@@ -20,8 +20,20 @@ export function resolveScreenFile(name) {
 
 export function createScreen(world) {
   const pages = new Set();
+  // the server's own headless page (src/browser.js), when there is one: it lays out, checks and
+  // pictures every screen at the person's size; it is never the person
+  let probeTools = null;
+  const probe = () => (probeTools ? [...pages].find((p) => p.probe) : null);
+  const people = () => [...pages].filter((p) => !p.probe);
+  // the probe at the person's size, opened (or reopened) if it is gone: its page, or null
+  async function readyProbe() {
+    if (!probeTools) return null;
+    try { await probeTools.fit(viewport); } catch { return null; }
+    for (let i = 0; i < 40 && !probe(); i++) await new Promise((r) => setTimeout(r, 50));
+    return probe();
+  }
   // the person's page: the one they last touched, else the newest
-  const theirs = () => [...pages].reduce((best, p) => (!best || (p.active ?? p.joined) >= (best.active ?? best.joined) ? p : best), null);
+  const theirs = () => people().reduce((best, p) => (!best || (p.active ?? p.joined) >= (best.active ?? best.joined) ? p : best), null);
   const readUi = (f) => { try { return readFileSync(world.path("ui", f), "utf8"); } catch { return ""; } };
   // pick up at the last committed screen version in world/.git
   const last = world.screens().at(-1);
@@ -56,26 +68,30 @@ export function createScreen(world) {
       if (stream) this.settleStream(stream, false);
 
       const own = iconProblems(html);
-      if (overlay || !pages.size) return { v: version, problems: own, unseen: true, image: null };
-      const active = theirs();
+      const checker = overlay ? null : await readyProbe();
+      if (overlay || (!checker && !people().length)) return { v: version, problems: own, unseen: true, image: null };
+      const active = checker ?? theirs();
       const plain = JSON.stringify({ type: "view", v: version, file, html, stream });
       for (const p of pages) {
         p.send(p === active
-          ? JSON.stringify({ type: "view", v: version, file, html, stream, look, checkControls })
+          // the probe reports; the server takes the picture itself
+          ? JSON.stringify({ type: "view", v: version, file, html, stream, look: look && !checker, checkControls })
           : plain);
       }
       const report = await new Promise((resolve) => {
-        waiting = { v: version, resolve };
+        waiting = { v: version, page: active, resolve };
         setTimeout(() => resolve({ v: version, problems: [], image: null }), look ? 7000 : 3000);
       });
-      return { ...report, problems: [...own, ...(report.problems || [])] };
+      const image = checker && look ? await probeTools.picture().catch(() => null) : report.image;
+      return { ...report, image, problems: [...own, ...(report.problems || [])], ...(people().length ? {} : { unseen: true }) };
     },
 
     /** Lay a would-be screen out, unseen, on the person's own page: the problems it finds, or []
      *  if there is no page or it can't say in time. */
-    proof(html) {
-      const page = theirs();
-      if (!page || overlay) return Promise.resolve([]);
+    async proof(html) {
+      const checker = overlay ? null : await readyProbe();
+      const page = checker ?? theirs();
+      if (!page || overlay) return [];
       const id = ++seq;
       page.send(JSON.stringify({ type: "proof", id, html }));
       return new Promise((resolve) => {
@@ -121,19 +137,27 @@ export function createScreen(world) {
     attach(page, vp) {
       page.joined = Date.now();
       pages.add(page);
-      see(vp, page);
+      if (!page.probe) see(vp, page);
       page.send(JSON.stringify(current()));
       return () => pages.delete(page);
     },
 
     /** A page reported how a version rendered (or viewport resized); only the active tab counts. */
     rendered(report, page) {
+      if (page.probe) {
+        // a resize also reports; only the answer to the view counts
+        if (report.reply && report.v === waiting?.v && waiting.page === page) { lastReport = report; waiting.resolve(report); }
+        return;
+      }
       see(report.viewport, page);
       if (page !== theirs()) return;
       shownClass ??= sizeClass(viewport);
       lastReport = report;
-      if (report.v === waiting?.v) waiting.resolve(report);
+      if (report.v === waiting?.v && !waiting.page?.probe) waiting.resolve(report);
     },
+
+    /** The server's headless browser tools ({ fit, picture }), once it has one. */
+    useProbe(tools) { probeTools = tools; },
 
     touched(page) {
       page.active = Date.now();

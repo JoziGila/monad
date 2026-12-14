@@ -16,7 +16,8 @@ const HELP = `web: the internet from your shell
                                        open it in Chromium, print the text, optionally save a
                                        picture you can look at with read
 Search needs TAVILY_API_KEY, BRAVE_API_KEY or EXA_API_KEY, in the environment (Monad reads ~/.monad/keys/env).
-For clicks, forms and sign-ins, write a script: require("playwright") works here.`;
+For clicks, forms and sign-ins, write a script: require("playwright") works here, and
+chromium.connect(process.env.MONAD_BROWSER) reaches the browser Monad already runs.`;
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const world = process.cwd();
@@ -72,7 +73,7 @@ function browser() {
     let chromium;
     try { ({ chromium } = require("playwright")); }
     catch { throw new Error("Chromium needs Playwright, which isn't installed with Monad"); }
-    return chromium.launch();
+    return process.env.MONAD_BROWSER ? chromium.connect(process.env.MONAD_BROWSER) : chromium.launch();
   })();
 }
 async function render(url, { wait = 1500, shot } = {}) {

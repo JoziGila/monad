@@ -171,7 +171,7 @@ customElements.define("m-chart", class extends HTMLElement {
     if (!bar) { hi += span * 0.08; if (lo !== 0) lo -= span * 0.08; }
     const endLabel = (s) => `${s.name ? s.name + "  " : ""}${format(s.values.at(-1), f)}`;
     const right = spark || bar ? 4 : Math.min(W * 0.3, Math.max(...d.series.map((s) => endLabel(s).length)) * 7.2 + 14);
-    const top = spark ? 3 : 18, bottom = spark ? 3 : 24, left = 2;
+    const top = spark ? 3 : this.switch.hidden ? 18 : 30, bottom = spark ? 3 : 24, left = 2;   // room for the Table switch
     const n = d.labels.length, iw = W - left - right, ih = H - top - bottom;
     const x = (i) => left + (bar ? (i + 0.5) * (iw / n) : n === 1 ? iw / 2 : (i * iw) / (n - 1));
     const y = (v) => top + ih - ((v - lo) / (hi - lo)) * ih;
@@ -252,7 +252,7 @@ customElements.define("m-chart", class extends HTMLElement {
     svg.replaceChildren();
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     this.geom = null;
-    const n = items.length, gap = 0.32, top = target !== null ? 20 : 2;
+    const n = items.length, gap = 0.32, top = target !== null || !this.switch.hidden ? 24 : 2;
     const band = (H - top) / Math.max(1, n), bh = Math.max(4, Math.min(28, band * (1 - gap)));
     const labelW = Math.min(W * 0.42, Math.max(...items.map((it) => it.label.length)) * 7.4 + 12);
     const valueW = Math.max(...items.map((it) => format(it.v, f).length)) * 8 + 12;

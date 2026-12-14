@@ -30,7 +30,9 @@ See also [[shadcn]] for the class vocabulary.
   <m-table id="bikes"><table>…</table></m-table>
   <script>kg.oninput = () => bikes.filter((r) => r.Weight <= kg.value);</script>
   ```
-  What they set travels with their next tap or message, so you see it without asking.
+  What they set in controls travels with their next tap or message, so you see it without asking.
+  When a script changes something that isn't a control (a "Use 40%" button, a scenario switch), it
+  also calls `monad.note("share set to 40%")`, so your next answer starts from what they see.
 - Depth without a turn: `<details name="specs">` (one open at a time), `<button commandfor="d"
   command="show-modal">` with `<dialog id="d">`, a card with `<div class="detail">`.
 - To you (data-action, a form, or `monad.send` from a script): when it needs new data, your

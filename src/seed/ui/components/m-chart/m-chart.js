@@ -1,9 +1,14 @@
-// <m-chart type="line">[{"label":"Mon","value":12}, ...]</m-chart>
-// A quiet chart with labels on the data. JSON inside the tag, or set `el.value` from a script:
-// an array of numbers, of {label, value}, or {labels, series: [{name, values}]}, whose first series
-// is the story, drawn strongest. New data tweens lines and bars to their new values.
-// type: line (default), area, bar, spark (a tiny inline trend). format: percent, currency:EUR,
-// compact, fixed:1, int. highlight: the bar label or index that gets the accent.
+// <m-chart type="bars"><table>...</table></m-chart>
+// A quiet chart with labels on the data, drawn from the table you'd write anyway: the first column
+// is the labels, each numeric column a series (its header is the name), the first one the story.
+// The table stays inside, one tap away (the corner "Table" switch), and stays the data: change a
+// cell and the chart moves. Or JSON inside the tag, or `el.value` from a script: an array of
+// numbers, of {label, value}, or {labels, series: [{name, values}]}. New data tweens to new values.
+// type: line (default, change over time), area, bar (columns), bars (a ranking: horizontal,
+//   sorted, labels on the left; sort="none" keeps your order), spark (a tiny inline trend).
+// format: percent, currency:EUR, compact, fixed:1, int.
+// highlight: the label (or index) that gets the highlight colour; note: words on that mark.
+// target="25" target-label="Bar to beat": a dashed line at a limit or goal, named on the chart.
 // It fills its box: give it a height (style="height: 12rem") or put it in a .fill container.
 // Hover shows values locally; it never wakes the agent.
 
@@ -18,6 +23,21 @@ const format = (n, spec = "") => {
     { notation: Math.abs(n) >= 1e5 ? "compact" : "standard", maximumFractionDigits: Math.abs(n) < 10 && !Number.isInteger(n) ? 2 : 1 };
   return new Intl.NumberFormat(undefined, opts).format(n);
 };
+
+const num = (s) => { const t = String(s).replace(/[^\d.,\-−]/g, "").replace("−", "-").replace(/,(?=\d{3}\b)/g, ""); return t && !isNaN(+t) ? +t : null; };
+function fromTable(table) {
+  const cell = (c) => (c?.textContent || "").trim().replace(/\s+/g, " ");
+  const head = [...(table.tHead?.rows[0]?.cells ?? [])].map(cell);
+  const rows = [...(table.tBodies[0]?.rows ?? [])].filter((r) => !r.hidden);
+  if (!rows.length) return null;
+  const width = Math.max(...rows.map((r) => r.cells.length));
+  const series = [];
+  for (let c = 1; c < width; c++) {
+    const values = rows.map((r) => num(cell(r.cells[c])));
+    if (values.some((v) => v !== null)) series.push({ name: head[c] || "", values: values.map((v) => v ?? 0) });
+  }
+  return series.length ? { labels: rows.map((r) => cell(r.cells[0])), series } : null;
+}
 
 function normalise(raw) {
   if (!raw) return null;
@@ -56,7 +76,7 @@ const el = (tag, attrs = {}, text) => {
 };
 
 customElements.define("m-chart", class extends HTMLElement {
-  static observedAttributes = ["type", "format", "highlight"];
+  static observedAttributes = ["type", "format", "highlight", "note", "target", "target-label", "sort"];
   connectedCallback() {
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" }).innerHTML = `
@@ -64,8 +84,18 @@ customElements.define("m-chart", class extends HTMLElement {
         :host { display: block; position: relative; min-height: 6rem; height: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
         :host([type="spark"]) { min-height: 2rem; height: 2.5rem; }
         svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-        text { font-family: var(--font-sans); font-size: 11.5px; fill: var(--muted-foreground); }
-        .end { font-size: 12.5px; font-weight: 600; fill: var(--foreground); }
+        text { font-family: var(--font-sans); font-size: 13px; fill: var(--muted-foreground); }
+        .end { font-size: 13.5px; font-weight: 560; fill: var(--foreground); }
+        .label { fill: var(--foreground); }
+        .target { stroke: var(--muted-foreground); stroke-width: 1.25; stroke-dasharray: 4 4; }
+        .note { font-size: 13px; fill: var(--highlight, var(--foreground)); font-weight: 560; }
+        .note, .end, .target-label { paint-order: stroke; stroke: var(--background); stroke-width: 4px; stroke-linejoin: round; }
+        slot { display: none; }
+        :host([data-view="table"]) svg { display: none; }
+        :host([data-view="table"]) slot { display: block; overflow: auto; height: 100%; }
+        .switch { position: absolute; top: 0; right: 0; z-index: 1; font: 500 12px var(--font-sans); color: var(--muted-foreground);
+          background: var(--background); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+        :host(:hover) .switch, .switch:focus-visible, :host([data-view="table"]) .switch { opacity: 1; }
         .grid { stroke: var(--border); stroke-width: 1; }
         .line { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
         .draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.1s var(--ease-out) forwards; }
@@ -75,8 +105,15 @@ customElements.define("m-chart", class extends HTMLElement {
         @keyframes draw { to { stroke-dashoffset: 0; } }
         @keyframes fade { to { opacity: 1; } }
         @media (prefers-reduced-motion: reduce) { .draw, .fade { animation: none; stroke-dashoffset: 0; opacity: 1; } }
-      </style><svg></svg>`;
+      </style><button class="switch" part="switch" type="button" hidden>Table</button><svg></svg><slot></slot>`;
       this.svg = this.shadowRoot.querySelector("svg");
+      this.switch = this.shadowRoot.querySelector(".switch");
+      this.switch.onclick = (e) => {
+        e.stopPropagation();
+        const table = this.dataset.view !== "table";
+        if (table) this.dataset.view = "table"; else delete this.dataset.view;
+        this.switch.textContent = table ? "Chart" : "Table";
+      };
       this.ro = new ResizeObserver(() => this.draw(this.shown, false));
       this.mo = new MutationObserver(() => { if (!this.bound) this.update(this.parse()); });
       this.addEventListener("pointermove", (e) => this.hover(e));
@@ -96,6 +133,9 @@ customElements.define("m-chart", class extends HTMLElement {
   get value() { return this.shown; }
   parse() {
     if (this.pending !== undefined) { const p = this.pending; this.pending = undefined; this.bound = true; return normalise(p); }
+    const table = this.querySelector("table");
+    this.switch.hidden = !table;
+    if (table) return fromTable(table);
     try { return normalise(JSON.parse(this.textContent.trim() || "null")); }
     catch { reportError(new Error("<m-chart> content is not JSON")); return null; }
   }
@@ -121,6 +161,7 @@ customElements.define("m-chart", class extends HTMLElement {
     const W = this.clientWidth, H = this.clientHeight;
     if (!W || !H) return;
     const type = this.getAttribute("type") || "line", f = this.getAttribute("format") || "";
+    if (type === "bars") return this.bars(d, animate, W, H, f);
     const spark = type === "spark", bar = type === "bar";
     const all = d.series.flatMap((s) => s.values);
     let lo = Math.min(...all), hi = Math.max(...all);
@@ -158,7 +199,7 @@ customElements.define("m-chart", class extends HTMLElement {
       d.series[0].values.forEach((v, i) => {
         const on = hl !== null && (hl === String(i) || hl === d.labels[i]);
         const y0 = y(Math.max(0, lo)), y1 = y(v);
-        const r = el("rect", { x: x(i) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y0 - y1)), rx: Math.min(6, bw / 3), fill: on ? "var(--primary)" : "var(--chart-1)", opacity: on || hl === null ? 1 : 0.55 });
+        const r = el("rect", { x: x(i) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y0 - y1)), rx: Math.min(6, bw / 3), fill: on ? "var(--highlight, var(--primary))" : "var(--chart-1)", opacity: on || hl === null ? 1 : 0.55 });
         if (animate) r.animate([{ transform: `translateY(${ih}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 700, delay: i * 35, easing, fill: "backwards" });
         svg.append(r);
         if (n <= 16 && iw / n > 30) svg.append(el("text", { x: x(i), y: Math.min(y0, y1) - 6, "text-anchor": "middle", class: on ? "end" : "" }, format(v, f)));
@@ -181,10 +222,55 @@ customElements.define("m-chart", class extends HTMLElement {
       });
     }
 
+    const target = this.hasAttribute("target") ? num(this.getAttribute("target")) : null;
+    if (!spark && target !== null && target >= lo && target <= hi) {
+      svg.append(el("line", { class: "target", x1: left, x2: W - right, y1: y(target), y2: y(target) }));
+      svg.append(el("text", { class: "target-label", x: W - right, y: y(target) - 6, "text-anchor": "end" }, this.getAttribute("target-label") || format(target, f)));
+    }
+    const note = this.getAttribute("note");
+    if (!spark && note && hl !== null) {
+      const i = d.labels.findIndex((l, k) => hl === l || hl === String(k));
+      if (i >= 0) {
+        const vy = y(d.series[0].values[i]);
+        svg.append(el("text", { class: "note", x: x(i), y: Math.max(14, vy - (bar ? 24 : 12)), "text-anchor": i > n * 0.7 ? "end" : i < n * 0.3 ? "start" : "middle" }, note));
+      }
+    }
+
     if (!spark) {
       this.rule = el("line", { class: "hover grid", y1: top, y2: top + ih });
       this.tip = el("text", { class: "hover end", y: top - 6, "text-anchor": "middle" });
       svg.append(this.rule, this.tip);
+    }
+  }
+
+  // A ranking: one bar per label on a shared scale from zero, longest first, values at the bar ends.
+  bars(d, animate, W, H, f) {
+    const svg = this.svg, hl = this.getAttribute("highlight"), note = this.getAttribute("note");
+    const target = this.hasAttribute("target") ? num(this.getAttribute("target")) : null;
+    let items = d.labels.map((label, i) => ({ label, v: d.series[0].values[i], i }));
+    if (this.getAttribute("sort") !== "none") items.sort((a, b) => b.v - a.v);
+    svg.replaceChildren();
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    this.geom = null;
+    const n = items.length, gap = 0.32, top = target !== null ? 20 : 2;
+    const band = (H - top) / Math.max(1, n), bh = Math.max(4, Math.min(28, band * (1 - gap)));
+    const labelW = Math.min(W * 0.42, Math.max(...items.map((it) => it.label.length)) * 7.4 + 12);
+    const valueW = Math.max(...items.map((it) => format(it.v, f).length)) * 8 + 12;
+    const lo = Math.min(0, ...items.map((it) => it.v)), hi = Math.max(target ?? -Infinity, ...items.map((it) => it.v), lo + 1);
+    const x = (v) => labelW + ((v - lo) / (hi - lo)) * (W - labelW - valueW);
+    const easing = getComputedStyle(this).getPropertyValue("--ease-out").trim() || "ease";
+    items.forEach((it, k) => {
+      const on = hl !== null && (hl === String(it.i) || hl === it.label);
+      const yc = top + band * (k + 0.5);
+      svg.append(el("text", { x: labelW - 10, y: yc + 4.5, "text-anchor": "end", class: on ? "end" : "label" }, it.label));
+      const r = el("rect", { x: x(Math.min(0, it.v)), y: yc - bh / 2, width: Math.max(1, Math.abs(x(it.v) - x(0))), height: bh, rx: Math.min(4, bh / 3),
+        fill: on ? "var(--highlight, var(--primary))" : "var(--chart-1)", opacity: on || hl === null ? 1 : 0.5 });
+      if (animate) r.animate([{ transform: "scaleX(0)" }, { transform: "none" }], { duration: 700, delay: k * 30, easing, fill: "backwards" }), r.style.transformOrigin = `${x(0)}px 0`;
+      svg.append(r, el("text", { x: x(Math.max(0, it.v)) + 8, y: yc + 4.5, class: on ? "end" : "" }, format(it.v, f) + (on && note ? `  ${note}` : "")));
+    });
+    if (target !== null) {
+      svg.append(el("line", { class: "target", x1: x(target), x2: x(target), y1: top - 4, y2: H }));
+      svg.append(el("text", { x: x(target), y: 13, "text-anchor": "middle" }, this.getAttribute("target-label") || format(target, f)));
     }
   }
 

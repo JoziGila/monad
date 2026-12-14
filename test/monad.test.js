@@ -215,7 +215,7 @@ e2e("a screen that doesn't fit is never shown: it is laid out unseen first, and 
   assert.match(nudge, /no present ran/);
   assert.equal(app.screen.version, versionBefore + 1, "the screen that doesn't fit never went out");
   assert.equal(await page.textContent("#fits"), "Fits");
-  assert.match(shown, /1 button has no data-action/);
+  assert.doesNotMatch(shown, /data-action|can be tapped/, "a plain answer is not asked for buttons");
 });
 
 e2e("text is private thought, and a turn that never presents is nudged to present", async () => {
@@ -291,6 +291,36 @@ e2e("present can set a wake-up, and the screen says when it checks back", async 
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Timer set");
   await settle();
   await page.waitForFunction(() => /back/.test(document.querySelector("#status")?.textContent || ""));
+});
+
+e2e("a wake holds through a turn about something else, and the agent is reminded of it", async () => {
+  let note = "";
+  script.push((ctx) => { note = JSON.stringify(ctx.messages); return fauxAssistantMessage([present()]); });
+  await said("unrelated: what's 15% of 84?");
+  await settle();
+  assert.ok(app.agent.wake, "the wake is still set");
+  assert.match(note, /You asked to be woken at .*see if the tea is ready/);
+  script.push(() => fauxAssistantMessage([present({ wake_in_minutes: 0 })]));
+  await said("forget the tea");
+  await settle();
+  assert.equal(app.agent.wake, null, "wake_in_minutes 0 clears it");
+});
+
+e2e("a tap carries what they set on the page, and a table's sort and filter", async () => {
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><input id="kg" type="range" min="10" max="30" value="30">
+    <m-table id="bikes"><table><thead><tr><th>Bike</th><th>Weight</th></tr></thead><tbody><tr><td>A</td><td>18</td></tr><tr><td>B</td><td>24</td></tr><tr><td>C</td><td>21</td></tr></tbody></table></m-table>
+    <button id="ask" class="btn" data-action="pick">Pick one</button></main>` })]));
+  await said("bikes");
+  await page.waitForFunction(() => customElements.get("m-table") && document.querySelector("#bikes")?.rows?.length === 3);
+  await settle();
+  await page.evaluate(() => { const kg = document.querySelector("#kg"); kg.value = "21"; document.querySelector("#bikes").filter((r) => r.Weight <= 21); document.querySelector("#bikes").sort("Weight", "ascending"); });
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll("#bikes tbody tr:not([hidden])")].map((r) => r.cells[0].textContent).join("")), "AC");
+  let seen = "";
+  script.push((ctx) => { seen = lastInput(ctx); return fauxAssistantMessage([present()]); });
+  await page.click("#ask");
+  await settle();
+  assert.match(seen, /ui_event .*"action":"pick"/);
+  assert.match(seen, /On the page they have set: kg: 21; table bikes: sorted by Weight ascending, 2 of 3 rows shown/);
 });
 
 e2e("present carrying html streams in, then fills one part by id", async () => {

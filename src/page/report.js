@@ -1,4 +1,4 @@
-// Self-report, real-DOM control checks, and active-tab screenshotting (modern-screenshot).
+// Self-report: what doesn't fit, images that didn't load, and active-tab screenshotting (modern-screenshot).
 
 const SPILL = 6;   // a few px into dock margin isn't a real cut
 
@@ -64,23 +64,6 @@ export function overflow(stage) {
   return found;
 }
 
-/** Check real DOM for missing interactive controls or buttons wired to nothing. */
-function controlProblems(stage) {
-  const wired = !!stage.querySelector("[data-action], input, form, summary");
-  const scripts = [...stage.querySelectorAll("script")].map((s) => s.textContent).join("\n");
-  const scripted = /\baddEventListener\b/.test(scripts);
-  const buttons = [...stage.querySelectorAll("button")];
-  const idle = scripted
-    ? 0
-    : buttons.filter((b) => !b.matches('[data-action], [type="submit"], [role="tab"], [data-zoom], [popovertarget], [onclick]')).length;
-  return [
-    ...(wired || scripted
-      ? []
-      : ["Nothing on this screen can be tapped. End it with a button (data-action) for the next step they'd take, or a slider or chips for the dimension they can explore."]),
-    ...(idle ? [`${idle} button${idle === 1 ? " has" : "s have"} no data-action, so tapping ${idle === 1 ? "it does" : "them does"} nothing. Wire ${idle === 1 ? "it" : "each"} or remove it.`] : []),
-  ];
-}
-
 export function createReporter({ stage, problems, send, loaded, getVersion, reduced }) {
   let settleTimer, shooter;
 
@@ -102,13 +85,12 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
     }
   }
 
-  async function report(v = getVersion(), { look = false, checkControls = false, reply = false } = {}) {
+  async function report(v = getVersion(), { look = false, reply = false } = {}) {
     const found = [...new Set(problems.splice(0))];
     found.push(...overflow(stage));
     for (const i of stage.querySelectorAll("img[src]")) {
       if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
     }
-    if (checkControls) found.push(...controlProblems(stage));
     const image = look ? await capture() : null;
     send({ type: "render", v, reply, problems: found, viewport: viewportOf(stage), ...(image ? { image } : {}) });
   }

@@ -72,13 +72,19 @@ export async function createAgent({
   const prompt = () => read(join(src, "prompt.md"));
   let mcpTrouble = "";
   let unread = 0;   // characters of private text the last turn wrote after its screen was shown
+  let heardAt = 0, away = 0;   // when they last said or did something, and how long they had been away before this
+  const markHeard = () => { const t = Date.now(); away = heardAt ? t - heardAt : 0; heardAt = t; };
+  const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const ago = (ms) => (ms >= 48 * 3600_000 ? `${Math.round(ms / 86400_000)} days` : ms >= 3600_000 ? `${Math.round(ms / 3600_000)} h` : `${Math.round(ms / 60_000)} min`);
 
   const now = () => {
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const lines = [
-      `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}).`,
+      `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}).${away >= 30 * 60_000 ? ` Their last word before this was ${ago(away)} ago.` : ""}`,
     ];
+    away = 0;
+    if (wake) lines.push(`You asked to be woken at ${clock(wake.at)}${wake.why ? `: ${wake.why}` : ""}. It holds until then, unless you set another or clear it (wake_in_minutes 0).`);
     if (unread) {
       lines.push(`Your last turn ended with ${unread} characters of text after its last present. No one read them: they never leave your context. When the surface holds the answer, the turn is over.`);
       unread = 0;
@@ -149,7 +155,7 @@ export async function createAgent({
         file: Type.Optional(Type.String({ description: "Page filename inside ui/ (e.g. 'home.html', 'flights.html'). Defaults to the currently active page." })),
         at: Type.Optional(Type.String({ description: "Element id on the active page to fill with html, leaving the rest unchanged." })),
         html: Type.Optional(Type.String({ description: "HTML fragment to show. Streams to them while you write it." })),
-        wake_in_minutes: Type.Optional(Type.Number({ minimum: 1, maximum: MAX_WAKE, description: "Wake yourself after so many minutes." })),
+        wake_in_minutes: Type.Optional(Type.Number({ minimum: 0, maximum: MAX_WAKE, description: "Wake yourself after so many minutes; 0 clears a wake you set." })),
         why: Type.Optional(Type.String({ description: "What to do when woken, for future you." })),
       }),
       async execute(id, params) {
@@ -192,7 +198,7 @@ export async function createAgent({
         const whole = !params.at || typeof params.html !== "string";
         const wantLook = whole && Boolean(session.model?.input?.includes("image"));
         me.cycle.presented = true;
-        const report = await screen.present({ stream: id, file: target, look: wantLook, checkControls: whole });
+        const report = await screen.present({ stream: id, file: target, look: wantLook });
         const v = report.v;
         const cut = report.problems.filter((p) => p.startsWith("cut off"));
         me.cycle.cut = cut.length ? v : null;
@@ -202,8 +208,8 @@ export async function createAgent({
           keepPicture(report.image);
         }
 
-        if (params.wake_in_minutes) {
-          setWake({ at: Date.now() + params.wake_in_minutes * 60_000, why: String(params.why || "").slice(0, 300) });
+        if (params.wake_in_minutes !== undefined) {
+          setWake(params.wake_in_minutes > 0 ? { at: Date.now() + params.wake_in_minutes * 60_000, why: String(params.why || "").slice(0, 300) } : null);
         }
 
         const seen = `ui/${target} (v${v})`;
@@ -408,14 +414,14 @@ export async function createAgent({
     // The bridge serves Opus with a 1M window, so pi would compact only near 1M; compact near 200k.
     session.settingsManager.applyOverrides({
       compaction: { modelOverrides: { [`${BRIDGE_PROVIDER}/${OPUS}`]: { reserveTokens: 800_000 } } },
+      steeringMode: "all",   // words and taps that pile up while it works arrive together, so it answers where they ended up
     });
+    session.syncQueueModesFromSettings?.();
+    heardAt ||= session.messages.findLast((m) => m.role === "user")?.timestamp || 0;
     unsubscribe = session.subscribe((e) => {
       if (e.type !== "agent_start") return;
-      // a new run supersedes a pending wake; a nudge or queued steer starts the same run again
-      if (!main.cycle.started) {
-        main.cycle.started = Date.now();
-        if (wake) setWake(null);
-      }
+      // a pending wake holds through other runs: only a present replaces or clears it
+      main.cycle.started ||= Date.now();
       onState("working");
     });
   }
@@ -449,8 +455,9 @@ export async function createAgent({
   }
   function fireWake() {
     const w = wake;
+    if (!w) return;
+    if (session.isStreaming) { wakeTimer = setTimeout(fireWake, 15_000); return; }   // busy: it fires once the turn is over
     setWake(null);
-    if (!w || session.isStreaming) return;
     main.cycle.trigger ||= `wake: ${w.why || "check in"}`;
     onState("working");
     run(session.sendCustomMessage(
@@ -557,7 +564,8 @@ export async function createAgent({
       me.warm.unref?.();
     },
     /** Their words, said aloud: answered like typing; resolves true once something was said back. */
-    async hear(text) {
+    async hear(text, how = "Said aloud.") {
+      markHeard();
       heard?.(false);
       const me = await (voice ??= openVoice().catch((e) => { voice = null; throw e; })), s = me.session;
       me.used = Date.now();
@@ -568,7 +576,7 @@ export async function createAgent({
       const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
       me.cycle.yields = true;
       me.cycle.trigger ||= text; me.cycle.started ||= Date.now();
-      const words = `${me.lately}${text}\n\n(Said aloud.)`;
+      const words = `${me.lately}${text}\n\n(${how})`;
       me.lately = "";                                   // told once, with their first words
       run(s.isStreaming ? s.steer(words) : s.prompt(words));
       return answered;
@@ -596,7 +604,10 @@ export async function createAgent({
         : "not connected yet (sign in on the page)";
     },
 
-    say(text) {
+    async say(text) {
+      const v = await voice?.catch(() => null);
+      if (v && !v.closed) return this.hear(text, "Typed while you talk.");   // one mind hears both
+      markHeard();
       main.cycle.trigger ||= text;
       if (session.isStreaming) return run(session.steer(text));
       onState("working");
@@ -604,15 +615,25 @@ export async function createAgent({
     },
 
     event(ev) {
-      const { action, target, label, values } = ev;
+      const { action, target, label, values, page, back, v } = ev;
       const body = JSON.stringify(Object.fromEntries(
         Object.entries({ action, target, label, values }).filter(([, v]) => v !== undefined && !(typeof v === "object" && !Object.keys(v).length)),
       ));
-      const message = { customType: "ui_event", content: `ui_event ${body}`, display: true, details: ev };
+      const where = back
+        ? `Tapped on an earlier screen they were looking back at: ui/${back.file} (v${back.v}, ${clock(back.at)}). It is on their screen now.`
+        : v > 0 && v !== screen.version ? `Tapped on v${v}; the screen has moved on to v${screen.version} since.` : "";
+      const context = [where, page && `On the page they have set: ${page}.`].filter(Boolean).join(" ");
+      const message = { customType: "ui_event", content: `ui_event ${body}${context ? `\n(${context})` : ""}`, display: true, details: ev };
+      if (ev.deliver !== "later") markHeard();
       if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));   // context for the next turn, e.g. a card they opened
       main.cycle.trigger ||= `tap: ${label || action}`;
       onState("working");
       return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
+    },
+
+    /** A page's quiet word (monad.note): heard with the next thing they say. */
+    note(text) {
+      return run(session.sendCustomMessage({ customType: "page_note", content: `(A note from the page: ${text.slice(0, 1000)})`, display: true }, { deliverAs: "nextTurn" }));
     },
 
     window(note) {

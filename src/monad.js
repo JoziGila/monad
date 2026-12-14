@@ -9,7 +9,7 @@
 
 import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
-import { realpathSync, watch, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { openWorld } from "./world.js";

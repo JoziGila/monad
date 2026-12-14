@@ -258,7 +258,7 @@ e2e("long words page through the caption two lines at a time, ending whole", asy
 });
 
 e2e("a table whose filter hides every row is reported empty", async () => {
-  const html = `<m-table id="bikes"><table><thead><tr><th>Bike</th><th>Range</th></tr></thead><tbody><tr><td>A</td><td>65 km</td></tr><tr><td>B</td><td>not stated</td></tr><tr><td>C</td><td>90 km</td></tr></tbody></table></m-table>
+  const html = `<m-table id="bikes"><table><thead><tr><th>Bike</th><th>Range</th></tr></thead><tbody><tr><td>Trek FX+ 2</td><td>65 km</td></tr><tr><td>B</td><td>not stated</td></tr><tr><td>C</td><td>90 km</td></tr></tbody></table></m-table>
 <script>customElements.whenDefined("m-table").then(() => bikes.filter((r) => r.Range >= 500))</script>`;
   script.push(() => fauxAssistantMessage([present({ file: "bikes.html", html })]));
   await said("bikes");
@@ -267,6 +267,7 @@ e2e("a table whose filter hides every row is reported empty", async () => {
   assert.match(result.content.map((c) => c.text).join(""), /shows 0 of 3 rows/);
   const range = await page.evaluate(() => bikes.rows.map((r) => r.Range));
   assert.deepEqual(range, [65, null, 90], "a gap doesn't turn the column into text");
+  assert.equal(await page.evaluate(() => bikes.querySelector("th").dataset.sort), "text", "a digit inside a name isn't a number");
 });
 
 e2e("a turn with no words and no present is nudged once", async () => {

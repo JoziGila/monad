@@ -18,7 +18,13 @@ m-table tr[hidden] { display: none; }
 `;
 if (!document.getElementById("m-table-css")) document.head.append(Object.assign(document.createElement("style"), { id: "m-table-css", textContent: css }));
 
-const num = (s) => { const t = s.replace(/[^\d.,\-−]/g, "").replace("−", "-").replace(/,(?=\d{3}\b)/g, ""); return t && !isNaN(+t) ? +t : null; };
+// a number only when the cell starts with one (after a sign or currency): "€2,999", "65 km", "−3"; never "Trek FX+ 2"
+const num = (s) => {
+  const m = /^\s*(?:[~≈<>]\s*)?([-−+]?)\s*(?:[€$£¥]|EUR|USD|CHF)?\s*(\d[\d,]*(?:\.\d+)?)/i.exec(s);
+  if (!m) return null;
+  const n = +m[2].replace(/,(?=\d{3}\b)/g, "").replace(/,/g, ".");
+  return isNaN(n) ? null : m[1] === "-" || m[1] === "−" ? -n : n;
+};
 const text = (cell) => (cell?.textContent || "").trim().replace(/\s+/g, " ");
 
 customElements.define("m-table", class extends HTMLElement {

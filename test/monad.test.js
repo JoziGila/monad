@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
 import { openWorld } from "../src/world.js";
-import { promote } from "../src/boot.js";
 import { iconSvg, iconProblems } from "../src/icons.js";
 import { startMonad } from "../src/monad.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
@@ -64,22 +63,6 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
     const prompt = JSON.stringify(mcp.agent.session.messages);
     assert.match(prompt, /<mcp_guides>.*mcp__notes.*ask which notebook they mean/);
   } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
-});
-
-test("a new version takes over only if the running version's checks pass", async () => {
-  delete process.env.NODE_TEST_CONTEXT;   // the checks run as their own node --test, not inside this one
-  const dir = mkdtempSync(join(tmpdir(), "monad-promote-"));
-  cpSync(here, dir, { recursive: true, filter: (p) => !/\/(node_modules|\.git|\.monad|world)(\/|$)/.test(p.slice(here.length - 1)) });
-  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-q", "-m", "this tree");
-  writeFileSync(join(dir, "src", "server.js"), "export function createServer() { throw new Error('broken on purpose'); }\n");
-  git("commit", "-qam", "broken");
-  const bad = await promote({ repo: dir, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => assert.fail("a failing version never takes over") });
-  assert.equal(bad.ok, false);
-  assert.match(bad.why, /broken on purpose/);
-  git("revert", "--no-edit", "HEAD");
-  const good = await promote({ repo: dir, root: here, sha: git("rev-parse", "HEAD"), whenIdle: () => {} });
-  assert.equal(good.ok, true, good.why);
 });
 
 test("after a restart the screen carries on from the last committed version and active file", async () => {
@@ -155,12 +138,12 @@ e2e("the person speaks, the agent writes ui/home.html, the screen morphs, and wo
   assert.match(commits, /^v2 home\.html: hello$/m);
 });
 
-e2e("each step ends with one meter line, and web + promote are on PATH", async () => {
-  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web && command -v promote" }), present()]));
+e2e("each step ends with one meter line, and web is on PATH", async () => {
+  script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "command -v web" }), present()]));
   await said("meter");
   await settle();
   const [shell, shown] = toolResults().slice(-2);
-  assert.match(shell, /bin\/web\n.*bin\/promote/);
+  assert.match(shell, /bin\/web/);
   assert.doesNotMatch(shell, /\[meter\]/);
   assert.match(shown, /\[meter\]/);
 });

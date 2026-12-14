@@ -106,15 +106,15 @@ describes a world instead of listing rules, and one line after every step.
 No rule comes with it. The agent sees its own clock and bill and works
 accordingly. Scripts it saves in `bin/` stay, so it gets faster over time.
 
-**It changes itself, safely.** The agent can edit its own code and run
-`promote "why"`. The running version tests that commit against its own
-`checks/` on a scripted model, and a pass takes over when the turn ends. If
-the new version crashes in its first five minutes, the last one comes back.
+**It grows its world; its engine changes by pull request.** The agent changes
+its world freely: tools, pieces, pages, notes. Its engine (`src/`) runs as it
+is. To change it, the agent clones this repo, makes the change, runs the tests
+and opens a pull request; it goes live when a person merges it.
 
 ```
 monad/
   src/             the engine; src/prompt.md is the agent's prompt
-  checks/          the floor every new version must pass
+  checks/          the floor every engine change must pass (CI runs it)
   world/           the agent's world, its own git repo
     ui/            pages, data and components
     bin/           scripts the agent writes
@@ -173,14 +173,19 @@ Sound never leaves the computer; the words go to your model, like typed ones.
 
 | Flag | Default | |
 | --- | --- | --- |
-| `--port <n>` | `4747` | |
+| `--host <addr>` | `127.0.0.1` | where to listen (`MONAD_HOST`) |
+| `--port <n>` | `4747` | (`MONAD_PORT`) |
 | `--model provider/id` | your sign-in | |
 | `--thinking <level>` | `low` | off, minimal, low, medium, high |
 | `--dir <path>` | `world/` | where the agent's world lives |
 | `--extension <path>` | | load a pi extension, repeatable |
 | `--no-open` | | don't open a browser |
 
-`MONAD_KEYS` moves the keys folder.
+`MONAD_KEYS` moves the keys folder, `MONAD_WORLD` the world.
+
+**On the web**, see [docs/deploy.md](docs/deploy.md): `MONAD_ORIGIN`, `MONAD_OWNER`
+and a login in front (Cloudflare Access, or a proxy's identity header) turn the
+lock on; without a login Monad won't start.
 
 | Key | |
 | --- | --- |

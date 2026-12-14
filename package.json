@@ -4,8 +4,12 @@
   "description": "A chatless agent. You talk. It keeps a living screen.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JoziGila/monad"
+  },
   "scripts": {
-    "start": "node src/boot.js",
+    "start": "node src/monad.js",
     "test": "node --test --test-timeout=300000 test/*.test.js checks/*.test.js"
   },
   "engines": {

@@ -1,0 +1,96 @@
+// The lock: who may use a Monad that faces the web.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { createWebLock, lockFromEnv, local } from "../src/lock.js";
+import { createServer } from "../src/server.js";
+
+const TEAM = "team.example-access.com", AUD = "aud-tag", ORIGIN = "https://monad.example.com";
+const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256" };
+const keysFetch = async (url) => {
+  assert.equal(url, `https://${TEAM}/cdn-cgi/access/certs`);
+  return { ok: true, json: async () => ({ keys: [jwk] }) };
+};
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+function token(claims, { kid = "k1", key = privateKey } = {}) {
+  const head = `${b64({ alg: "RS256", kid })}.${b64(claims)}`;
+  return `${head}.${sign("sha256", Buffer.from(head), key).toString("base64url")}`;
+}
+const good = (over = {}) => ({ iss: `https://${TEAM}`, aud: [AUD], email: "Owner@Example.com", exp: Date.now() / 1000 + 600, ...over });
+const lock = () => createWebLock({ origin: ORIGIN, owners: "owner@example.com, second@example.com", team: TEAM, aud: AUD, fetchImpl: keysFetch });
+const req = (t, over = {}) => ({ host: "monad.example.com", origin: ORIGIN, "cf-access-jwt-assertion": t, ...over });
+
+test("on the web, a signed Access token for an owner opens the lock, by header or cookie", async () => {
+  const l = lock();
+  assert.equal(await l(req(token(good()))), true);
+  assert.equal(await l({ host: "monad.example.com", cookie: `a=b; CF_Authorization=${token(good({ email: "second@example.com" }))}` }), true);
+});
+
+test("on the web, everything else is refused", async () => {
+  const l = lock();
+  const { privateKey: other } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const cases = {
+    "no token": req(undefined),
+    "not an owner": req(token(good({ email: "someone@else.com" }))),
+    "expired": req(token(good({ exp: Date.now() / 1000 - 600 }))),
+    "another application": req(token(good({ aud: ["other"] }))),
+    "another team": req(token(good({ iss: "https://evil.example-access.com" }))),
+    "signed by another key": req(token(good(), { key: other })),
+    "unknown key id": req(token(good(), { kid: "nope" })),
+    "garbage": req("a.b.c"),
+    "another host": req(token(good()), { host: "evil.example" }),
+    "another origin": req(token(good()), { origin: "https://evil.example" }),
+    "localhost is not special": { host: "localhost:4747" },
+  };
+  for (const [why, headers] of Object.entries(cases)) assert.equal(await l(headers), false, why);
+});
+
+test("a web setting without a login fails closed: Monad refuses to start", () => {
+  assert.throws(() => lockFromEnv({ MONAD_ORIGIN: ORIGIN, MONAD_OWNER: "o@example.com" }), /login in front/);
+  assert.throws(() => lockFromEnv({ MONAD_ORIGIN: ORIGIN, MONAD_ACCESS_TEAM: TEAM, MONAD_ACCESS_AUD: AUD }), /MONAD_OWNER/);
+  assert.throws(() => lockFromEnv({ MONAD_ORIGIN: "http://monad.example.com", MONAD_OWNER: "o@example.com", MONAD_IDENTITY_HEADER: "x-email" }), /https/);
+});
+
+test("a platform identity header works where only the proxy reaches Monad", async () => {
+  const l = lockFromEnv({ MONAD_ORIGIN: ORIGIN, MONAD_OWNER: "o@example.com", MONAD_IDENTITY_HEADER: "X-Email" });
+  assert.equal(await l({ host: "monad.example.com", "x-email": "o@example.com" }), true);
+  assert.equal(await l({ host: "monad.example.com", "x-email": "x@example.com" }), false);
+  assert.equal(await l({ host: "monad.example.com" }), false);
+});
+
+test("locally, only this machine by name, as before", async () => {
+  const l = lockFromEnv({});
+  assert.equal(await l({ host: "localhost:4747", origin: "http://localhost:4747" }), true);
+  assert.equal(await l({ host: "evil.example:4747" }), false);
+  assert.equal(local({ host: "localhost:4747", origin: "http://localhost:3000" }), false);
+});
+
+test("the server: /healthz is open and says nothing, every other route and the socket are locked", async () => {
+  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
+  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: lock() });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const health = await fetch(`${base}/healthz`);
+    assert.equal(health.status, 200);
+    assert.equal(await health.text(), "ok");
+    assert.equal((await fetch(`${base}/`)).status, 403);
+    const { request } = await import("node:http");
+    const status = (headers) => new Promise((r, j) => request(`${base}/`, { headers }, (res) => { res.resume(); r(res.statusCode); }).on("error", j).end());
+    assert.equal(await status({ host: "monad.example.com", "cf-access-jwt-assertion": token(good()) }), 200);
+    const { WebSocket } = await import("ws");
+    const refused = await new Promise((r) => {
+      const ws = new WebSocket(`${base.replace("http", "ws")}/ws`);
+      ws.on("open", () => { ws.close(); r(false); });
+      ws.on("error", () => r(true));
+    });
+    assert.equal(refused, true);
+    const opened = await new Promise((r) => {
+      const ws = new WebSocket(`${base.replace("http", "ws")}/ws`, { headers: { host: "monad.example.com", origin: ORIGIN, "cf-access-jwt-assertion": token(good()) } });
+      ws.on("open", () => { ws.close(); r(true); });
+      ws.on("error", () => r(false));
+    });
+    assert.equal(opened, true);
+  } finally { server.close(); }
+});

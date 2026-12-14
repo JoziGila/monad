@@ -65,7 +65,7 @@ const QUICK = "claude-sonnet-5-5";   // the voice, on a Claude plan: it must ans
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
 
 export async function createAgent({
-  world, screen, src, model: modelSpec, thinking, modelRuntime, extensions, crash,
+  world, screen, src, model: modelSpec, thinking, modelRuntime, extensions,
   onState, onNotice, onThought, onNeedsAuth, onSpeech = () => {}, listening = () => false, onNews = null,
 }) {
   const prompt = () => read(join(src, "prompt.md"));
@@ -77,10 +77,6 @@ export async function createAgent({
     const lines = [
       `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}).`,
     ];
-    if (crash) {
-      lines.push(`Note: promoted version ${crash.sha} crashed (code ${crash.code ?? crash.signal}) and rolled back to ${crash.back}.`);
-      crash = null;
-    }
     if (mcpTrouble) {
       lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; say so on the screen and leave their figures off.`);
     }
@@ -102,6 +98,7 @@ export async function createAgent({
   prepend("PATH", join(src, "bin"));
   prepend("PATH", world.path("bin"));
   prepend("NODE_PATH", join(src, "..", "node_modules"));
+  process.env.MONAD_ENGINE = join(src, "..");   // where an engine pull request starts from
 
   let session;
   let wake = null, wakeTimer = null;

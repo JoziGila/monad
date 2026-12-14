@@ -175,11 +175,13 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
         lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, write nothing: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered, in words; after it you may go back with a short "Anyway, …".)`);
       }
     }
-    const cut = lead.length;
-    lead.push(...news.splice(0));                                   // the cut first, then the news, then their words
+    const cut = lead.length, waited = news.splice(0);
+    // the cut first, then their words, then news that waited: answered in that order
+    if (took && waited.length) waited.unshift("(Answer them first. Then, in a sentence, this news:)");
+    const told = took ? [...lead, words, ...waited] : [...lead, ...waited, words];
     status();
     let timer;
-    const answered = await Promise.race([mind.hear([...lead, words].filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
+    const answered = await Promise.race([mind.hear(told.filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
     clearTimeout(timer);
     if (asking === ask) asking = null;
     if (answered && cut) thread = null;                        // it answered the cut in words: it went back, or let it go

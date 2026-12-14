@@ -198,6 +198,19 @@ test("a second hearing is logged as text beside the first, and is not a sound: a
   t.talk.close();
 });
 
+test("their words come before news that waited: answered first, then the news", async () => {
+  let go;
+  const t = talk(async function* (words) { if (/graph/.test(words)) await new Promise((r) => { go = r; }); yield "Sure. "; });
+  t.say("Build me a graph");
+  await until("asked", () => go);
+  t.talk.news("(inbox/graph: graph is ready. Its last words: done)");
+  t.say("Who is the president?");
+  go();
+  await until("told", () => t.told.length === 2);
+  assert.match(t.told[1], /Who is the president\?\n\(Answer them first\. Then, in a sentence, this news:\)\n\(inbox\/graph: graph is ready/);
+  t.talk.close();
+});
+
 test("a page that reports late doesn't end the answer that came after", async () => {
   const t = talk(async function* (words) { yield /price/.test(words) ? "Ten euros. " : "First, the plan. Then spring. "; });
   t.say("Tell me");

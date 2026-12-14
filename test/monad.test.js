@@ -59,6 +59,9 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
     const text = result.content.map((c) => c.text).join("");
     assert.match(text, /tides: 42 \(authorised\)/);
     assert.match(text, /"meterInside":false/);
+    // the server's whole guide is in the prompt, not only its first line
+    const prompt = JSON.stringify(mcp.agent.session.messages);
+    assert.match(prompt, /<mcp_guides>.*mcp__notes.*ask which notebook they mean/);
   } finally { await mcp.close(); delete process.env.MCP_TEST_TOKEN; delete process.env.PI_CODING_AGENT_DIR; }
 });
 
@@ -96,6 +99,7 @@ let app, faux, browser, page;
 const streamFrames = [];
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];
+const closing = [];   // what the model writes after a tool result, when not just stopping
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await app.agent.session.waitForIdle(); await new Promise((r) => setTimeout(r, 400)); };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
@@ -106,7 +110,7 @@ before(async () => {
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   faux = f.faux;
   faux.setResponses(Array.from({ length: 100 }, () => (ctx) => {
-    if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage([]);
+    if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage(closing.shift() ?? []);
     const next = script.shift();
     return next ? next(ctx) : fauxAssistantMessage([]);
   }));
@@ -221,6 +225,18 @@ e2e("text is private thought, and a turn that never presents is nudged to presen
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "On screen");
   await settle();
   assert.doesNotMatch(await page.textContent("#stage"), /Here is the answer/);
+});
+
+e2e("a long summary after the screen is done is named once, at the start of the next turn", async () => {
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Done</h1></main>` })]));
+  closing.push("To recap what I did: ".repeat(40));
+  await said("do it");
+  await settle();
+  let note = "";
+  script.push((ctx) => { note = JSON.stringify(ctx.messages.slice(-3)); return fauxAssistantMessage([present()]); });
+  await said("and again");
+  await settle();
+  assert.match(note, /ended with \d+ characters of text after its last present\. No one read them/);
 });
 
 e2e("the prompt stays byte-stable and each turn only appends, so the cache keeps hitting", async () => {

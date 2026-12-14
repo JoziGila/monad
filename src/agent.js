@@ -25,7 +25,42 @@ const AUTH = /no api key|no model selected|authentication failed|unauthori[sz]ed
 const PREFIX = "mcp__custom-tools__";
 const read = (path) => { try { return readFileSync(path, "utf8").trim(); } catch { return ""; } };
 const MAX_WAKE = 24 * 60;  // minutes
+const UNREAD = 400;        // chars of closing text worth a word to the next turn
 const READERS = 3;         // copies that only look things up, at once
+const GUIDE_CHARS = 16_000; // of one MCP server's own instructions in the prompt
+
+// Each MCP server's own instructions, whole. pi names a server by their first line only, and the
+// rest is how the server asks to be used: which pages to read first, what to ask before building.
+// Runs after pi's MCP extension, which waits for the servers, so their tools are registered.
+// A server still connecting is named in pi's mcp_servers section; wait a little for its tools.
+const GUIDE_WAIT_MS = 5000;
+// Only the first prompt waits: a server that needs a sign-in or is down stays in mcp_servers, and
+// waiting on it every prompt would add GUIDE_WAIT_MS to every turn. Later prompts pick up a server
+// that connected meanwhile, as pi patches a changed section.
+const serverGuides = (pi) => {
+  let waited = false;
+  pi.on("before_agent_start", async (e) => {
+    const sections = e.systemPromptOptions.sections;
+    const namespaces = () => new Set(pi.getAllTools().map((tool) => tool.namespace?.name).filter(Boolean));
+    const pending = waited ? [] : [...(sections.mcp_servers ?? "").matchAll(/^- (\S+) \(/gm)].map((m) => m[1]);
+    waited = true;
+    for (const until = Date.now() + GUIDE_WAIT_MS; pending.some((name) => !namespaces().has(name)) && Date.now() < until;) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const guides = new Map();
+    for (const tool of pi.getAllTools()) {
+      const { name, instructions } = tool.namespace ?? {};
+      if (instructions?.trim()) guides.set(name, instructions.trim());
+    }
+    const text = [...guides].sort(([a], [b]) => a.localeCompare(b)).map(([name, guide]) => {
+      const cut = guide.length > GUIDE_CHARS
+        ? `${guide.slice(0, GUIDE_CHARS)}\n… (cut here; the whole guide: describeNamespace("${name}") in a codemode script)` : guide;
+      return `<server name="${name}">\n${cut}\n</server>`;
+    }).join("\n");
+    if (text) sections.mcp_guides = `How each MCP server asks to be used, in its own words. Follow it as you would a page of mind/.\n${text}`;
+    else delete sections.mcp_guides;
+  });
+};
 const WARM = 4 * 60_000;   // ms: the prompt cache lasts 5 minutes from its last use
 const QUICK = "claude-sonnet-5-5";   // the voice, on a Claude plan: it must answer at once
 const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq units; then present again.";
@@ -36,6 +71,7 @@ export async function createAgent({
 }) {
   const prompt = () => read(join(src, "prompt.md"));
   let mcpTrouble = "";
+  let unread = 0;   // characters of private text the last turn wrote after its screen was shown
 
   const now = () => {
     const when = new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
@@ -43,6 +79,10 @@ export async function createAgent({
     const lines = [
       `Now: ${when} (${tz}). They see ui/${screen.file} (v${screen.version}).`,
     ];
+    if (unread) {
+      lines.push(`Your last turn ended with ${unread} characters of text after its last present. No one read them: they never leave your context. When the surface holds the answer, the turn is over.`);
+      unread = 0;
+    }
     if (mcpTrouble) {
       lines.push(`${mcpTrouble}\nThese servers' tools are not available to you; say so on the screen and leave their figures off.`);
     }
@@ -287,6 +327,8 @@ export async function createAgent({
       }
       const text = (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
       if (text && !copy) onThought(text);
+      // a closing summary after the screen is done: told once, at the start of the next turn
+      if (!copy && !me.voice && m.stopReason === "stop" && me.cycle.presented) unread = text.length > UNREAD ? text.length : 0;
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length") {
         for (const c of m.content || []) {
           if (c.type === "toolCall" && c.name === "present") screen.settleStream(c.id);
@@ -329,7 +371,7 @@ export async function createAgent({
       noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
       systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
       appendSystemPromptOverride: () => [],
-      extensionFactories: [(pi) => extension(pi, me), createMcpExtension(), createCodemodeExtension()],
+      extensionFactories: [(pi) => extension(pi, me), createMcpExtension(), createCodemodeExtension(), serverGuides],
     });
     await loader.reload();
     return loader;
@@ -349,7 +391,7 @@ export async function createAgent({
     noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     systemPromptOverride: () => readFileSync(join(src, "prompt.md"), "utf8").trim(),
     appendSystemPromptOverride: () => [],
-    extensionFactories: [extension, createMcpExtension(), createCodemodeExtension()],
+    extensionFactories: [extension, createMcpExtension(), createCodemodeExtension(), serverGuides],
   };
   const runtime = await createAgentSessionRuntime(async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
     const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: models, resourceLoaderOptions });

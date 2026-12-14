@@ -33,6 +33,17 @@
       --color-chart-4: var(--chart-4); --color-chart-5: var(--chart-5);
       --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px);
       --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px);
+      --color-highlight: var(--highlight);
+      /* the sizes the agent writes follow the stage (--u, set in base.css), and never fall below reading size */
+      --text-xs: max(13px, calc(var(--u, 15px) * 0.8125)); --text-xs--line-height: 1.45;
+      --text-sm: max(14px, calc(var(--u, 15px) * 0.9375)); --text-sm--line-height: 1.5;
+      --text-base: var(--u, 15px); --text-lg: calc(var(--u, 15px) * 1.125); --text-xl: calc(var(--u, 15px) * 1.25);
+      --text-2xl: calc(var(--u, 15px) * 1.5); --text-3xl: calc(var(--u, 15px) * 1.875); --text-4xl: calc(var(--u, 15px) * 2.25);
+      --text-5xl: calc(var(--u, 15px) * 3); --text-6xl: calc(var(--u, 15px) * 3.75);
+      /* Geist reads heavy: semibold is a touch lighter, so emphasis is spent, not sprayed */
+      --font-weight-semibold: 560; --font-weight-bold: 640;
+      /* the raw amber reached for as "warning" becomes the warning colour, readable in both schemes */
+      --color-amber-400: var(--warning); --color-amber-500: var(--warning); --color-amber-600: var(--warning);
     }
   </style>
   <script src="/vendor/tailwind.js"></script>

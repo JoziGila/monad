@@ -25,6 +25,7 @@ const src = import.meta.dirname;
 const repo = resolve(process.env.MONAD_REPO || join(src, ".."));
 const args = process.argv.slice(2);
 const isMain = process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename;
+const hm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 if (isMain) await main();
 
@@ -132,7 +133,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     const last = agent.screens().at(-1);
     const file = last?.file ?? "home.html";
     writeFileSync(world.path("ui", file), (last && world.fileAt(last.commit, file)) ?? readFileSync(join(src, "seed", "ui", "home.html"), "utf8"));
-    const shown = await screen.present({ file, look: Boolean(last), checkControls: false });
+    const shown = await screen.present({ file, look: Boolean(last) });
     await world.commit(`v${shown.v} ${file}: ${last ? "back to an earlier session" : "a new session"}`);
     if (last) agent.keepPicture(shown.image);
     screen.broadcast({ type: "sessions", list: await agent.sessions() });
@@ -140,9 +141,18 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
 
   const backToLive = (page) => {
     page.scrub = undefined;
-    page.send(JSON.stringify(screen.current()));
     page.send(JSON.stringify({ type: "scrubbed", live: true }));
+    page.send(JSON.stringify(screen.current()));
   };
+  // the earlier screen a page is looking back at, if it is
+  const lookingBack = (page) => {
+    const s = page.scrub !== undefined && agent.screens()[page.scrub];
+    return s ? { v: s.v, file: s.file, at: s.at } : undefined;
+  };
+  // what they changed on the page, in a line, told only when it changed since they last wrote
+  const pageLine = (state) => state && typeof state === "object" && Object.keys(state).length
+    ? Object.entries(state).slice(0, 24).map(([k, v]) => `${String(k).slice(0, 60)}: ${Array.isArray(v) ? v.join(", ") : String(v)}`.slice(0, 240)).join("; ")
+    : "";
 
   // Voice: one conversation at a time, with the page whose mic was pressed last.
   async function openVoice(page) {
@@ -172,11 +182,19 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       case "say": {
         const text = String(msg.text || "").trim().slice(0, 8000);
         if (!text) return;
-        if (page.scrub !== undefined) backToLive(page);
+        const back = lookingBack(page);
+        if (back) backToLive(page);
         if (text === "/connect" || text === "/model") { connect.open(); break; }
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
         screen.broadcast({ type: "said", text });
-        const message = about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text;
+        const line = pageLine(msg.page), fresh = line && line !== page.told;
+        page.told = line;
+        const context = [
+          about && `They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.`,
+          back && `They wrote this while looking back at an earlier screen, ui/${back.file} (v${back.v}, ${hm(back.at)}).`,
+          fresh && `On the page they have set: ${line}.`,
+        ].filter(Boolean);
+        const message = context.length ? `${text}\n\n(${context.join(" ")})` : text;
         if (screen.overlaid || !(await connect.ready())) {
           waiting = message;
           setState("idle", agent?.wake);
@@ -190,9 +208,15 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       case "event": {
         if (!msg.action) return;
         if (msg.action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
-        agent.event(msg);
+        const back = msg.deliver === "later" ? undefined : lookingBack(page);
+        if (back) page.scrub = undefined;   // acting on an earlier screen brings it back: the next one lands on their page
+        page.told = pageLine(msg.page);
+        agent.event({ ...msg, page: page.told || undefined, back });
         break;
       }
+      case "note":
+        if (msg.text) agent.note(String(msg.text));
+        break;
       case "voice":          // { on } opens or ends a conversation; { reply, played, gaps } is how much was heard, and the ms it stuttered
         if (msg.on === true) openVoice(page);
         else if (voice?.page !== page) break;

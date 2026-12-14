@@ -17,14 +17,17 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim() || "ease";
 const motion = { duration: 420, easing: ease };
 
-let ws, backoff = 400, version = 0, state = "offline";
+let ws, backoff = 400, version = 0, state = "offline", unsent = null;
 const problems = [];
 
 // ---------------------------------------------------------------- wire
 
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: reporter.viewport() }); };
+  ws.onopen = () => {
+    backoff = 400; send({ type: "hello", viewport: reporter.viewport() });
+    if (unsent) { send(unsent); unsent = null; presence("working"); }   // what they said while the line was down
+  };
   ws.binaryType = "arraybuffer";
   ws.onmessage = (e) => (typeof e.data === "string" ? receive(JSON.parse(e.data)) : voice.play(e.data));
   ws.onclose = () => { presence("offline"); voice.left(); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
@@ -33,7 +36,10 @@ const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
   switch (msg.type) {
-    case "view": streams.delete(msg.stream); return inOrder(async () => { await prepaint(msg.html); render(msg.html, msg); });
+    case "view":
+      streams.delete(msg.stream);
+      if (past && !follow && msg.v >= 0 && !msg.report) return waiting(msg);
+      return inOrder(async () => { await prepaint(msg.html); render(msg.html, msg); });
     case "stream": return streamed(msg);
     case "change": return changed(msg.path);
     case "state": return presence(msg.state, msg.since, msg.wake);
@@ -74,26 +80,29 @@ function prepaint(html) {
 }
 
 let live = "";
-function render(html, { v, look = false, checkControls = false } = {}) {
+function render(html, { v, look = false } = {}) {
   if (v >= 0) live = html;
   const before = measure();
-  enter(morph(html));
+  const added = morph(html);
+  enter(added);
   glide(before);
+  if (v >= 0 && !past) marked(added);
   delete stage.dataset.building;
   if (zoom.current && !zoom.current.src.isConnected) zoom.close(true);
   if (v !== -1 && past) scrubbed({ live: true });
+  if (v >= 0) held = null;
   if (v === undefined) { runScripts(); return; }
   version = v;
   for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
   runScripts();
-  reporter.settle(v, { look, checkControls });
+  reporter.settle(v, { look });
 }
 
 // Streaming: cut only at complete elements so no half-sentence or empty box flashes.
 const streams = new Map();
 function streamed(msg) {
   if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
-  if (past) return;
+  if (past && !follow) return;
   let s = streams.get(msg.id);
   if (!s) streams.set(msg.id, (s = { text: "", cut: "", queued: false }));
   s.at = msg.at;
@@ -115,6 +124,7 @@ function streamed(msg) {
     if (into !== stage) into.removeAttribute("aria-busy");
     enter(added);
     glide(before);
+    marked(added);
   });
 }
 
@@ -178,6 +188,20 @@ function enter(nodes) {
   }
 }
 
+// A short value that changes in place (a total, a count, a date) glows once, so the eye finds what moved.
+let revalued = [];
+const FIGURE = /\d/;
+function marked(added) {
+  const now = revalued; revalued = [];
+  if (reduced) return;
+  const fresh = new Set(added);
+  for (const el of now) {
+    if (!el.isConnected || [...fresh].some((n) => n.contains?.(el))) continue;
+    el.animate([{ backgroundColor: "color-mix(in oklab, var(--highlight) 24%, transparent)" }, { backgroundColor: "transparent" }],
+      { duration: 1400, easing: ease });
+  }
+}
+
 function measure() {
   const at = new Map();
   if (!reduced) for (const el of stage.querySelectorAll("[id]")) at.set(el, el.getBoundingClientRect());
@@ -203,18 +227,23 @@ function glide(before) {
 
 // Translate shadcn/older Basecoat class spellings (btn-outline, badge-secondary) to data-variant/data-size
 const SPELLED = /^(btn|badge)-(?:(xs|sm|lg|icon)(?:-(icon))?-?)?(primary|secondary|outline|ghost|link|destructive)?$/;
-function variants(root) {
-  for (const el of root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
+function variants(root, again = false) {
+  for (const el of again ? [root] : root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
     for (const c of [...el.classList]) {
       const m = c.match(SPELLED);
       if (!m || !(m[2] || m[4])) continue;
       const [, base, size, icon, variant] = m;
       el.classList.replace(c, base);
+      // a page's own script that sets the class again (a filter marking its pick) means the new look
+      if (again) { delete el.dataset.variant; delete el.dataset.size; }
       if (variant && variant !== "primary") el.dataset.variant ??= variant;
       if (size) el.dataset.size ??= icon ? `icon-${size}` : size;
     }
   }
 }
+new MutationObserver((records) => {
+  for (const r of records) if (/\b(btn|badge)-/.test(r.target.className)) variants(r.target, true);
+}).observe(stage, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 // Keep local script/DOM mutations intact across morphs unless the new HTML explicitly changed them
 const INERT = "text/x-monad";
@@ -251,7 +280,14 @@ function morph(html, { into = stage, partial = false } = {}) {
     restoreFocus: true,
     callbacks: {
       afterNodeAdded(n) { remember(n); if (n.nodeType === 1) added.push(n); },
-      beforeNodeMorphed(from, to) { keepLive(from, to); return true; },
+      beforeNodeMorphed(from, to) {
+        keepLive(from, to);
+        if (from.nodeType === 1 && !from.childElementCount && !to.childElementCount) {
+          const was = from.textContent.trim(), now = to.textContent.trim();
+          if (was && now && was !== now && now.length <= 40 && FIGURE.test(now)) revalued.push(from);
+        }
+        return true;
+      },
       beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && name === "aria-busy"),
     },
   });
@@ -330,7 +366,29 @@ const reporter = createReporter({ stage, problems, send, loaded, getVersion: () 
 // Every event has this shape: a tap, a form or a change wakes the agent now; an opened card waits
 // for the next thing they say.
 function event(action, { target, label, values = {} }, deliver = "now") {
-  send({ type: "event", action, target, label, values, deliver, v: version });
+  if (past && deliver === "now") follow = true;   // acting on an earlier screen brings it back: the answer lands here
+  send({ type: "event", action, target, label, values, deliver, v: version, page: pageState() });
+}
+
+// What they changed on the page: every named control not at the value it came with, and how each
+// table is sorted and filtered. It goes with every tap and message, so Monad builds on their moves.
+function pageState() {
+  const out = {};
+  const key = (el) => el.name || el.id || el.getAttribute("aria-label") || el.labels?.[0]?.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
+  for (const el of stage.querySelectorAll("input, select, textarea")) {
+    const k = key(el);
+    if (!k || el.type === "hidden" || el.type === "submit") continue;
+    if (el.type === "checkbox" || el.type === "radio") {
+      if (el.checked === el.defaultChecked || (el.type === "radio" && !el.checked)) continue;
+      out[k] = el.type === "radio" ? el.value : el.checked;
+    } else if (el.localName === "select") {
+      if ([...el.options].every((o) => o.selected === o.defaultSelected)) continue;
+      out[k] = el.multiple ? [...el.selectedOptions].map((o) => o.value) : el.value;
+    } else if (el.value !== el.defaultValue) out[k] = el.value.slice(0, 200);
+    if (Object.keys(out).length >= 24) break;
+  }
+  for (const t of stage.querySelectorAll("m-table")) if (t.state) out[`table ${t.id || t.querySelector("caption")?.textContent.trim().slice(0, 40) || ""}`.trim()] = t.state;
+  return Object.keys(out).length ? out : undefined;
 }
 
 function emit(el, values, busy = el) {
@@ -468,20 +526,28 @@ input.addEventListener("keydown", (e) => {
 
 function speak() {
   const text = input.value.trim();
-  if (!text || ws?.readyState !== 1) return;
-  send({ type: "say", text, about: zoom.current?.about });
+  if (!text) return;
+  const msg = { type: "say", text, about: zoom.current?.about, page: pageState() };
+  if (ws?.readyState !== 1) { unsent = msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); input.value = ""; grow(); return; }
+  send(msg);
   say(text, "you");
   input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
   presence("working");
 }
 
 // History scrubbing (Alt+← / Alt+→)
-let past = false;
+let past = false, follow = false, held = null;
 function scrubbed(msg) {
   past = !msg.live;
+  if (!past) follow = false;
   stage.toggleAttribute("data-past", past);
-  if (past) say(`Looking back · ${msg.index + 1} of ${msg.total} · ${hm(msg.at)} · Alt → to return`, "info-hold");
+  if (past) say(`Looking back · ${msg.index + 1} of ${msg.total} · ${hm(msg.at)} · ${held ? "a new screen is waiting · " : ""}Alt → to return`, "info-hold");
   else if (caption.dataset.kind === "info-hold") fadeCaption(0);
+}
+// a new screen arrived while they look back: it waits, and returning shows it
+function waiting(msg) {
+  held = msg; live = msg.html; version = msg.v;
+  say("A new screen is ready · Alt → or Esc to see it", "info-hold");
 }
 
 // Inner voice (Alt+T)
@@ -525,12 +591,20 @@ addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- SDK
 //   monad.on("change", fn)     fn("/ui/stats.json") the moment that file changes
+//   monad.send(action, values) a page's own logic asks Monad, like a tap on a data-action control
+//   monad.note(text)           tells Monad quietly; it hears it with the next thing they say
 const listeners = new Set();
 function changed(path) {
   for (const fn of listeners) try { fn(path); } catch (e) { problems.push(`error in monad.on("change"): ${e.message}`); }
 }
 window.monad = Object.freeze({
   on(kind, fn) { if (kind === "change") listeners.add(fn); return () => listeners.delete(fn); },
+  send(action, values = {}) {
+    if (!action) return;
+    event(String(action), { label: String(action), values });
+    presence("working");
+  },
+  note(text) { if (text) send({ type: "note", text: String(text).slice(0, 1000) }); },
 });
 
 const sessions = createSessions({ send, done: () => input.focus() });

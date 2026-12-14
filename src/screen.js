@@ -58,8 +58,8 @@ export function createScreen(world) {
   };
 
   return {
-    /** Show `targetFile` directly: sends one `view` (with `look`/`checkControls` flags on the active tab) and waits for one `render` reply. */
-    async present({ stream, file: targetFile = file, look = false, checkControls = true } = {}) {
+    /** Show `targetFile` directly: sends one `view` (the active tab marked to report, with `look`) and waits for one `render` reply. */
+    async present({ stream, file: targetFile = file, look = false } = {}) {
       file = targetFile;
       html = readUi(file);
       v += 1;
@@ -75,7 +75,7 @@ export function createScreen(world) {
       for (const p of pages) {
         p.send(p === active
           // the probe reports; the server takes the picture itself
-          ? JSON.stringify({ type: "view", v: version, file, html, stream, look: look && !checker, checkControls })
+          ? JSON.stringify({ type: "view", v: version, file, html, stream, look: look && !checker, report: true })
           : plain);
       }
       const report = await new Promise((resolve) => {

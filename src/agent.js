@@ -12,6 +12,7 @@
 // Trust: what they say aloud arrives as their words, the same as typing. An inbox file arrives
 // marked as the inbox's, never as theirs.
 
+import hush from "./hush.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
@@ -145,6 +146,7 @@ export async function createAgent({
     // a codemode script keeps its whole output unless it asks otherwise: a guide page read in one
     // script arrives uncut, not with its middle (often the part that matters) left out
     pi.on("tool_call", (e) => scriptLimit(e.toolName, e.input));
+    hush(pi);   // and no shell of its own ever holds a key
 
     // the screen
     pi.registerTool({
@@ -537,10 +539,22 @@ export async function createAgent({
       clearTimeout(wakeTimer);
       clearTimeout(inboxTimer);
       inboxWatch.close();
+      stopHelpers(world.path(".state", "helpers"));
       unsubscribe();
       await runtime.dispose();
     },
   };
+}
+
+/** Helpers still running in the background (bin/pi --bg) stop with Monad: none goes on spending alone. */
+function stopHelpers(dir) {
+  let names = [];
+  try { names = readdirSync(dir).filter((n) => n.endsWith(".pid")); } catch { return; }
+  for (const n of names) {
+    const pid = Number(readFileSync(join(dir, n), "utf8"));
+    try { if (pid > 0) process.kill(-pid, "SIGTERM"); } catch {}
+    rmSync(join(dir, n), { force: true });
+  }
 }
 
 function freshCycle() {

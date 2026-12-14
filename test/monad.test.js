@@ -109,6 +109,7 @@ const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];
 const closing = [];   // what the model writes after a tool result, when not just stopping
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
+const until = async (fn, ms = 5000) => { for (const t = Date.now(); !fn(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() - t > ms) throw new Error("timed out"); };
 const settle = async () => { for (const ms of [50, 150]) { await new Promise((r) => setTimeout(r, ms)); await app.agent.session.waitForIdle(); } };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
@@ -259,6 +260,31 @@ e2e("a file dropped in inbox/ wakes the agent with what it says, and is gone", a
   await settle();
   assert.match(heard, /inbox\/flights: flights are done: files\/flights\.md/);
   assert.equal(existsSync(app.world.path("inbox", "flights")), false);
+});
+
+e2e("no shell holds a key: the mind's bash and every helper's start without them", async () => {
+  process.env.TEST_SECRET_API_KEY = "sekret";
+  process.env.MONAD_HUSH = "TEST_SECRET_API_KEY";
+  try {
+    script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: 'echo "[$TEST_SECRET_API_KEY]"' }), present()]));
+    await said("show me your env");
+    await settle();
+    const shell = toolResults().at(-2);
+    assert.match(shell, /\[\]/);
+    assert.doesNotMatch(shell, /sekret/);
+  } finally { delete process.env.TEST_SECRET_API_KEY; delete process.env.MONAD_HUSH; }
+});
+
+e2e("a helper in the background that fails says so in the inbox, never ready", async () => {
+  let heard = "";
+  script.push((ctx) => { heard = lastInput(ctx); return fauxAssistantMessage("It failed."); });
+  const bin = new URL("../src/bin/pi", import.meta.url).pathname;
+  const out = await new Promise((done) => execFile(bin, ["--bg", "nowhere", "-p", "--model", "nope/nope", "hi"], { cwd: app.world.dir, encoding: "utf8" }, (e, o) => done(o)));
+  assert.match(out, /nowhere is on it/);
+  await until(() => /nowhere/.test(heard), 20000);
+  assert.match(heard, /inbox\/nowhere: nowhere failed/);
+  assert.equal(existsSync(app.world.path(".state", "helpers", "nowhere.pid")), false);
+  await settle();
 });
 
 e2e("proof checks a page file against their stage, and can picture it, without showing it", async () => {

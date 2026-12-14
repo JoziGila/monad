@@ -95,7 +95,7 @@ function render(html, { v, look = false } = {}) {
   if (v >= 0) held = null;
   if (v === undefined) { runScripts(); return; }
   version = v;
-  for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+  unbusy();
   runScripts();
   reporter.settle(v, { look });
 }
@@ -290,7 +290,7 @@ function morph(html, { into = stage, partial = false } = {}) {
         }
         return true;
       },
-      beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && name === "aria-busy"),
+      beforeAttributeUpdated: (name, el, how) => !(how === "remove" && (name === "aria-busy" || name === "data-tapped") && el.hasAttribute("data-tapped")),
     },
   });
   const auto = !partial && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
@@ -397,14 +397,20 @@ function pageState() {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** A tap's wait ends with the next screen or the end of the turn; a part the mind marked as still
+ *  coming stays marked (a helper may still be on it) until something fills it. */
+function unbusy() {
+  for (const el of stage.querySelectorAll("[data-tapped]")) { el.removeAttribute("aria-busy"); delete el.dataset.tapped; }
+}
+
 function emit(el, values, busy = el) {
   const label = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
   event(el.dataset.action, { target: el.dataset.target || el.id || undefined, label: label || undefined, values });
-  busy?.setAttribute("aria-busy", "true");
+  if (busy) { busy.setAttribute("aria-busy", "true"); busy.dataset.tapped = ""; }   // only a tap's wait is cleared by the page
   if (!el.dataset.action.startsWith("monad.")) presence("working");
 }
 
-const PLUMBING = new Set(["action", "target", "variant", "size", "side", "align", "tooltip", "zoom", "state", "orientation"]);
+const PLUMBING = new Set(["tapped", "action", "target", "variant", "size", "side", "align", "tooltip", "zoom", "state", "orientation"]);
 function valuesOf(el) {
   const out = {};
   for (const [k, v] of Object.entries(el.dataset)) if (!PLUMBING.has(k)) out[k] = v;
@@ -483,7 +489,7 @@ function presence(next, at, wake) {
       statusEl.setAttribute("data-on", "");
       statusEl.title = "Monad will check back by itself then";
     }
-    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+    unbusy();
     // a clear finish: the work line says so, then goes quiet
     if (finished && (caption.dataset.kind === "step" || caption.dataset.kind === "you")) say(steps > 1 ? `Done · ${steps} steps` : "Done", "done");
     if (caption.dataset.kind === "monad") fadeCaption(4000 + caption.textContent.length * 30);
@@ -504,7 +510,9 @@ function words({ text, done }) {
   const line = text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
   if (!line) return;
   wordsAt = Date.now();
-  say(line.length > 220 ? `…${line.slice(-220)}` : line, "monad");
+  // while it is being written, the latest words; once done, all of it (a short answer must never lose its end)
+  const max = done ? 480 : 220;
+  say(line.length > max ? `…${line.slice(-max)}` : line, "monad");
   if (done && state !== "working") fadeCaption(4000 + line.length * 30);
 }
 function step(text) {

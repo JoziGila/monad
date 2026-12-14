@@ -103,7 +103,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 /* a screen that doesn't fit stays in view, softly faded where it is cut, until Monad fits it in place */
 #stage[data-cut] { mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent); }
 /* the work line: Monad's own words lead, whole, on up to two lines; a step it is on is quieter */
-#caption[data-kind="monad"] { color: var(--foreground); white-space: normal; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#caption[data-kind="monad"] { color: var(--foreground); white-space: normal; text-wrap: pretty; max-width: min(680px, 92vw); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 #caption[data-kind="step"] { animation: step-in 1.6s var(--ease-out) infinite alternate; }
 @keyframes step-in { from { opacity: 0.55; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #caption[data-kind="step"] { animation: none; } }

@@ -20,6 +20,7 @@ import { createConnect, bridgePath } from "./auth.js";
 import { lockFromEnv } from "./lock.js";
 import { startBrowser } from "./browser.js";
 import { converse, journal, plain, stepNote } from "./voice.js";
+import { loadKeys } from "./hush.js";
 
 const src = import.meta.dirname;
 const repo = resolve(process.env.MONAD_REPO || join(src, ".."));
@@ -42,7 +43,8 @@ async function main() {
   const dir = resolve(values.dir);
   const keys = resolve(process.env.MONAD_KEYS || join(homedir(), ".monad", "keys"));
   process.env.PI_CODING_AGENT_DIR ||= join(keys, "pi");
-  try { process.loadEnvFile(join(keys, "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  process.env.MONAD_KEYS = keys;   // a path, not a secret: tools that need a key read it from there
+  loadKeys(keys);
   let lock;
   try { lock = lockFromEnv(); } catch (e) { console.error(`  ! ${e.message}`); process.exit(1); }   // fails closed
   const app = await startMonad({ dir, host: values.host, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension.map((e) => resolve(e)), lock });

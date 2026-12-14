@@ -5,7 +5,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);   // finds Playwright through NODE_PATH
+const require = createRequire(import.meta.url);
+// keys never live in the shell's environment: read them from Monad's keys folder
+if (process.env.MONAD_KEYS) try { process.loadEnvFile(join(process.env.MONAD_KEYS, "env")); } catch {}   // finds Playwright through NODE_PATH
 
 const HELP = `web: the internet from your shell
   web search <query> [-n 8]            results: title, url, snippet

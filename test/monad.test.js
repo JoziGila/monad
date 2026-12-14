@@ -306,6 +306,16 @@ e2e("a wake holds through a turn about something else, and the agent is reminded
   assert.equal(app.agent.wake, null, "wake_in_minutes 0 clears it");
 });
 
+e2e("an old button spelling set again by a page's own script still looks like a button", async () => {
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><button id="f" class="btn-sm-outline">40+ km</button></main>` })]));
+  await said("filters");
+  await settle();
+  assert.equal(await page.evaluate(() => [document.querySelector("#f").className, document.querySelector("#f").dataset.variant].join("|")), "btn|outline");
+  await page.evaluate(() => { document.querySelector("#f").className = "btn-sm-ghost"; });
+  await page.waitForFunction(() => document.querySelector("#f").className === "btn");
+  assert.equal(await page.evaluate(() => [document.querySelector("#f").dataset.variant, document.querySelector("#f").dataset.size].join("|")), "ghost|sm");
+});
+
 e2e("a tap carries what they set on the page, and a table's sort and filter", async () => {
   script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><input id="kg" type="range" min="10" max="30" value="30">
     <m-table id="bikes"><table><thead><tr><th>Bike</th><th>Weight</th></tr></thead><tbody><tr><td>A</td><td>18</td></tr><tr><td>B</td><td>24</td></tr><tr><td>C</td><td>21</td></tr></tbody></table></m-table>

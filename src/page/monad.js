@@ -227,18 +227,23 @@ function glide(before) {
 
 // Translate shadcn/older Basecoat class spellings (btn-outline, badge-secondary) to data-variant/data-size
 const SPELLED = /^(btn|badge)-(?:(xs|sm|lg|icon)(?:-(icon))?-?)?(primary|secondary|outline|ghost|link|destructive)?$/;
-function variants(root) {
-  for (const el of root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
+function variants(root, again = false) {
+  for (const el of again ? [root] : root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
     for (const c of [...el.classList]) {
       const m = c.match(SPELLED);
       if (!m || !(m[2] || m[4])) continue;
       const [, base, size, icon, variant] = m;
       el.classList.replace(c, base);
+      // a page's own script that sets the class again (a filter marking its pick) means the new look
+      if (again) { delete el.dataset.variant; delete el.dataset.size; }
       if (variant && variant !== "primary") el.dataset.variant ??= variant;
       if (size) el.dataset.size ??= icon ? `icon-${size}` : size;
     }
   }
 }
+new MutationObserver((records) => {
+  for (const r of records) if (/\b(btn|badge)-/.test(r.target.className)) variants(r.target, true);
+}).observe(stage, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 // Keep local script/DOM mutations intact across morphs unless the new HTML explicitly changed them
 const INERT = "text/x-monad";

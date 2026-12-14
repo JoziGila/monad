@@ -93,15 +93,13 @@ export function quietBefore(pcm, at) {
  *   mind      the one Monad: { hear(words) -> Promise<said anything>,
  *             helpers() -> [{ name, steps }]: helpers at work in the background, their steps so far }
  *   openSound ears and mouth (sound.js); send(message | Buffer)  to the page that has the mic
- *   log(entry), names(), ended(reason, { story: [{ who, text }] as heard, thread: { heard, unsaid } | null })
+ *   log(entry), names(), ended(reason)
  * Monad's speech arrives through speech({ id, text, done }), its text so far each time.
  */
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false, asking = null;
   let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0, soundAt = 0;
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
-  const story = [];                        // what was said and heard, in order: the timeline of this conversation
-  let thread = null;                       // { heard, unsaid }: what a cut-off reply still had to say, until Monad answers the cut
   const told = new Map();                  // helper's name → { steps told, times told }
   let lastStill = 0;                       // when steps were last told
 
@@ -133,7 +131,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const ms = await r?.heard;
     if (!r || held !== r || reply || over) return;
     log({ type: "resumed", reply: r.id, after: clock() - r.at, by });
-    held = null; reply = r; thread = null;
+    held = null; reply = r;
     r.id = ++count; r.made = 0; r.saying = undefined;
     let before = 0, k = 0;
     while (k < r.parts.length && r.parts[k].ms !== undefined && before + r.parts[k].ms <= ms) before += r.parts[k++].ms;
@@ -155,10 +153,10 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     held = null;
   }
 
-  /** The story keeps what was heard of a reply. True when that was all of it. */
+  /** The log keeps what was heard of a reply. True when that was all of it. */
   function close(r) {
     const { text, all } = heardOf(r.parts, r.from), fresh = text.slice(r.logged).trim();
-    if (fresh) { log({ type: "spoken", who: "monad", text: fresh, cut: all ? undefined : true }); story.push({ who: "monad", text: fresh }); }
+    if (fresh) log({ type: "spoken", who: "monad", text: fresh, cut: all ? undefined : true });
     r.logged = Math.max(r.logged, text.length);
     return all && r.done;
   }
@@ -169,14 +167,12 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const lead = [];
     const ask = asking = { took, asked: clock() };
     await held?.heard;
-    if (took) story.push({ who: "them", text: words });              // after what they heard of the reply they cut
     if (asking !== ask) return;
     if (held && !held.told) {
       held.told = true;                  // the cut itself is told once, with the first words after it
       const all = held.parts.map((p) => p.text).join(" "), heard = all.slice(0, held.logged), rest = all.slice(held.logged).trim();
       if (held.done && !rest) held = null;
       else {
-        thread = { heard, unsaid: rest };
         lead.push(`(A sound stopped you. They heard: "${heard || "nothing"}". Not said yet: "${rest}${held.done ? "" : "…"}". If what came was a nod (mm-hmm, yeah, okay, right), a stray word, noise, someone else, or a wish that you go on, write nothing: it plays on from where it stopped, mid-sentence. Only a question or a request of their own is answered, in words; after it you may go back with a short "Anyway, …".)`);
       }
     }
@@ -189,7 +185,6 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const answered = await Promise.race([mind.hear(told.filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
     clearTimeout(timer);
     if (asking === ask) asking = null;
-    if (answered && cut) thread = null;                        // it answered the cut in words: it went back, or let it go
     if (!answered && !over) {
       if (cut && held) resume("voice");                        // silence after a cut: it plays on
       else if (took) unfinished = clock();                      // silence after their words: they aren't done
@@ -308,7 +303,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     log({ type: "close", reason });
     sound.close();
     send({ type: "voice", state: "off", reason });
-    ended(reason, { story, thread: thread && { heard: thread.heard, unsaid: thread.unsaid } });
+    ended(reason);
   }
 
   return {

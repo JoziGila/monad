@@ -36,7 +36,7 @@ function talk(answer, { clock = Date.now } = {}) {
     hear: (pcm, speaking) => { t.speaking = speaking; },
     say: (reply, part, text) => { t.spoken.push(text); on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) }); on({ reply, part, ms: 1000 }); },
     drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
-  t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why, timeline) => { t.ended = why; t.timeline = timeline; },
+  t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
     send: (m) => { t.sent.push(m); if (m.drop) setTimeout(() => t.talk.played(m.drop, t.heard ?? 500)); } });
   t.say = (text) => t.on({ ear: { type: "words", text, took: { pause: 320, words: 200 } } });
   t.sounded = () => t.sent.filter(Buffer.isBuffer).length;
@@ -44,7 +44,7 @@ function talk(answer, { clock = Date.now } = {}) {
   return t;
 }
 
-test("their words are answered aloud, and the story keeps what was heard", async () => {
+test("their words are answered aloud, and the log keeps what was heard", async () => {
   const t = talk(async function* () { yield "The 26th president, "; yield "from 1901 to 1909. Want him on the screen?"; });
   t.say("Who was Theodore Roosevelt?");
   await until("the end of the reply", () => t.sent.some((m) => m.end));
@@ -96,7 +96,7 @@ test("stopped by a sound that wasn't words, it goes on from where it stopped", a
   assert.equal(t.told.length, 1, "and nothing is asked of the mind");
   assert.equal(t.log.find((e) => e.type === "resumed")?.by, "silence", "the log says it went on by itself");
   t.over();
-  assert.equal(t.log.filter((e) => e.who === "monad").map((e) => e.text).join(" "), "First, the price. Then the plan for spring.", "the story has it once");
+  assert.equal(t.log.filter((e) => e.who === "monad").map((e) => e.text).join(" "), "First, the price. Then the plan for spring.", "the log has it once");
   t.talk.close();
 });
 
@@ -130,7 +130,6 @@ test('"wait, I\'m thinking" after a cut-off is answered in words, and a cough af
   await pause(600);
   assert.equal(t.sounded(), 3, "only the answer was added");
   t.talk.close();
-  assert.equal(t.timeline.thread, null);
 });
 
 /** Talks about Roosevelt; a sound cuts it after the first sentence and `cutIn` is asked. */
@@ -154,7 +153,6 @@ test("thread: a side question is answered, then it goes back with a short Anyway
   t.over(); await pause(700);
   assert.equal(t.told.length, 2, "nothing more is asked of it");
   t.talk.close();
-  assert.equal(t.timeline.thread, null);
 });
 
 test('thread: "never mind" is answered, and the old reply never comes back', async () => {

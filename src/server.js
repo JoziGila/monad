@@ -74,6 +74,11 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
     path: "/ws",
     verifyClient: ({ req }, done) => lock(req.headers).then((ok) => done(ok, 403), () => done(false, 403)),
   });
+  // A ping every 30 s keeps proxies in front (Cloudflare drops a socket quiet for 100 s) from
+  // closing a page that is only watching.
+  const ping = setInterval(() => { for (const ws of wss.clients) ws.ping(); }, 30_000);
+  ping.unref();
+  server.on("close", () => clearInterval(ping));
   wss.on("connection", (ws) => {
     const page = { send: (s) => ws.readyState === 1 && ws.send(s) };
     let detach = () => {};

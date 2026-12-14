@@ -142,12 +142,14 @@ monad/
 by default (skip it with `npm install --omit=optional`). Type `/connect` or
 `/model` to switch.
 
-**Web search** needs one of `TAVILY_API_KEY` (1,000 free searches a month),
-`BRAVE_API_KEY` or `EXA_API_KEY`. Secrets live in `~/.monad/keys`, outside the
-clone, so nothing can commit them.
+**Web search** is free and needs no key: DuckDuckGo's results, read directly
+or through Chromium. A `BRAVE_API_KEY` or `EXA_API_KEY` is used instead if you
+add one. Secrets live in `~/.monad/keys`, outside the clone, so nothing can
+commit them; Monad adds a key to a call itself, so no shell or helper ever
+holds one.
 
 ```sh
-mkdir -p ~/.monad/keys && echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/keys/env
+mkdir -p ~/.monad/keys && echo "BRAVE_API_KEY=..." >> ~/.monad/keys/env   # optional
 ```
 
 For the browser, install Chromium once: `npx playwright install chromium`.

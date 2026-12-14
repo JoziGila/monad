@@ -2,12 +2,10 @@
 // web: the internet from the shell. Search (with a search API key), read many pages at once as plain text, or open one
 // in a real browser. Every page read is also kept whole in log/web/, so it can be grepped later
 // instead of fetched again. This is a starting point: change it, or write your own next to it.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-// keys never live in the shell's environment: read them from Monad's keys folder
-if (process.env.MONAD_KEYS) try { process.loadEnvFile(join(process.env.MONAD_KEYS, "env")); } catch {}   // finds Playwright through NODE_PATH
+const require = createRequire(import.meta.url);   // finds Playwright through NODE_PATH
 
 const HELP = `web: the internet from your shell
   web search <query> [-n 8]            results: title, url, snippet
@@ -125,19 +123,32 @@ async function read(urls, max, js) {
 }
 
 // ---- search ---------------------------------------------------------------------------------
+/** The search keys: inside Monad its shells hold none, so calls go through Monad's door, which adds
+ *  the key (src/hush.js); run on its own, the key from the environment. */
+async function keys() {
+  let url = null;
+  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
+  const held = url && process.env.MONAD_TOKEN && await fetch(`${url}/helper`, { headers: { "x-monad-token": process.env.MONAD_TOKEN } }).then((r) => r.ok && r.json()).catch(() => null);
+  const via = (name, href) => held?.keys.includes(name)
+    ? { key: `monad-key:${name}`, url: href.replace(/^https:\/\//, `${url}/keys/${process.env.MONAD_TOKEN}/https/`) }
+    : process.env[name] ? { key: process.env[name], url: href } : null;
+  return { via };
+}
+
 async function search(q, n) {
-  const env = process.env;
+  const { via } = await keys();
   const json = async (res) => { if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); return res.json(); };
-  if (env.TAVILY_API_KEY) {
-    const r = await json(await fetch("https://api.tavily.com/search", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.TAVILY_API_KEY}` }, body: JSON.stringify({ query: q, max_results: n }) }));
+  let k;
+  if ((k = via("TAVILY_API_KEY", "https://api.tavily.com/search"))) {
+    const r = await json(await fetch(k.url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${k.key}` }, body: JSON.stringify({ query: q, max_results: n }) }));
     return r.results.map((x) => ({ title: x.title, url: x.url, snippet: x.content }));
   }
-  if (env.BRAVE_API_KEY) {
-    const r = await json(await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`, { headers: { accept: "application/json", "x-subscription-token": env.BRAVE_API_KEY } }));
+  if ((k = via("BRAVE_API_KEY", `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`))) {
+    const r = await json(await fetch(k.url, { headers: { accept: "application/json", "x-subscription-token": k.key } }));
     return (r.web?.results || []).map((x) => ({ title: x.title, url: x.url, snippet: decode((x.description || "").replace(/<[^>]+>/g, "")) }));
   }
-  if (env.EXA_API_KEY) {
-    const r = await json(await fetch("https://api.exa.ai/search", { method: "POST", headers: { "content-type": "application/json", "x-api-key": env.EXA_API_KEY }, body: JSON.stringify({ query: q, numResults: n, contents: { text: { maxCharacters: 400 } } }) }));
+  if ((k = via("EXA_API_KEY", "https://api.exa.ai/search"))) {
+    const r = await json(await fetch(k.url, { method: "POST", headers: { "content-type": "application/json", "x-api-key": k.key }, body: JSON.stringify({ query: q, numResults: n, contents: { text: { maxCharacters: 400 } } }) }));
     return r.results.map((x) => ({ title: x.title, url: x.url, snippet: x.text }));
   }
   throw new Error("search needs a key and none is set. Put one line such as TAVILY_API_KEY=... in ~/.monad/keys/env (Tavily gives 1,000 free searches a month at tavily.com; BRAVE_API_KEY and EXA_API_KEY work too). web read and web browse work without one.");

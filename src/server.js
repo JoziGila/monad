@@ -1,6 +1,7 @@
 // One HTTP server: the page runtime, the living world's ui/, Lucide icons, vendor bundles and one
 // WebSocket, behind the lock (src/lock.js). /healthz is the one open route, and it says only "ok".
 
+import { keyHosts, passOn, TOKEN_HEADER } from "./hush.js";
 import http from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
@@ -23,10 +24,12 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8", ".mp4": "video/mp4",
 };
 
-// A would-be screen laid out at the person's size, for the agent and its subagents (src/bin/proof):
-// from this machine, with the token Monad hands to the shells it starts.
-export const PROOF_HEADER = "x-monad-proof";
-process.env.MONAD_PROOF ||= randomBytes(24).toString("hex");
+// Doors for the mind's tools and its helpers (src/bin/proof, src/bin/pi, src/bin/web): from this
+// machine, with the token Monad hands to the shells it starts. /proof lays a would-be screen out at
+// the person's size; /keys/<token>/ passes a call on with Monad's key in it (src/hush.js); /helper tells
+// bin/pi where pi's logins and MCP servers are.
+process.env.MONAD_TOKEN ||= randomBytes(24).toString("hex");
+const ours = (req) => req.headers[TOKEN_HEADER] === process.env.MONAD_TOKEN && local(req.headers);
 
 export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), probeSecret = () => null }) {
   // the server's own headless page (src/browser.js): from this machine, with the secret only this process knows
@@ -59,7 +62,17 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
 
   const server = http.createServer(async (req, res) => {
     if (req.url === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }).end("ok"); return; }
-    if (req.url.split("?")[0] === "/proof" && req.method === "POST" && req.headers[PROOF_HEADER] === process.env.MONAD_PROOF && local(req.headers)) {
+    const door = /^\/keys\/([0-9a-f]+)(\/.*)$/.exec(req.url);   // the token is in the path: a provider's own calls carry no header of ours
+    if (door && door[1] === process.env.MONAD_TOKEN && local(req.headers)) {
+      try { await passOn(req, res, door[2]); }
+      catch (e) { if (!res.headersSent) res.writeHead(e.status || 502).end(`keys: ${e.message}`); else res.end(); }
+      return;
+    }
+    if (req.url === "/helper" && ours(req)) {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ agentDir: process.env.PI_CODING_AGENT_DIR || null, keys: Object.keys(keyHosts()).filter((n) => process.env[n]) }));
+      return;
+    }
+    if (req.url.split("?")[0] === "/proof" && req.method === "POST" && ours(req)) {
       let html = "";
       for await (const chunk of req) html += chunk;
       const { problems, image } = await screen.proof(html, { picture: /[?&]picture\b/.test(req.url) });

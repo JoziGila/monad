@@ -19,7 +19,7 @@ const out = at < 0 ? null : args[at + 1] && !args[at + 1].startsWith("-") ? args
 let url;
 try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); }
 catch { console.error("proof: run it from your world folder, while Monad is running"); process.exit(1); }
-const res = await fetch(`${url}/proof${out ? "?picture" : ""}`, { method: "POST", headers: { "x-monad-proof": process.env.MONAD_PROOF || "" }, body: html });
+const res = await fetch(`${url}/proof${out ? "?picture" : ""}`, { method: "POST", headers: { "x-monad-token": process.env.MONAD_TOKEN || "" }, body: html });
 if (!res.ok) { console.error(`proof: Monad said ${res.status}`); process.exit(1); }
 const { viewport: { width, height }, problems, image } = await res.json();
 console.log(problems.length ? `At their ${width}×${height} stage:\n- ${problems.join("\n- ")}` : `Fits their ${width}×${height} stage; nothing cut off or broken.`);

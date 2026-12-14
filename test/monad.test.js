@@ -12,6 +12,7 @@ import { openWorld } from "../src/world.js";
 import { iconSvg, iconProblems } from "../src/icons.js";
 import { startMonad } from "../src/monad.js";
 import { scriptLimit } from "../src/agent.js";
+import { standIns } from "../src/hush.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -273,6 +274,29 @@ e2e("no shell holds a key: the mind's bash and every helper's start without them
     assert.match(shell, /\[\]/);
     assert.doesNotMatch(shell, /sekret/);
   } finally { delete process.env.TEST_SECRET_API_KEY; delete process.env.MONAD_HUSH; }
+});
+
+e2e("keys stay with Monad: its door adds a key only for that key's own service, and a helper gets stand-ins", async () => {
+  const http = await import("node:http");
+  const seen = [];
+  const upstream = http.createServer((req, res) => { seen.push(req.headers.authorization); res.end("ok"); });
+  await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+  process.env.FAKE_API_KEY = "real-secret";
+  process.env.MONAD_KEY_HOSTS = "FAKE_API_KEY=127.0.0.1";
+  try {
+    const door = `${app.url}/keys/${process.env.MONAD_TOKEN}/http/127.0.0.1:${upstream.address().port}/v1`;
+    const ok = await fetch(door, { headers: { authorization: "Bearer monad-key:FAKE_API_KEY" } });
+    assert.equal(await ok.text(), "ok");
+    assert.deepEqual(seen, ["Bearer real-secret"]);
+    const elsewhere = await fetch(door, { headers: { authorization: "Bearer monad-key:OPENROUTER_API_KEY" } });
+    assert.equal(elsewhere.status, 403, "a key never goes to another service");
+    const stranger = await fetch(door.replace(process.env.MONAD_TOKEN, "0000"), { headers: { authorization: "Bearer monad-key:FAKE_API_KEY" } });
+    assert.notEqual(stranger.status, 200);
+    assert.equal(seen.length, 1);
+    const helper = await (await fetch(`${app.url}/helper`, { headers: { "x-monad-token": process.env.MONAD_TOKEN } })).json();
+    assert.ok(helper.keys.includes("FAKE_API_KEY"));
+    assert.deepEqual(standIns({ FAKE_API_KEY: "held" }), { FAKE_API_KEY: "monad-key:FAKE_API_KEY" });
+  } finally { upstream.close(); delete process.env.FAKE_API_KEY; delete process.env.MONAD_KEY_HOSTS; }
 });
 
 e2e("a helper in the background that fails says so in the inbox, never ready", async () => {

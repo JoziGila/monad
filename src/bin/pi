@@ -1,17 +1,29 @@
 #!/usr/bin/env node
 // pi: another mind, from your shell. A helper is one run: pi -p --model <provider/id> "brief". It
-// shares your world, MCP servers and browser, not your conversation; its shell never holds a key.
+// shares your world, MCP servers and browser, not your conversation. It never holds a key: its
+// providers call through Monad, which adds the key (src/hush.js).
 //   pi --bg <name> -p --model … "brief"   runs it in the background and returns at once. When it
 //   ends, inbox/<name> says it is ready, with its last words, or that it failed and why. Helpers
 //   still running stop when Monad stops.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadKeys } from "../hush.js";
+import { standIns } from "../hush.js";
 
 const cli = join(import.meta.dirname, "..", "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
 const hush = join(import.meta.dirname, "..", "hush.js");
-loadKeys();   // its own model needs a key; the shells it opens get none (hush.js)
+
+// from Monad: where pi's logins and MCP servers are, and which keys it can call with
+let env = process.env;
+if (!process.env.MONAD_HELPER) {
+  let url = null;
+  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
+  const helper = url && await fetch(`${url}/helper`, { headers: { "x-monad-token": process.env.MONAD_TOKEN || "" } }).then((r) => r.ok && r.json()).catch(() => null);
+  if (helper) {
+    env = { ...process.env, MONAD_DOOR: `${url}/keys/${process.env.MONAD_TOKEN}`, ...standIns(Object.fromEntries(helper.keys.map((k) => [k, "held"]))) };
+    if (helper.agentDir) env.PI_CODING_AGENT_DIR = helper.agentDir;
+  }
+}
 
 let args = process.argv.slice(2);
 const bg = args.indexOf("--bg");
@@ -20,23 +32,33 @@ if (bg >= 0) args.splice(bg, 2);
 const run = ["-e", hush, ...args];
 const helpers = join(".state", "helpers");
 
+/** Its scratch files stay in the world, and go when it ends. */
+function scratch() {
+  mkdirSync(helpers, { recursive: true });
+  const tmp = mkdtempSync(join(helpers, "tmp-"));
+  env = { ...env, TMPDIR: join(process.cwd(), tmp) };
+  return () => rmSync(tmp, { recursive: true, force: true });
+}
+
 if (bg < 0) {
-  const child = spawn(process.execPath, [cli, ...run], { stdio: "inherit" });
-  child.on("exit", (code, signal) => process.exit(signal ? 1 : code ?? 1));
+  const clean = scratch();
+  const child = spawn(process.execPath, [cli, ...run], { stdio: "inherit", env });
+  child.on("exit", (code, signal) => { clean(); process.exit(signal ? 1 : code ?? 1); });
 } else if (!name) {
   console.error("pi --bg <name> …: name the helper; its news comes to inbox/<name>");
   process.exit(1);
 } else if (!process.env.MONAD_HELPER) {
   // hand off to a watcher of its own, so this shell returns at once
   mkdirSync(helpers, { recursive: true });
-  const watcher = spawn(process.execPath, [import.meta.filename, "--bg", name, ...args], { detached: true, stdio: "ignore", env: { ...process.env, MONAD_HELPER: name } });
+  const watcher = spawn(process.execPath, [import.meta.filename, "--bg", name, ...args], { detached: true, stdio: "ignore", env: { ...env, MONAD_HELPER: name } });
   writeFileSync(join(helpers, `${name}.pid`), String(watcher.pid));   // its process group: Monad stops it on close
   watcher.unref();
   console.log(`${name} is on it; inbox/${name} will say when it is ready or if it fails.`);
 } else {
   const out = join(helpers, `${name}.out`), err = join(helpers, `${name}.err`);
   const [o, e] = [openSync(out, "w"), openSync(err, "w")];
-  const child = spawn(process.execPath, [cli, ...run], { stdio: ["ignore", o, e] });
+  const clean = scratch();
+  const child = spawn(process.execPath, [cli, ...run], { stdio: ["ignore", o, e], env });
   child.on("exit", (code, signal) => {
     closeSync(o); closeSync(e);
     const tail = (path, n) => { try { return readFileSync(path, "utf8").trim().slice(-n); } catch { return ""; } };
@@ -47,6 +69,7 @@ if (bg < 0) {
     mkdirSync("inbox", { recursive: true });
     writeFileSync(join("inbox", name), news);
     rmSync(join(helpers, `${name}.pid`), { force: true });
+    clean();
     process.exit(0);
   });
 }

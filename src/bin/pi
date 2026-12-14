@@ -3,10 +3,10 @@
 // shares your world, MCP servers and browser, not your conversation. It never holds a key: its
 // providers call through Monad, which adds the key (src/hush.js).
 //   pi --bg <name> -p --model … "brief"   runs it in the background and returns at once. When it
-//   ends, inbox/<name> says it is ready, with its last words, or that it failed and why. Helpers
-//   still running stop when Monad stops.
+//   ends, inbox/<name> says it is ready, with its last words, or that it failed and why. One helper
+//   to a name at a time. Helpers still running stop when Monad stops.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { standIns } from "../hush.js";
 
@@ -32,6 +32,9 @@ if (bg >= 0) args.splice(bg, 2);
 const run = ["-e", hush, ...args];
 const helpers = join(".state", "helpers");
 
+/** Whether a process is still running. */
+const alive = (pid) => { try { return pid > 0 && process.kill(pid, 0); } catch { return false; } };
+
 /** Its scratch files stay in the world, and go when it ends. */
 function scratch() {
   mkdirSync(helpers, { recursive: true });
@@ -48,6 +51,12 @@ if (bg < 0) {
   console.error("pi --bg <name> …: name the helper; its news comes to inbox/<name>");
   process.exit(1);
 } else if (!process.env.MONAD_HELPER) {
+  // one helper to a name: a second would take its pid and news, and the first would run on unstopped
+  const pidFile = join(helpers, `${name}.pid`);
+  if (existsSync(pidFile) && alive(Number(readFileSync(pidFile, "utf8")))) {
+    console.error(`${name} is still at work; give this one another name, or wait for inbox/${name}`);
+    process.exit(1);
+  }
   // hand off to a watcher of its own, so this shell returns at once
   mkdirSync(helpers, { recursive: true });
   const watcher = spawn(process.execPath, [import.meta.filename, "--bg", name, ...args], { detached: true, stdio: "ignore", env: { ...env, MONAD_HELPER: name } });
@@ -68,7 +77,8 @@ if (bg < 0) {
       : `${name} failed (${signal || `exit ${code}`}${code === 0 ? ", with no answer" : ""}). ${tail(err, 1200) || said || "It said nothing."}`;
     mkdirSync("inbox", { recursive: true });
     writeFileSync(join("inbox", name), news);
-    rmSync(join(helpers, `${name}.pid`), { force: true });
+    // its news holds its last words: nothing of it is left to pile up
+    for (const f of [`${name}.pid`, `${name}.out`, `${name}.err`]) rmSync(join(helpers, f), { force: true });
     clean();
     process.exit(0);
   });

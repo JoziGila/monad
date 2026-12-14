@@ -333,8 +333,19 @@ e2e("a helper in the background that fails says so in the inbox, never ready", a
   assert.match(out, /nowhere is on it/);
   await until(() => /nowhere/.test(heard), 20000);
   assert.match(heard, /inbox\/nowhere: nowhere failed/);
-  assert.equal(existsSync(app.world.path(".state", "helpers", "nowhere.pid")), false);
+  for (const f of ["pid", "out", "err"]) assert.equal(existsSync(app.world.path(".state", "helpers", `nowhere.${f}`)), false, `no .${f} left once its news is in`);
   await settle();
+});
+
+test("one helper to a name: a second with a live one's name is refused, and the first keeps its pid", async () => {
+  const world = mkdtempSync(join(tmpdir(), "helper-"));
+  mkdirSync(join(world, ".state", "helpers"), { recursive: true });
+  writeFileSync(join(world, ".state", "helpers", "report.pid"), String(process.pid));
+  const bin = new URL("../src/bin/pi", import.meta.url).pathname;
+  const { code, err } = await new Promise((done) => execFile(bin, ["--bg", "report", "-p", "hi"], { cwd: world, encoding: "utf8" }, (e, o, err) => done({ code: e?.code ?? 0, err })));
+  assert.equal(code, 1);
+  assert.match(err, /report is still at work/);
+  assert.equal(readFileSync(join(world, ".state", "helpers", "report.pid"), "utf8"), String(process.pid));
 });
 
 e2e("proof checks a page file against their stage, and can picture it, without showing it", async () => {

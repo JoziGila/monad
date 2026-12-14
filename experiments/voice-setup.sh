@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Get voice running on this computer: the models (about 1 GB, into ~/.monad/voice) and a copy of
-# pi-claude-bridge that keeps Claude awake between turns (into .monad/, which git ignores).
+# Get voice running on this computer: its models, about 1 GB, into ~/.monad/voice. (npm install
+# patches pi-claude-bridge to keep Claude awake between turns; see patches/.)
 # Every file comes over HTTPS from a fixed release and must match its SHA-256. Safe to run again.
 #
 #   npm install && experiments/voice-setup.sh
@@ -36,15 +36,9 @@ get https://huggingface.co/pipecat-ai/backchannel-detector/resolve/4896f4774cdf1
 get https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx 2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f "$V/turn.onnx"
 get https://huggingface.co/kyutai/tts-voices/resolve/323332d33f997de8394f24a193e1a76df720e01a/vctk/p286_023_enhanced.wav 2fbb5e240330d7639cd2fc3c6cd2f1030968b3286f4fab9614bf741a6abde9b4 "$V/mouth/voice.wav"
 
-B=.monad/pi-claude-bridge
-if [[ -d node_modules/pi-claude-bridge ]]; then
-  mkdir -p .monad && rm -rf "$B" && cp -R node_modules/pi-claude-bridge "$B"
-  patch -s -p1 -d "$B" < patches/pi-claude-bridge.patch
-fi
-
 cat <<DONE
 
 Ready. Start it with:
-  node src/monad.js --extension $B
+  npm start
 then open http://localhost:4747 and press the mic.
 DONE

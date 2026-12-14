@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "node src/monad.js",
+    "postinstall": "test ! -d node_modules/pi-claude-bridge || patch -d node_modules/pi-claude-bridge -p1 -R -f -s --dry-run < patches/pi-claude-bridge.patch >/dev/null 2>&1 || patch -d node_modules/pi-claude-bridge -p1 -f -s < patches/pi-claude-bridge.patch",
     "test": "node --test --test-timeout=300000 test/*.test.js checks/*.test.js"
   },
   "engines": {
@@ -28,7 +29,7 @@
   },
   "optionalDependencies": {
     "onnxruntime-node": "1.31.1",
-    "pi-claude-bridge": "^0.13.3",
+    "pi-claude-bridge": "0.13.3",
     "playwright": "^1.63.0",
     "sherpa-onnx-node": "2.0.4"
   },

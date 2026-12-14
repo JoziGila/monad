@@ -45,7 +45,6 @@ COPY patches ./patches
 # Voice stays off on the web until it is timed on the box: its models are left out.
 RUN npm ci --no-audit --no-fund \
  && rm -rf node_modules/onnxruntime-node node_modules/onnxruntime-common node_modules/sherpa-onnx-* \
- && patch -d node_modules/pi-claude-bridge -p1 < patches/pi-claude-bridge.patch \
  && npx playwright install --with-deps chromium \
  && npm cache clean --force
 COPY --from=office /out/bin/ /usr/local/bin/

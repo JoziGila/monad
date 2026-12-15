@@ -47,7 +47,7 @@ async function main() {
   process.env.MONAD_KEYS = keys;   // a path, not a secret: tools that need a key read it from there
   loadKeys(keys);
   let lock;
-  try { lock = lockFromEnv(); } catch (e) { console.error(`  ! ${e.message}`); process.exit(1); }   // fails closed
+  try { lock = lockFromEnv(process.env, fetch, values.host); } catch (e) { console.error(`  ! ${e.message}`); process.exit(1); }   // fails closed
   const app = await startMonad({ dir, host: values.host, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension.map((e) => resolve(e)), lock });
   console.log(`\n  Monad  ${process.env.MONAD_ORIGIN || app.url}\n  world  ${dir}\n  model  ${app.agent.model}\n`);
   if (!values["no-open"] && process.stdout.isTTY) openBrowser(app.url);

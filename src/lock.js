@@ -12,17 +12,23 @@
 //     here against the team's public keys, so a request that skipped Access is refused.
 //   - A platform proxy that puts the signed-in email in a header: MONAD_IDENTITY_HEADER. Only safe
 //     where nothing but that proxy can reach Monad.
-// Web mode with neither fails closed: Monad refuses to start.
+// Web mode with neither fails closed: Monad refuses to start. So does listening beyond this machine
+// (MONAD_HOST=0.0.0.0) without MONAD_ORIGIN: a Host header is the client's to write, so the local
+// lock would let in anyone who can reach the port.
 
 import { createPublicKey, verify } from "node:crypto";
 
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+const LOOPBACK_ADDRESS = /^(localhost|127(\.\d+){3}|::1)$/i;
 export const local = ({ host = "", origin }) => LOOPBACK.test(host) && (!origin || origin.toLowerCase() === `http://${host.toLowerCase()}`);
 const KEYS_TTL = 60 * 60_000;
 
-/** The lock from the environment: (headers) => Promise<boolean>. */
-export function lockFromEnv(env = process.env, fetchImpl = fetch) {
-  if (!env.MONAD_ORIGIN) return async (headers) => local(headers);
+/** The lock from the environment, for a server listening on `address`: (headers) => Promise<boolean>. */
+export function lockFromEnv(env = process.env, fetchImpl = fetch, address = "127.0.0.1") {
+  if (!env.MONAD_ORIGIN) {
+    if (!LOOPBACK_ADDRESS.test(address)) throw new Error(`listening on ${address} needs MONAD_ORIGIN and a login in front (docs/deploy.md)`);
+    return async (headers) => local(headers);
+  }
   return createWebLock({
     origin: env.MONAD_ORIGIN, owners: env.MONAD_OWNER, team: env.MONAD_ACCESS_TEAM, aud: env.MONAD_ACCESS_AUD,
     identityHeader: env.MONAD_IDENTITY_HEADER, fetchImpl,
@@ -62,7 +68,7 @@ export function createWebLock({ origin, owners, team, aud, identityHeader, fetch
   };
 }
 
-function cookie(header = "", name) {
+export function cookie(header = "", name) {
   for (const part of header.split(";")) {
     const [k, ...v] = part.trim().split("=");
     if (k === name) return v.join("=");

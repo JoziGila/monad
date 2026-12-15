@@ -59,6 +59,11 @@ test("a platform identity header works where only the proxy reaches Monad", asyn
   assert.equal(await l({ host: "monad.example.com" }), false);
 });
 
+test("listening beyond this machine without MONAD_ORIGIN refuses to start: its Host header is the client's to write", () => {
+  for (const address of ["0.0.0.0", "::", "192.168.1.5"]) assert.throws(() => lockFromEnv({}, fetch, address), /needs MONAD_ORIGIN/);
+  for (const address of ["127.0.0.1", "localhost", "::1"]) assert.doesNotThrow(() => lockFromEnv({}, fetch, address));
+});
+
 test("locally, only this machine by name, as before", async () => {
   const l = lockFromEnv({});
   assert.equal(await l({ host: "localhost:4747", origin: "http://localhost:4747" }), true);

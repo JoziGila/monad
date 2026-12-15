@@ -5,7 +5,7 @@
 #
 #   npm install && experiments/voice-setup.sh
 set -euo pipefail
-cd "$(dirname "$0")/.."
+command -v sha256sum >/dev/null || command -v shasum >/dev/null || { echo "voice-setup needs sha256sum or shasum" >&2; exit 1; }
 V="$HOME/.monad/voice"
 mkdir -p "$V"
 
@@ -22,10 +22,12 @@ get() {
 unpack() {
   if [[ -f "$V/$3/.from" && "$(cat "$V/$3/.from")" == "$2" ]]; then return; fi
   local tmp; tmp="$(mktemp -d "$V/.unpack.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT   # a failed download leaves no half archive behind
   get "$1" "$2" "$tmp/a.tar.bz2"
   mkdir "$tmp/x" && tar -xjf "$tmp/a.tar.bz2" -C "$tmp/x" --strip-components 1
   echo "$2" > "$tmp/x/.from"
   rm -rf "${V:?}/$3" && mv "$tmp/x" "$V/$3" && rm -rf "$tmp"
+  trap - EXIT
 }
 
 R=https://github.com/k2-fsa/sherpa-onnx/releases/download

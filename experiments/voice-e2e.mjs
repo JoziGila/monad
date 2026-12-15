@@ -53,14 +53,15 @@ const mic = setInterval(() => {   // the microphone: 40 ms at a time, always on
 while (!live) await new Promise((r) => setTimeout(r, 100));
 await new Promise((r) => setTimeout(r, 1500));
 for (const [i, pcm] of spoken.entries()) {
-  firstSound = null; ended = null; said = []; at = 0;
+  firstSound = null; ended = null; said = []; at = 0; theirEnd = 0;
   feeding = Buffer.from(pcm.buffer);
   const start = log.length;
-  while (!ended) { await new Promise((r) => setTimeout(r, 50)); if (now() - theirEnd > 30_000 && theirEnd) break; }
+  while (!ended && !(theirEnd && now() - theirEnd > 30_000)) await new Promise((r) => setTimeout(r, 50));
   const words = log.slice(start).find((e) => e.type === "spoken" && e.who === "them")?.text;
   const hmm = log.slice(start).some((e) => e.type === "thinking");
-  console.log(`Q${i + 1} heard "${words}" → first sound ${firstSound - theirEnd} ms after they stopped${hmm ? ' (a "Hmm." first)' : ""}: ${said.join(" ")}`);
-  while (agent.session.isStreaming || !ended) await new Promise((r) => setTimeout(r, 100));   // its turn is over, and all of it heard
+  console.log(`Q${i + 1} heard "${words}" → ${firstSound ? `first sound ${firstSound - theirEnd} ms after they stopped` : "no sound in 30 s"}${hmm ? ' (a "Hmm." first)' : ""}: ${said.join(" ")}`);
+  if (!ended) continue;
+  while (agent.session.isStreaming) await new Promise((r) => setTimeout(r, 100));   // its turn is over, and all of it heard
   await new Promise((r) => setTimeout(r, 2500));
 }
 clearInterval(mic); talk.close(); await agent.dispose(); process.exit(0);

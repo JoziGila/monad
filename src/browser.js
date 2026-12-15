@@ -31,11 +31,16 @@ export async function startBrowser({ url, log = () => {} }) {
   const secret = randomBytes(24).toString("hex");
   let context = null, page = null, size = null, dark = null;
 
+  // one fit at a time: two at once would each open a probe and leak the first
+  let fitting = Promise.resolve();
+  const fit = (viewport) => (fitting = fitting.catch(() => {}).then(() => fitNow(viewport)));
+
   /** Open (or re-fit) the probe at the person's window size and theme. */
-  async function fit(viewport) {
+  async function fitNow(viewport) {
     const want = { width: viewport.window[0], height: viewport.window[1] };
     const theme = viewport.dark ? "dark" : "light";
     if (!page || page.isClosed()) {
+      await context?.close().catch(() => {});   // a probe that closed leaves its context behind
       context = await browser.newContext({ viewport: want, colorScheme: theme, deviceScaleFactor: 1 });
       await context.addCookies([{ name: PROBE_COOKIE, value: secret, url, httpOnly: true, sameSite: "Strict" }]);   // no page script reads it
       page = await context.newPage();

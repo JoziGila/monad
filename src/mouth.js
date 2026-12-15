@@ -148,7 +148,7 @@ export async function createMouth(dir) {
   let think = [];
   for (let i = 0; i < TAKES && !(think.length && think.length <= SHORT); i++) {
     const take = [];
-    for await (const pcm of say(THINK)) take.push(pcm);
+    for await (const pcm of say(THINK)) if (take.push(pcm) > SHORT && think.length) break;   // a ramble: no need to hear it out
     if (!think.length || take.length < think.length) think = take;
   }
   return { say, think };

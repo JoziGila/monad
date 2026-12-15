@@ -252,7 +252,8 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         break;
       case "scrub": {
         const list = agent.screens();
-        const at = Math.max(0, (page.scrub ?? list.length - 1) + Math.sign(msg.step || 0));
+        const step = Number.isFinite(msg.step) ? Math.trunc(msg.step) : 0;   // ±1 a screen; Escape sends a step past the end, back to live
+        const at = Math.max(0, (page.scrub ?? list.length - 1) + step);
         if (!list.length || at >= list.length - 1) { backToLive(page); break; }
         page.scrub = at;
         const entry = list[at];

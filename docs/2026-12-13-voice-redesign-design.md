@@ -1,5 +1,7 @@
 # Voice redesign — design and plan
 
+> **Superseded** by the one mind (Jozi's "One mind with many hands") and `docs/2026-12-14-voice-one-mind-design.md`: there is no separate voice session, no say/do/stop tools and no forks. Kept as the record of how we got here; its turn rules (`src/turns.js`) and log scoring (`src/score.js`) survive.
+
 Status: draft for Albi's review. Page: https://claude.ai/artifact/7pcappT33Q4isC4hF7JLgj
 Research: `reports/Building a smooth voice agent.md`, `reports/Monad voice design with thread memory.md`,
 `reports/Voice testing tools and data.md`.

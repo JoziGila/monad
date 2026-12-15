@@ -116,7 +116,7 @@ best voices) would be a sibling file chosen by `ELEVENLABS_API_KEY` in the keys 
 the fallback. That would send every reply's text to a third party. **Not in this PR.** Decide after
 the one-mind voice is measured.
 
-### 6. Bugs in PR #25 to fix first — **separate surgical PRs, each with a regression test**
+### 6. Bugs in PR #25 — **fixed on `voice-one-mind`, each with a regression test**
 
 - **Voice closes mid-work:** voice closes after 3 quiet minutes even while helpers still run.
   Main guarded this with `!mind.jobs.length`; restore it with `mind.helpers().length`.

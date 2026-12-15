@@ -1,5 +1,7 @@
 # One Monad
 
+> **Superseded** by the one mind (Jozi's "One mind with many hands") and `docs/2026-12-14-voice-one-mind-design.md`: there is no separate voice session, no say/do/stop tools and no forks. Kept as the record of how we got here; helpers shipped as `pi --bg <name>` runs that report through `inbox/`.
+
 **Status:** proposed, 12 December 2026. Waits for Albi's yes, and for Jozi's where it changes `main`.
 
 ## The idea

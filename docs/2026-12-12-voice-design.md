@@ -1,5 +1,7 @@
 # Voice: Monad, aloud
 
+> **Superseded** by the one mind (Jozi's "One mind with many hands") and `docs/2026-12-14-voice-one-mind-design.md`: there is no separate voice session, no say/do/stop tools and no forks. Kept as the record of how we got here; the ears and mouth measured here still hold.
+
 Date: 2026-12-12. Status: design, agreed with Albi question by question. Steps 1 to 4 are built on the branch `voice`; Albi has not tried it yet.
 Replaces the GPT-Live voice. Inputs: `docs/voice-assistant-spec.md` (branch `spec/voice-assistant`),
 the measured sidecar on branch `voice-local`, and the measurements below.

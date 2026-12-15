@@ -1,5 +1,7 @@
 # Voice redesign — implementation plan
 
+> **Superseded** by the one mind (Jozi's "One mind with many hands") and `docs/2026-12-14-voice-one-mind-design.md`: there is no separate voice session, no say/do/stop tools and no forks. Kept as the record of how we got here; its turn rules (`src/turns.js`) and log scoring (`src/score.js`) survive.
+
 Design and decisions: `docs/2026-12-13-voice-redesign-design.md`. Shipped as one PR with one commit
 per piece (Albi's call, replacing one PR per piece); he tries it live once, at the end.
 

@@ -96,8 +96,9 @@ as the model writes it and morphs in place, never flashing. Its plain text is
 its voice: a caption above the box while you type, spoken while you talk.
 
 **One mind, many hands.** The main agent talks with you and keeps the screen;
-the work goes to other pi runs it starts from its shell (`pi -p --model …`),
-several at once, on cheaper models where they fit. Each builds a page or one
+longer work goes to helpers it starts from its shell (`pi --bg <name> -p …`),
+several at once, on cheaper models where they fit. A helper at work leaves its
+steps, a few words each, in `.state/helpers/<name>.steps`. Each builds a page or one
 part of it, checks it with `proof` (fit at your screen size, and a picture it
 looks at), and drops a note in `inbox/` when it is ready. A file there wakes
 the main agent, which puts the ready page or part on screen. `office` makes
@@ -139,8 +140,8 @@ monad/
 
 **Models.** Claude plans run through Claude Code via
 [pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge), installed
-by default (skip it with `npm install --omit=optional`). Type `/connect` or
-`/model` to switch.
+by default and patched on install to stay awake between turns (`patches/`).
+Type `/connect` or `/model` to switch.
 
 **Web search** is free and needs no key. Monad runs its own
 [SearXNG](https://github.com/searxng/searxng), which asks many engines at once,
@@ -172,15 +173,17 @@ A server that signs in with OAuth needs one login:
 `PI_CODING_AGENT_DIR=~/.monad/keys/pi npx pi mcp login <server>`. Add
 `"exposure": "direct"` to hand a server's tools to the agent as plain tools.
 
-**Voice** is Monad, aloud: press the mic. It is a copy of Monad that stays awake
-beside the screen, on your own sign-in, with ears and a mouth that run on this
-computer. It answers what it knows, sends copies of itself to look up the rest,
-and hands pages to the Monad with the screen, all while you go on talking. Talk
-over it to stop it; `Alt M` mutes, `Alt C` shows captions.
+**Voice** is Monad, aloud: press the mic. The same mind that keeps the screen
+hears you and speaks its answer as it writes it, with ears and a mouth that run
+on this computer. A short answer comes first and the screen after; if it needs
+a moment, it says "Hmm." rather than leave a silence. Any sound under it pauses
+it at once: a nod or a cough and it plays on, a question of your own takes the
+floor. While a helper works it tells you, in a quiet stretch, how it is going.
+`Alt M` mutes, `Alt C` shows captions.
 
 It speaks and understands English. `experiments/voice-setup.sh` puts about 1 GB
 of models in `~/.monad/voice`: Parakeet TDT 0.6B v2 (NVIDIA, CC-BY-4.0) to hear, Silero VAD
-(MIT) and Pipecat's backchannel detector (BSD-2) to take turns, and Pocket TTS
+(MIT), Pipecat's backchannel detector (BSD-2) and Smart Turn v3.2 (BSD-2) to take turns, and Pocket TTS
 (Kyutai, CC-BY-4.0) to speak, with speaker 286 of the VCTK corpus (CC-BY-4.0).
 Sound never leaves the computer; the words go to your model, like typed ones.
 

@@ -87,7 +87,8 @@ function accessKeys(issuer, fetchImpl, now) {
     at = now();
   };
   return async (kid) => {
-    if (!byKid.has(kid) || now() - at > KEYS_TTL) {
+    // an unknown kid refetches at most once a minute: random kids can't make every request a fetch
+    if ((!byKid.has(kid) && now() - at > 60_000) || now() - at > KEYS_TTL) {
       pending ??= load().finally(() => { pending = null; });
       await pending;
     }

@@ -34,6 +34,20 @@ test("on the web, a signed Access token for an owner opens the lock, by header o
   assert.equal(await l({ host: "monad.example.com", cookie: `a=b; CF_Authorization=${token(good({ email: "second@example.com" }))}` }), true);
 });
 
+test("Access's keys are fetched at most once a minute, for unknown key ids and while the endpoint fails", async () => {
+  let t = 1e9, fetches = 0, down = false;
+  const counted = async (url) => { fetches++; if (down) return { ok: false, status: 502 }; return keysFetch(url); };
+  const open = createWebLock({ origin: ORIGIN, owners: "owner@example.com", team: TEAM, aud: AUD, fetchImpl: counted, now: () => t });
+  const at = (kid) => open(req(token(good({ exp: t / 1000 + 600 }), { kid })));
+  assert.equal(await at("k1"), true);
+  for (const kid of ["x1", "x2", "x3"]) assert.equal(await at(kid), false);
+  assert.equal(fetches, 1, "random kids within the minute fetch nothing more");
+  t += 61_000; down = true;
+  for (const kid of ["y1", "y2", "y3"]) assert.equal(await at(kid), false);
+  assert.equal(fetches, 2, "a failing endpoint is asked once, not on every request");
+  assert.equal(await at("k1"), true, "keys already known still open the lock");
+});
+
 test("on the web, everything else is refused", async () => {
   const l = lock();
   const { privateKey: other } = generateKeyPairSync("rsa", { modulusLength: 2048 });

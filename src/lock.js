@@ -78,7 +78,7 @@ export function cookie(header = "", name) {
 
 /** The Access team's signing keys by kid, fetched at most hourly and again for an unknown kid. */
 function accessKeys(issuer, fetchImpl, now) {
-  let byKid = new Map(), at = 0, pending = null;
+  let byKid = new Map(), at = 0, tried = -Infinity, pending = null;
   const load = async () => {
     const res = await fetchImpl(`${issuer}/cdn-cgi/access/certs`);
     if (!res.ok) throw new Error(`Access keys: HTTP ${res.status}`);
@@ -87,9 +87,9 @@ function accessKeys(issuer, fetchImpl, now) {
     at = now();
   };
   return async (kid) => {
-    // an unknown kid refetches at most once a minute: random kids can't make every request a fetch
-    if ((!byKid.has(kid) && now() - at > 60_000) || now() - at > KEYS_TTL) {
-      pending ??= load().finally(() => { pending = null; });
+    // at most one fetch a minute, failed or not: random kids, or an endpoint that is down, can't make every request a fetch
+    if ((!byKid.has(kid) || now() - at > KEYS_TTL) && now() - tried > 60_000) {
+      pending ??= (tried = now(), load().finally(() => { pending = null; }));
       await pending;
     }
     return byKid.get(kid);

@@ -14,7 +14,7 @@ import { startMonad } from "../src/monad.js";
 import { heading, helpersIn, scriptLimit } from "../src/agent.js";
 import { noteSteps, stepsFile } from "../src/steps.js";
 import { standIns } from "../src/hush.js";
-import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput, until } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput, pause, until } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
 const seed = join(here, "src", "seed");
@@ -124,9 +124,10 @@ const desktop = async () => { await page.setViewportSize({ width: 1280, height: 
 const NOT_WOKEN = 1100;   // the server looks again 800 ms after a resize (monad.js): a wake would come within this
 // the page's orb turns idle only when the server says the whole turn is over, nudges included
 const settle = async () => { await page.waitForFunction(() => document.querySelector("#orb").dataset.state === "idle"); await app.agent.session.waitForIdle(); };
+const lastPresent = () => app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
-describe("end to end", { skip: !chromium && "Playwright is not installed" }, () => {
+describe("end to end", { skip: !chromium && !process.env.CI && "Playwright is not installed" }, () => {
 
 before(async () => {
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
@@ -138,12 +139,18 @@ before(async () => {
   }));
   app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-e2e-")), port: 0, model: f.model, modelRuntime: f.runtime });
   browser = await chromium.launch();
-  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", (e) => { throw e; });
-  page.on("websocket", (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"type":"stream"')) streamFrames.push(JSON.parse(f.payload)); }));
-  await page.goto(app.url);
+  page = await mainPage();
   await page.waitForSelector("#stage m-clock");
 });
+
+/** Their page, watched: a page error fails the test, and stream frames are kept. */
+async function mainPage() {
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  p.on("pageerror", (e) => { throw e; });
+  p.on("websocket", (ws) => ws.on("framereceived", (f) => { if (f.payload.includes('"type":"stream"')) streamFrames.push(JSON.parse(f.payload)); }));
+  await p.goto(app.url);
+  return p;
+}
 
 after(async () => { await browser?.close(); await app?.close(); });
 
@@ -219,7 +226,8 @@ e2e("live JSON updates: a page fetches /ui/stats.json and reacts to monad.on('ch
   const calls = faux.state.callCount;
   writeFileSync(app.world.path("ui", "stats.json"), JSON.stringify({ n: 1500 }));
   await page.waitForFunction(() => document.querySelector("#n")?.textContent === "1500");
-  assert.equal(faux.state.callCount, calls);
+  await page.waitForTimeout(300);
+  assert.equal(faux.state.callCount, calls, "data changing under a screen wakes nobody");
 });
 
 e2e("a screen that doesn't fit stays in view, faded, and the agent is told and nudged until it fits", async () => {
@@ -274,7 +282,7 @@ e2e("a table whose filter hides every row is reported empty", async () => {
   script.push(() => fauxAssistantMessage([present({ file: "bikes.html", html })]));
   await said("bikes");
   await settle();
-  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  const result = lastPresent();
   assert.match(result.content.map((c) => c.text).join(""), /shows 0 of 3 rows/);
   const range = await page.evaluate(() => bikes.rows.map((r) => r.Range));
   assert.deepEqual(range, [65, null, 90], "a gap doesn't turn the column into text");
@@ -289,7 +297,7 @@ e2e("a page message that fails is a notice, never the end of Monad", async () =>
   ws.send("null");
   ws.send(JSON.stringify({ type: "hello", viewport: {} }));
   ws.send(JSON.stringify({ type: "render", v: app.screen.version }));
-  await new Promise((r) => setTimeout(r, 1000));   // the refit check runs 800 ms after a render
+  await pause(1000);   // the refit check runs 800 ms after a render
   ws.close();
   assert.equal((await fetch(`${app.url}/healthz`)).status, 200, "still up");
   assert.equal(heading("<h1>Mail &#99999999; &amp; more</h1>"), "Mail &#99999999; & more", "a code point past Unicode is left as written");
@@ -328,6 +336,7 @@ e2e("a file dropped in inbox/ wakes the agent with what it says, and is gone", a
 
 e2e("no shell holds a key: the mind's bash and every helper's start without them", async () => {
   process.env.TEST_SECRET_API_KEY = "sekret";
+  const hush = process.env.MONAD_HUSH;
   process.env.MONAD_HUSH = "TEST_SECRET_API_KEY";
   try {
     script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: 'echo "[$TEST_SECRET_API_KEY]"' }), present()]));
@@ -336,7 +345,7 @@ e2e("no shell holds a key: the mind's bash and every helper's start without them
     const shell = toolResults().at(-2);
     assert.match(shell, /\[\]/);
     assert.doesNotMatch(shell, /sekret/);
-  } finally { delete process.env.TEST_SECRET_API_KEY; delete process.env.MONAD_HUSH; }
+  } finally { delete process.env.TEST_SECRET_API_KEY; process.env.MONAD_HUSH = hush ?? ""; }
 });
 
 e2e("keys stay with Monad: its door adds a key only for that key's own service, and a helper gets stand-ins", async () => {
@@ -453,13 +462,13 @@ e2e("looking back scrubs world/.git commits and returns to live", async () => {
 
 e2e("draft edits stay private until present, which returns a screenshot", async () => {
   writeFileSync(app.world.path("ui", "home.html"), `<main id="m"><h1 id="t">Draft only</h1></main>`);
-  await new Promise((r) => setTimeout(r, 400));
+  await pause(400);
   assert.notEqual(await page.textContent("#stage"), "Draft only");
   script.push(() => fauxAssistantMessage([present()]));
   await said("show me");
   await page.waitForFunction(() => document.querySelector("#t")?.textContent === "Draft only");
   await settle();
-  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  const result = lastPresent();
   assert.equal(result.content.at(-1).type, "image");
 });
 
@@ -528,7 +537,7 @@ e2e("present carrying html streams in, then fills one part by id", async () => {
   assert.equal(await page.getAttribute("#today", "aria-busy"), null);
   const view = readFileSync(app.world.path("ui", "week.html"), "utf8");
   assert.match(view, /<ul id="list">/);
-  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  const result = lastPresent();
   assert.ok(result.content.every((c) => c.type === "text"));
 });
 
@@ -537,7 +546,7 @@ e2e("a present into an id that isn't there changes nothing and says so", async (
   script.push(() => fauxAssistantMessage([present({ at: "nowhere", html: `<p id="lost">lost</p>` })]));
   await said("fill nowhere");
   await settle();
-  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  const result = lastPresent();
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /no element with id="nowhere"/);
   assert.equal(readFileSync(app.world.path("ui", "week.html"), "utf8"), before);
@@ -552,7 +561,7 @@ e2e("a part a helper built fills its element by id, unjudged", async () => {
   await page.waitForSelector("#today #ready");
   await settle();
   assert.match(readFileSync(app.world.path("ui", "week.html"), "utf8"), /Built elsewhere/);
-  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  const result = lastPresent();
   assert.ok(result.content.every((c) => c.type === "text"));
 });
 
@@ -621,7 +630,7 @@ e2e("the server pictures the screen in its own headless page; no open page is as
   await page.waitForSelector("#box");
   await settle();
   await other.close();
-  const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
+  const result = lastPresent();
   assert.equal(result.content.at(-1).type, "image");
   assert.deepEqual(asked, { mine: 0, other: 0 });
 });
@@ -635,8 +644,7 @@ e2e("with every page closed, a screen is still laid out, checked and pictured", 
     await app.agent.session.waitForIdle();
     assert.equal(result.content.at(-1).type, "image");
   } finally {
-    page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    await page.goto(app.url);
+    page = await mainPage();
     await page.waitForSelector("#stage main");
   }
 });
@@ -713,7 +721,7 @@ test("--extension is a path from where they typed it, not from inside the world"
   } finally { child.kill(); }
 });
 
-test("typing in the box reaches the box, even when the page has keys of its own", { skip: !chromium && "Playwright is not installed" }, async () => {
+test("typing in the box reaches the box, even when the page has keys of its own", { skip: !chromium && !process.env.CI && "Playwright is not installed" }, async () => {
   const f = await fauxRuntime();
   const dir = mkdtempSync(join(tmpdir(), "monad-keys-world-"));
   const app = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });

@@ -26,7 +26,7 @@ test("every sentence of a reply rings out: none is cut off while still sounding"
   for (const [i, pcm] of made.entries()) assert.ok(loudness(pcm.slice(-720)) < 0.2 * loudness(pcm), `"${reply[i]}" was cut off`);
 });
 
-test("a voice clip brought down to the model's rate keeps its sound and leaves out what would turn to hiss", { skip: !existsSync(models()) && "no voice models" }, async () => {
+test("a voice clip brought down to the model's rate keeps its sound and leaves out what would turn to hiss", async () => {
   const { slower } = await import("../src/mouth.js");
   const tone = (hz) => Float32Array.from({ length: 32_000 }, (_, i) => Math.sin((2 * Math.PI * hz * i) / 32_000));
   const loud = (a) => loudness(a.subarray(500, -500));
@@ -35,7 +35,7 @@ test("a voice clip brought down to the model's rate keeps its sound and leaves o
   assert.ok(loud(slower(tone(14_000), 32_000, 24_000)) < 0.01);
 });
 
-test("Smart Turn hears Whisper's picture of the last 8 s: a tone lands in its own mel band, and short sound is padded in front", { skip: !existsSync(models()) && "no voice models" }, async () => {
+test("Smart Turn hears Whisper's picture of the last 8 s: a tone lands in its own mel band, and short sound is padded in front", async () => {
   const { features } = await import("../src/turnEnd.js");
   const tone = Float32Array.from({ length: 32_000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 16_000));
   const f = features(tone), at = (m, t) => f[m * 800 + t];

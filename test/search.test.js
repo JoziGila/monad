@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { startSearch } from "../src/search.js";
+import { until } from "./faux.js";
 
 const run = promisify(execFile);
 const web = new URL("../src/bin/web", import.meta.url).pathname;
@@ -29,6 +30,7 @@ http.createServer((req, res) => {
   const before = process.env.SEARXNG_URL;
   delete process.env.SEARXNG_URL;
   process.env.MONAD_SEARXNG = home;
+  const hush = process.env.MONAD_HUSH;
   process.env.FAKE_SECRET = "real"; process.env.MONAD_HUSH = "FAKE_SECRET";
   const state = join(home, "state");
   const search = await startSearch({ state });
@@ -38,16 +40,15 @@ http.createServer((req, res) => {
     const settings = readFileSync(join(state, "searxng.yml"), "utf8");
     assert.match(settings, /formats: \[html, json\]/);
     assert.match(settings, /limiter: false/);
-    let out = "";
-    for (let i = 0; i < 50 && !out.includes("Found"); i++) {
-      out = (await run(process.execPath, [web, "search", "tide tables"], { env: process.env }).catch((e) => e)).stdout || "";
-      if (!out.includes("Found")) await new Promise((r) => setTimeout(r, 100));
-    }
+    const out = await until("SearXNG answers", async () => {
+      const o = (await run(process.execPath, [web, "search", "tide tables"], { env: process.env }).catch((e) => e)).stdout || "";
+      return o.includes("Found") && o;
+    });
     assert.match(out, /1\. Found tide tables/);
     assert.match(out, /searxng\.yml secret:none/, "SearXNG runs without Monad's keys");
   } finally {
     search?.close();
-    delete process.env.MONAD_SEARXNG; delete process.env.FAKE_SECRET; delete process.env.MONAD_HUSH;
+    delete process.env.MONAD_SEARXNG; delete process.env.FAKE_SECRET; process.env.MONAD_HUSH = hush ?? "";
     if (before) process.env.SEARXNG_URL = before; else delete process.env.SEARXNG_URL;
   }
 });

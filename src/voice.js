@@ -7,7 +7,7 @@
 import { appendFileSync } from "node:fs";
 import { decide, RESUME } from "./turns.js";
 
-const QUIET = 1000;              // ms without a sound from anyone before it may go on
+export const QUIET = 1000;              // ms without a sound from anyone before it may go on
 const UNFINISHED = 4000;         // ms of silence after an unfinished sentence before Monad hears of it
 const STILL = [10_000, 30_000];  // ms of quiet before a helper's new steps are told: the first time, then each after
 const UPDATES = 3;               // times one helper's steps are told, at most

@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
+import { QUIET, converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
 import { RESUME } from "../src/turns.js";
 import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
 import { conversations, report, score } from "../src/score.js";
@@ -162,7 +162,7 @@ test('"wait, I\'m thinking" after a cut-off is answered in words, and a cough af
   await until("the answer", () => t.spoken.includes("Take your time."));
   t.over(); await pause(50);
   t.on({ ear: { type: "nod" } });
-  await pause(600);
+  await pause(NOT_WITHIN);
   assert.equal(t.sounded(), 3, "only the answer was added");
   t.talk.close();
 });
@@ -211,7 +211,7 @@ test("news from the inbox never plays over a reply; it comes in the next quiet",
   }, "wait, what year is it?");
   await until("the side answer", () => t.spoken.includes("2026."));
   assert.equal(t.talk.news("(inbox/timeline: ready: ui/timeline.html)"), true);
-  await pause(400);
+  await pause(QUIET + 300);   // past the quiet news waits for, so news told over the reply would show
   assert.equal(t.told.length, 2, "not while the answer plays");
   t.over();
   await until("the news", () => t.spoken.includes("The timeline is ready."), 4000);
@@ -409,7 +409,7 @@ test("one mind: typed and spoken words reach the same session, its text is its v
     assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
     const theirs = JSON.stringify(agent.session.messages.filter((m) => m.role === "user"));
     assert.match(theirs, /my city is Tirana.*I'm vegetarian\\n\\n\(Said aloud: /s, "one session heard both");
-    await until("that turn's end", () => !agent.session.isStreaming);
+    await agent.session.waitForIdle();
     assert.equal(await agent.hear("Show me a map"), true);
     assert.ok(speech.some((e) => e.done && e.text === "There's the map."), "a screen alone, while they talk, is sent back to be said");
     writeFileSync(world.path("inbox", "menu"), "menu ready: ui/menu.html");

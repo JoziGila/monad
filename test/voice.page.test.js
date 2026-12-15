@@ -5,11 +5,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMonad } from "../src/monad.js";
-import { fauxRuntime, until } from "./faux.js";
+import { fauxRuntime, pause, until } from "./faux.js";
 
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 
-test("a real click opens the microphone, speech plays and is accounted for, and End closes it all", { skip: !chromium && "no browser" }, async () => {
+test("a real click opens the microphone, speech plays and is accounted for, and End closes it all", { skip: !chromium && !process.env.CI && "no browser" }, async () => {
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-vp-")), port: 0, model: f.model, modelRuntime: f.runtime });
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
@@ -34,6 +34,7 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     await page.click("#mic");
     await until("the request", () => got.some((m) => m.on === true));
     assert.equal(await mic(), "connecting");
+    await pause(300);   // the microphone runs from here: seven chunks would have gone by now
     assert.equal(frames, 0, "nothing is sent before the host listens");
     tell({ state: "live" });
     await until("sound from the microphone", () => frames > 10);
@@ -46,7 +47,7 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     assert.equal(await line(), "Muted");
     await page.evaluate(() => document.querySelector("#mute").click());
     assert.equal(await line(), "Muted", "a script can't unmute it");
-    const loudest = async (ms) => { heard = 0; await new Promise((r) => setTimeout(r, ms)); return heard; };
+    const loudest = async (ms) => { heard = 0; await pause(ms); return heard; };
     await loudest(300);   // what was on its way before the mute
     assert.equal(await loudest(1300), 0, "muted, only silence leaves the page");
     await page.keyboard.press("Alt+KeyM");
@@ -57,11 +58,13 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     const whole = await until("the account of reply 1", () => got.find((m) => m.reply === 1));
     assert.ok(Math.abs(whole.played - 400) < 40, `all of it played: ${whole.played}`);
 
-    speech(2, 3); await new Promise((r) => setTimeout(r, 500)); tell({ drop: 2 });
+    speech(2, 3); await pause(500); tell({ drop: 2 });
     const cut = await until("the account of reply 2", () => got.find((m) => m.reply === 2));
     assert.ok(cut.played > 200 && cut.played < 900, `cut where it was: ${cut.played}`);
 
     tell({ words: "Not shown" });
+    await pause(200);
+    assert.doesNotMatch(await page.textContent("#caption"), /Not shown/, "captions off: their words stay off the screen");
     await page.click("#captions");
     tell({ words: "Who was Roosevelt?" });
     await page.waitForFunction(() => /Roosevelt/.test(document.querySelector("#caption").textContent));
@@ -70,7 +73,7 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     assert.ok(got.some((m) => m.on === false));
     assert.equal(await mic(), "off");
     assert.equal(await page.getAttribute("body", "data-voice"), null);
-    const after = frames; await new Promise((r) => setTimeout(r, 300));
+    const after = frames; await pause(300);
     assert.equal(frames, after, "the microphone is closed");
 
     await page.click("#mic");

@@ -53,7 +53,7 @@ export function createSessions({ send, done }) {
 
   addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.code === "Backslash") { e.preventDefault(); return isOpen() ? close() : open(); }
-    if (e.altKey && e.code === "KeyN" && !e.target.value) { e.preventDefault(); return pick(null); }   // ⌥N types ñ into words being written
+    if (e.altKey && e.code === "KeyN" && !(e.target.matches?.("input, textarea") && e.target.value)) { e.preventDefault(); return pick(null); }   // ⌥N types ñ into words being written
     if (!isOpen()) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); return close(); }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {

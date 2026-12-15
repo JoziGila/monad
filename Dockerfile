@@ -20,9 +20,10 @@ RUN for e in gridcraft:$GRIDCRAFT deckcraft:$DECKCRAFT wordcraft:$WORDCRAFT; do 
 # SearXNG, Monad's free search (src/search.js): many engines at once, so none throttles an agent. AGPL-3.0,
 # run unchanged as its own program. Built on the same base as the image, so the venv runs as copied.
 FROM node:22-bookworm-slim AS search
-ARG SEARXNG=master
+ARG SEARXNG=24d2ed53d4df3d2693700beae5c2db3a610e67e3
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv python3-dev build-essential \
- && git clone -q --depth 1 --branch $SEARXNG https://github.com/searxng/searxng.git /opt/searxng/src \
+ && git init -q /opt/searxng/src && cd /opt/searxng/src \
+ && git fetch -q --depth 1 https://github.com/searxng/searxng.git $SEARXNG && git checkout -q FETCH_HEAD \
  && python3 -m venv /opt/searxng \
  && /opt/searxng/bin/pip install -q -U pip setuptools wheel pyyaml msgspec typing-extensions pybind11 \
  && cd /opt/searxng/src && /opt/searxng/bin/pip install -q --use-pep517 --no-build-isolation -e . \

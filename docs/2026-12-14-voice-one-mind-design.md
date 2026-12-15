@@ -125,7 +125,11 @@ the one-mind voice is measured.
 - **Leftover files:** `.out`, `.err` and `.steps` pile up forever. The watcher removes them once
   `inbox/<name>` is written, which carries the last words.
 
-### 7. Hosting security (not voice, but blocks publishing the port) — **report to Jozi, Albi decides**
+### 7. Hosting security (not voice, but blocks publishing the port) — **fixed on `voice-one-mind`**
+
+Both fixed with regression tests: Monad refuses to listen beyond this machine without
+`MONAD_ORIGIN`, and the probe signs in with a cookie, which Chromium sends only to Monad. What
+follows is the finding as it stood.
 
 Both confirmed in code on main:
 - **Lock falls back to a header the client sets:** without `MONAD_ORIGIN` the image listens on
@@ -152,10 +156,8 @@ text streamed into the mouth word by word (Pocket takes a sentence at a time).
 
 ## Open questions for the grill
 
-1. Thinking `off` while listening if the one mind is slow, or a faster model for the mind while
-   listening?
-2. 10 s / 30 s / 3 for progress lines, or tune from the first session's journal before choosing?
-3. Should the person be able to stop a helper by voice ("never mind that")? PR #25 removed `stop`;
+1. 10 s / 30 s / 3 for progress lines, or tune from the first session's journal before choosing?
+2. Should the person be able to stop a helper by voice ("never mind that")? PR #25 removed `stop`;
    the mind could `kill` the helper's pid from its shell.
-4. Voice on the web in the same PR as "voice on one mind", or after it?
-5. When to raise the two lock holes with Jozi?
+3. Voice on the web in the same PR as "voice on one mind", or after it?
+4. When to tell Jozi about the two lock fixes (they touch `main`'s code)?

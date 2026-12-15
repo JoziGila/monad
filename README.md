@@ -74,8 +74,8 @@ something.
 - **It never shows you a broken screen.** Each one is laid out unseen at your
   window size first. If anything would be cut off, you never see it; the agent
   hears what to fix.
-- **It sees what you see.** After every screen it gets a picture drawn by your
-  own page, at your size, in your theme.
+- **It sees what you see.** After every screen it gets a picture of it, drawn
+  in Monad's own headless page at your size, in your theme.
 - **The screen works on its own.** Sorting, sliders, details, countdowns
   and live data happen in the page at once; a tap reaches the agent only
   when it needs new data or judgment.
@@ -157,7 +157,7 @@ holds one.
 mkdir -p ~/.monad/keys && echo "BRAVE_API_KEY=..." >> ~/.monad/keys/env   # optional
 ```
 
-For the browser, install Chromium once: `npx playwright install chromium`.
+For the browser, install Chromium once: `npx playwright install --only-shell chromium`.
 
 **MCP servers** go in `~/.monad/keys/pi/mcp.json`, in the usual shape. `${VAR}`
 is filled from the environment, so tokens can stay in `~/.monad/keys/env`.

@@ -32,6 +32,7 @@ customElements.define("m-timer", class extends HTMLElement {
     const key = until || `${secs}`;
     if (key !== this.key) { this.key = key; this.end = until ? Date.parse(until) : Date.now() + secs * 1000; this.total = Math.max(1, this.end - Date.now()); this.fired = false; }
     this.shadowRoot.querySelector(".l").textContent = this.getAttribute("label") || "";
+    if (Number.isNaN(this.end)) { this.shadowRoot.querySelector(".t").textContent = "—"; return; }   // a time it can't read: no count, no tap
     this.tick();
     this.iv = setInterval(() => this.tick(), 250);
   }

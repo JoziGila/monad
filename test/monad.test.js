@@ -4,7 +4,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
@@ -349,6 +349,8 @@ test("a helper's steps are a few words each, and only steps of its own; the mind
   assert.deepEqual(helpersIn(dir), [{ name: "prices", steps: ['Searching the web for "gpu prices"', "Reading lambdalabs.com"] }]);
   assert.ok(!readFileSync(stepsFile(dir, "prices"), "utf8").includes("sk-123"), "a command never reaches the file");
   assert.deepEqual(helpersIn(join(dir, "none")), []);
+  writeFileSync(join(dir, "gone.pid"), String(spawnSync("true").pid));   // a watcher that died without cleaning up
+  assert.deepEqual(helpersIn(dir).map((h) => h.name), ["prices"], "only helpers whose process is there: a dead one never keeps the voice open");
 });
 
 test("one helper to a name: a second with a live one's name is refused, and the first keeps its pid", async () => {

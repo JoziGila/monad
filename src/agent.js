@@ -551,7 +551,7 @@ export async function createAgent({
 
 /** Helpers running in the background (bin/pi --bg), each with its steps so far (src/steps.js). */
 export function helpersIn(dir) {
-  return running(dir).map((name) => {
+  return pids(dir).filter(([, pid]) => alive(pid)).map(([name]) => {
     let steps = [];
     try { steps = readFileSync(stepsFile(dir, name), "utf8").split("\n").filter(Boolean); } catch {}
     return { name, steps };
@@ -560,16 +560,23 @@ export function helpersIn(dir) {
 
 /** Helpers still running in the background (bin/pi --bg) stop with Monad: none goes on spending alone. */
 function stopHelpers(dir) {
-  for (const name of running(dir)) {
-    const file = join(dir, `${name}.pid`), pid = Number(readFileSync(file, "utf8"));
+  for (const [name, pid] of pids(dir)) {
     try { if (pid > 0) process.kill(-pid, "SIGTERM"); } catch {}
-    rmSync(file, { force: true });
+    rmSync(join(dir, `${name}.pid`), { force: true });
   }
 }
 
-/** The names of the helpers with a .pid in `dir`. */
-function running(dir) {
-  try { return readdirSync(dir).filter((n) => n.endsWith(".pid")).map((n) => n.slice(0, -4)).sort(); } catch { return []; }
+/** [name, pid] of each helper with a .pid in `dir`. */
+function pids(dir) {
+  let names;
+  try { names = readdirSync(dir).filter((n) => n.endsWith(".pid")).map((n) => n.slice(0, -4)).sort(); } catch { return []; }
+  return names.map((name) => { try { return [name, Number(readFileSync(join(dir, `${name}.pid`), "utf8"))]; } catch { return [name, 0]; } });
+}
+
+/** Whether process `pid` is still there: a watcher that died leaves its .pid behind. */
+function alive(pid) {
+  if (!(pid > 0)) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
 const base64 = (dataUrl) => dataUrl.slice(dataUrl.indexOf(",") + 1);

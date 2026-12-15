@@ -295,6 +295,18 @@ e2e("a page message that fails is a notice, never the end of Monad", async () =>
   assert.equal(heading("<h1>Mail &#99999999; &amp; more</h1>"), "Mail &#99999999; & more", "a code point past Unicode is left as written");
 });
 
+e2e("a screen's script that taps on load is heard once, from their page, never from the server's own", async () => {
+  const pings = () => app.agent.session.messages.filter((m) => m.customType === "ui_event" && m.details?.action === "ping").length;
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main><h1 id="pinged">Ping</h1><script>monad.send("ping")</script></main>` })]));
+  await said("ping on load");
+  await page.waitForSelector("#pinged");
+  await until("the tap", pings);
+  await page.waitForTimeout(1000);   // the probe lays the screen out too, and would tap by now
+  await settle();
+  assert.equal(pings(), 1);
+  script.length = 0;
+});
+
 e2e("a turn with no words and no present is nudged once", async () => {
   let nudge = "";
   script.push(() => fauxAssistantMessage([]));

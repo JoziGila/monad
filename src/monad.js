@@ -55,6 +55,9 @@ async function main() {
   process.on("SIGTERM", quit);
 }
 
+// what the server's own page may say: it lays screens out and reports how they look
+const PROBE_SAYS = new Set(["hello", "render", "answer", "gone"]);
+
 /** Start a Monad: a world, its screen, an agent, and the HTTP/WS server. */
 export async function startMonad({ dir, host = "127.0.0.1", port, model, thinking, extensions = [], modelRuntime, lock, probe = process.env.MONAD_PROBE !== "0" }) {
   const world = openWorld(dir, join(src, "seed"));
@@ -173,6 +176,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };
 
   async function handle(msg, page) {
+    if (page.probe && !PROBE_SAYS.has(msg.type)) return;
     switch (msg.type) {
       case "hello":
         page.send(JSON.stringify({ type: "state", state, wake }));

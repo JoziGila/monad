@@ -118,7 +118,6 @@ let app, faux, browser, page;
 const streamFrames = [];
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];
-const closing = [];   // what the model writes after a tool result, when not just stopping
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const desktop = async () => { await page.setViewportSize({ width: 1280, height: 800 }); await until("the desktop window", () => app.screen.viewport.window[0] === 1280); };
 const NOT_WOKEN = 1100;   // the server looks again 800 ms after a resize (monad.js): a wake would come within this
@@ -133,7 +132,7 @@ before(async () => {
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   faux = f.faux;
   faux.setResponses(Array.from({ length: 100 }, () => (ctx) => {
-    if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage(closing.shift() ?? []);
+    if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage([]);
     const next = script.shift();
     return next ? next(ctx) : fauxAssistantMessage([]);
   }));
@@ -758,12 +757,95 @@ test("typing in the box reaches the box, even when the page has keys of its own"
   const app = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
   writeFileSync(app.world.path("ui", "game.html"), `<main><p>game</p><script>onkeydown = (e) => { if (e.key === " " || e.key === "d") e.preventDefault(); };</script></main>`);
   await app.screen.present({ file: "game.html" });
-  const browser = await chromium.launch();
+  let browser;
   try {
+    browser = await chromium.launch();
     const page = await browser.newPage();
     await page.goto(app.url);
     await page.click("#input");
     await page.keyboard.type("remove the screen");
     assert.equal(await page.inputValue("#input"), "remove the screen");
-  } finally { await browser.close(); await app.close(); }
+  } finally { await browser?.close(); await app.close(); }
+});
+
+test("one voice conversation at a time: taps that race, and an off before it opens, never leave one running", async () => {
+  const f = await fauxRuntime();
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-race-voice-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const ws = new WebSocket(app.url.replace(/^http/, "ws").replace(/\/?$/, "/ws"));
+  const voice = [];
+  ws.onmessage = (e) => { if (typeof e.data === "string" && JSON.parse(e.data).type === "voice") voice.push(JSON.parse(e.data)); };
+  try {
+    await new Promise((r) => { ws.onopen = r; });
+    ws.send(JSON.stringify({ type: "voice", on: true })); ws.send(JSON.stringify({ type: "voice", on: false }));
+    await pause(1500);
+    assert.deepEqual(voice, [], "an off before it opened: nothing opens");
+    ws.send(JSON.stringify({ type: "voice", on: true })); ws.send(JSON.stringify({ type: "voice", on: true }));
+    await until("the voice opens or says why not", () => voice.some((m) => m.state), 20_000);
+    await pause(1500);
+    assert.equal(voice.filter((m) => m.state === "live" || m.state === "off").length, 1, "two quick taps open one conversation");
+  } finally { ws.close(); await app.close(); }
+});
+
+test("pi --bg takes no flag for a name: --bg -p would drop -p", async () => {
+  const world = mkdtempSync(join(tmpdir(), "helper-flag-"));
+  const bin = new URL("../src/bin/pi", import.meta.url).pathname;
+  const { code, err } = await new Promise((done) => execFile(bin, ["--bg", "-p", "hi"], { cwd: world, encoding: "utf8" }, (e, o, err) => done({ code: e?.code ?? 0, err })));
+  assert.equal(code, 1);
+  assert.match(err, /name the helper/);
+  assert.equal(existsSync(join(world, ".state", "helpers", "-p.pid")), false);
+});
+
+test("screen pieces hold up: a sort survives a redraw, charts take empty or early data, a past timer never taps, a card opened mid-close stays open, Alt+← in a field jumps words", { skip: !chromium && !process.env.CI && "Playwright is not installed" }, async () => {
+  const f = await fauxRuntime();
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-pieces-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const table = (rows) => `<m-table id="t"><table><thead><tr><th>Bike</th><th>Kg</th></tr></thead><tbody>${rows.map(([b, k]) => `<tr><td>${b}</td><td>${k}</td></tr>`).join("")}</tbody></table></m-table>`;
+  const html = (rows) => `<main><h1>Pieces</h1>${table(rows)}<m-timer id="old" until="2020-01-01T00:00:00Z" data-action="rang"></m-timer>
+    <m-chart id="none" style="height: 8rem">[]</m-chart>
+    <div class="card" id="c" data-zoom><h3>Card</h3><p class="detail">More</p></div><div class="card" id="d" data-zoom><h3>Other</h3><p class="detail">More</p></div><input id="f" value="two words"></main>`;
+  writeFileSync(app.world.path("ui", "home.html"), html([["A", 18], ["B", 24], ["C", 21]]));
+  await app.screen.present({ file: "home.html" });
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }), errors = [], sent = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("websocket", (ws) => ws.on("framesent", (fr) => typeof fr.payload === "string" && sent.push(JSON.parse(fr.payload))));
+    await page.goto(app.url);
+    await page.waitForFunction(() => customElements.get("m-table") && document.querySelector("#t")?.rows?.length === 3);
+    const order = () => page.evaluate(() => [...document.querySelectorAll("#t tbody tr")].map((r) => r.cells[0].textContent).join(""));
+    await page.evaluate(() => document.querySelector("#t").sort("Kg", "ascending"));
+    assert.equal(await order(), "ACB");
+    writeFileSync(app.world.path("ui", "home.html"), html([["A", 18], ["B", 24], ["C", 21], ["D", 20]]));
+    await app.screen.present({ file: "home.html" });
+    await page.waitForFunction(() => document.querySelectorAll("#t tbody tr").length === 4);
+    await until("sorted again after the redraw", async () => (await order()) === "ADCB");
+
+    await page.evaluate(async () => {
+      await customElements.whenDefined("m-chart");
+      const early = document.createElement("m-chart"); early.id = "early"; early.style.height = "8rem"; early.value = "[1,2,3]";   // set before it is on the page
+      document.querySelector("main").append(early);
+    });
+    await page.waitForFunction(() => document.querySelector("#early").shadowRoot?.querySelector("path"));
+    await pause(300);
+    assert.ok(!sent.some((m) => m.type === "event" && m.action === "rang"), "a timer already over when drawn never taps");
+
+    await page.focus("#c");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#zoom:not([hidden]) .zoomed");
+    assert.equal(await page.evaluate(() => document.activeElement.className), "m-close", "an opened card takes the keys");
+    await page.keyboard.press("Escape");
+    await page.focus("#d");
+    await page.keyboard.press("Enter");
+    await pause(500);
+    assert.equal(await page.evaluate(() => !document.querySelector("#zoom").hidden && document.querySelector("#zoom .zoomed h3")?.textContent), "Other", "another card opened while one closes stays open");
+    assert.equal(await page.evaluate(() => document.querySelector("#c").hasAttribute("data-zoom-source")), false);
+    await page.keyboard.press("Escape");
+
+    await page.click("#f");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await pause(300);
+    assert.ok(!sent.some((m) => m.type === "scrub"), "Alt+← in a field with words is theirs");
+    assert.deepEqual(errors, []);
+  } finally { await browser?.close(); await app.close(); }
 });

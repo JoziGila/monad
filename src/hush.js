@@ -5,6 +5,8 @@
 // - a helper (bin/pi) gets a stand-in, "monad-key:<NAME>", for each key Monad holds, and its
 //   providers point at Monad's own /keys/<token>/ door, which swaps the stand-in for the key and passes
 //   the call on, to that key's own service only. bin/web searches through the same door.
+// Trust boundary: this keeps keys out of the model's sight, not out of reach. A shell runs as the
+// same user, so a command that goes looking (the keys file, Monad's own environment) finds them.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 

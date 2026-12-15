@@ -192,6 +192,8 @@ async function search(q, n) {
       .then((res) => res.ok ? res.json() : null).catch(() => null);
     const found = (r?.results || []).slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content || "" }));
     if (found.length) return found;   // down, still starting, or nothing found: DuckDuckGo next
+    const quiet = (r?.unresponsive_engines || []).map((e) => e.join?.(": ") ?? String(e));
+    if (quiet.length) console.error(`web: SearXNG found nothing; engines not answering: ${quiet.join("; ")}`);
   }
   const form = `q=${encodeURIComponent(q)}`;
   let found = ddgResults(await get(`https://html.duckduckgo.com/html/?${form}`).catch(() => ""), n);

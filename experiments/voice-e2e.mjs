@@ -1,7 +1,7 @@
 // The whole voice, end to end, with no person (node experiments/voice-e2e.mjs, after voice-setup.sh and a
 // Claude sign-in): a question spoken by the mouth goes into the real ears,
 // the real mind (Opus through the bridge) and the real mouth. Times their end of speech → first sound out.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 
@@ -27,6 +27,7 @@ for (const q of QUESTIONS) {
 }
 
 const world = openWorld(mkdtempSync(join(tmpdir(), "ve-")), join(R, "seed"));
+process.once("exit", () => rmSync(world.dir, { recursive: true, force: true }));
 const screen = createScreen(world);
 let talk;
 const agent = await createAgent({ world, screen, src: R.slice(0, -1), model: "claude-bridge/claude-opus-5-5", thinking: "low", extensions: [bridgePath()],

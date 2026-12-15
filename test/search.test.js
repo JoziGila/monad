@@ -4,19 +4,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { startSearch } from "../src/search.js";
-import { until } from "./faux.js";
+import { tempDir, until } from "./faux.js";
 
 const run = promisify(execFile);
 const web = new URL("../src/bin/web", import.meta.url).pathname;
 
 test("Monad starts its SearXNG and web search asks it", async () => {
-  const home = mkdtempSync(join(tmpdir(), "searxng-"));
+  const home = tempDir("searxng-");
   mkdirSync(join(home, "bin")); mkdirSync(join(home, "src", "searx"), { recursive: true });
   const python = join(home, "bin", "python");
   writeFileSync(python, `#!/usr/bin/env node
@@ -59,7 +59,7 @@ test("without SearXNG installed nothing starts", async () => {
   const before = process.env.SEARXNG_URL;
   delete process.env.SEARXNG_URL;
   try {
-    assert.equal(await startSearch({ state: mkdtempSync(join(tmpdir(), "s-")) }), null);
+    assert.equal(await startSearch({ state: tempDir("s-") }), null);
     assert.equal(process.env.SEARXNG_URL, undefined);
   } finally {
     delete process.env.MONAD_SEARXNG;
@@ -78,7 +78,7 @@ test("web reads a page with an impossible character, refuses a file that isn't t
   }).listen(0, "127.0.0.1");
   await new Promise((r) => site.once("listening", r));
   const at = `http://127.0.0.1:${site.address().port}`;
-  const cwd = mkdtempSync(join(tmpdir(), "web-"));
+  const cwd = tempDir("web-");
   const env = { ...process.env, SEARXNG_URL: at };
   try {
     const page = await run(process.execPath, [web, "read", `${at}/tides`], { cwd, env });

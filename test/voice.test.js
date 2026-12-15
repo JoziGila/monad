@@ -2,8 +2,7 @@
 // and the helpers on both sides. Free, offline, no models.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { QUIET, converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
@@ -14,7 +13,7 @@ import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";
 import { openWorld } from "../src/world.js";
 import { createScreen } from "../src/screen.js";
-import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput, pause, until } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput, pause, tempDir, until } from "./faux.js";
 
 const NOT_WITHIN = RESUME + 300;   // a quiet resume lands by RESUME plus one 200 ms tick: a window past that catches one
 
@@ -270,8 +269,7 @@ test("the voice stays open while a helper works, and closes in a quiet three min
   now += 4 * 60_000; await pause(450);
   assert.equal(t.ended, undefined, "work going on keeps it open");
   t.helpers = [];
-  await pause(450);
-  assert.match(t.ended ?? "", /three quiet minutes/);
+  assert.match(await until("it closes", () => t.ended), /three quiet minutes/);
 });
 
 test("a page that reports late doesn't end the answer that came after", async () => {
@@ -407,7 +405,7 @@ test("one mind: typed and spoken words reach the same session, its text is its v
     if (/heard nothing this turn/.test(last)) return fauxAssistantMessage([fauxText("There's the map.")]);
     return fauxAssistantMessage([fauxText("")]);
   }));
-  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-one-")), join(import.meta.dirname, "..", "src", "seed"));
+  const world = openWorld(tempDir("monad-one-"), join(import.meta.dirname, "..", "src", "seed"));
   const speech = [], news = [];
   let talking = false;
   const agent = await createAgent({
@@ -433,7 +431,7 @@ test("one mind: typed and spoken words reach the same session, its text is its v
 
 test("another site's page never reaches the host", async () => {
   const f = await fauxRuntime();
-  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-ws-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const app = await startMonad({ dir: tempDir("monad-ws-"), port: 0, model: f.model, modelRuntime: f.runtime });
   try {
     const foreign = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: "https://evil.example" });
     assert.equal(await new Promise((r) => { foreign.on("open", () => r("open")); foreign.on("error", () => r("refused")); }), "refused");

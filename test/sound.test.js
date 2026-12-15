@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { models, openSound } from "../src/sound.js";
-import { loudness } from "../src/mouth.js";
+import { loudness, slower } from "../src/mouth.js";
+import { features } from "../src/turnEnd.js";
 
 /** Speak `lines` as one reply in the real sound process; each piece goes to `heard(part, pcm)`. */
 async function spoken(lines, heard) {
@@ -17,7 +18,7 @@ async function spoken(lines, heard) {
         if (m.ms && m.part === lines.length - 1) done();
       } });
     });
-  } finally { sound.close(); }
+  } finally { sound?.close(); }
 }
 
 test("every sentence of a reply rings out: none is cut off while still sounding", { skip: !existsSync(models()) && "no voice models" }, async () => {
@@ -27,7 +28,6 @@ test("every sentence of a reply rings out: none is cut off while still sounding"
 });
 
 test("a voice clip brought down to the model's rate keeps its sound and leaves out what would turn to hiss", async () => {
-  const { slower } = await import("../src/mouth.js");
   const tone = (hz) => Float32Array.from({ length: 32_000 }, (_, i) => Math.sin((2 * Math.PI * hz * i) / 32_000));
   const loud = (a) => loudness(a.subarray(500, -500));
   assert.equal(slower(tone(1000), 32_000, 24_000).length, 24_000);
@@ -36,7 +36,6 @@ test("a voice clip brought down to the model's rate keeps its sound and leaves o
 });
 
 test("Smart Turn hears Whisper's picture of the last 8 s: a tone lands in its own mel band, and short sound is padded in front", async () => {
-  const { features } = await import("../src/turnEnd.js");
   const tone = Float32Array.from({ length: 32_000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 16_000));
   const f = features(tone), at = (m, t) => f[m * 800 + t];
   assert.equal(f.length, 80 * 800);

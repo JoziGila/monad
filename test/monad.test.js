@@ -1,11 +1,10 @@
 // End to end with a scripted model: the real server, the real page in a headless browser.
-// Run: npm test   (the page tests need Playwright with Chromium; they skip without it)
+// Run: npm test   (the page tests need Playwright with Chromium; they skip without it, except in CI)
 
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
 import { openWorld } from "../src/world.js";
@@ -14,11 +13,13 @@ import { startMonad } from "../src/monad.js";
 import { heading, helpersIn, scriptLimit } from "../src/agent.js";
 import { noteSteps, stepsFile } from "../src/steps.js";
 import { standIns } from "../src/hush.js";
-import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput, pause, until } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput, pause, tempDir, until } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
 const seed = join(here, "src", "seed");
 const present = (args = {}) => fauxToolCall("present", args);
+// never execFileSync for these: proof calls back into this very process
+const runBin = (name, args, cwd) => new Promise((done) => execFile(join(here, "src", "bin", name), args, { cwd, encoding: "utf8" }, (e, out, err) => done({ code: e?.code ?? 0, out, err })));
 
 test("fillById replaces element children and handles > in attributes and comments", () => {
   const src = `<main>\n  <div id="a" data-hint="a > b"><!-- <div> --><div>x</div><div>y</div></div>\n  <p id="b">keep</p>\n</main>`;
@@ -50,7 +51,7 @@ test("icons are Lucide by name, and a wrong name comes back with the nearest rea
 });
 
 test("MCP servers in the keys folder's mcp.json connect through pi, and scripts call their tools", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "monad-mcp-")), keys = mkdtempSync(join(tmpdir(), "monad-keys-"));
+  const dir = tempDir("monad-mcp-"), keys = tempDir("monad-keys-");
   process.env.PI_CODING_AGENT_DIR = keys;
   writeFileSync(join(keys, "mcp.json"), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [join(here, "test", "fixtures", "notes-mcp.mjs")], env: { NOTES_TOKEN: "${MCP_TEST_TOKEN}" } } } }));
   process.env.MCP_TEST_TOKEN = "secret";
@@ -75,7 +76,7 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
 });
 
 test("after a restart the screen carries on from the last committed version and active file", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "monad-restart-"));
+  const dir = tempDir("monad-restart-");
   const world = openWorld(dir, seed);
   writeFileSync(world.path("ui", "budget.html"), "<h1>Budget v7</h1>");
   await world.commit("v7 budget.html: show budget");
@@ -90,7 +91,7 @@ test("after a restart the screen carries on from the last committed version and 
 test("closing Monad ends each page's line, so the page knows it is offline", async () => {
   const { default: WebSocket } = await import("ws");
   const f = await fauxRuntime();
-  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-close-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const app = await startMonad({ dir: tempDir("monad-close-"), port: 0, model: f.model, modelRuntime: f.runtime });
   const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: app.url });
   await new Promise((r) => ws.on("open", r));
   const closed = new Promise((r) => ws.on("close", () => r(true)));
@@ -99,7 +100,7 @@ test("closing Monad ends each page's line, so the page knows it is offline", asy
 });
 
 test("a wake-up that came due while Monad was down wakes the agent on start, knowing why", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "monad-wake-"));
+  const dir = tempDir("monad-wake-");
   mkdirSync(join(dir, ".state"));
   writeFileSync(join(dir, ".state", "wake.json"), JSON.stringify({ at: Date.now() - 60_000, why: "see if the tea is ready" }));
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
@@ -136,7 +137,7 @@ before(async () => {
     const next = script.shift();
     return next ? next(ctx) : fauxAssistantMessage([]);
   }));
-  app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-e2e-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  app = await startMonad({ dir: tempDir("monad-e2e-"), port: 0, model: f.model, modelRuntime: f.runtime });
   browser = await chromium.launch();
   page = await mainPage();
   await page.waitForSelector("#stage m-clock");
@@ -373,8 +374,7 @@ e2e("keys stay with Monad: its door adds a key only for that key's own service, 
 e2e("a helper in the background that fails says so in the inbox, never ready", async () => {
   let heard = "";
   script.push((ctx) => { heard = lastInput(ctx); return fauxAssistantMessage("It failed."); });
-  const bin = new URL("../src/bin/pi", import.meta.url).pathname;
-  const out = await new Promise((done) => execFile(bin, ["--bg", "nowhere", "-p", "--model", "nope/nope", "hi"], { cwd: app.world.dir, encoding: "utf8" }, (e, o) => done(o)));
+  const { out } = await runBin("pi", ["--bg", "nowhere", "-p", "--model", "nope/nope", "hi"], app.world.dir);
   assert.match(out, /nowhere is on it/);
   await until("the shell's answer", () => /nowhere/.test(heard), 20000);
   assert.match(heard, /inbox\/nowhere: nowhere failed/);
@@ -383,7 +383,7 @@ e2e("a helper in the background that fails says so in the inbox, never ready", a
 });
 
 test("a helper's steps are a few words each, and only steps of its own; the mind sees who is at work", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "steps-")), on = {};
+  const dir = tempDir("steps-"), on = {};
   noteSteps({ on: (event, fn) => { on[event] = fn; } }, stepsFile(dir, "prices"));
   on.tool_execution_start({ toolName: "bash", args: { command: 'export KEY=sk-123; web search "gpu prices" -n 5' } });
   on.tool_execution_start({ toolName: "bash", args: { command: "web read https://lambdalabs.com/pricing" }, parentToolCallId: "x" });
@@ -398,11 +398,10 @@ test("a helper's steps are a few words each, and only steps of its own; the mind
 });
 
 test("one helper to a name: a second with a live one's name is refused, and the first keeps its pid", async () => {
-  const world = mkdtempSync(join(tmpdir(), "helper-"));
+  const world = tempDir("helper-");
   mkdirSync(join(world, ".state", "helpers"), { recursive: true });
   writeFileSync(join(world, ".state", "helpers", "report.pid"), String(process.pid));
-  const bin = new URL("../src/bin/pi", import.meta.url).pathname;
-  const { code, err } = await new Promise((done) => execFile(bin, ["--bg", "report", "-p", "hi"], { cwd: world, encoding: "utf8" }, (e, o, err) => done({ code: e?.code ?? 0, err })));
+  const { code, err } = await runBin("pi", ["--bg", "report", "-p", "hi"], world);
   assert.equal(code, 1);
   assert.match(err, /report is still at work/);
   assert.equal(readFileSync(join(world, ".state", "helpers", "report.pid"), "utf8"), String(process.pid));
@@ -411,9 +410,7 @@ test("one helper to a name: a second with a live one's name is refused, and the 
 e2e("proof checks a page file against their stage, and can picture it, without showing it", async () => {
   writeFileSync(app.world.path("ui", "draft.html"), `<main id="m">${Array.from({ length: 80 }, (_, i) => `<p>line ${i}</p>`).join("")}</main>`);
   writeFileSync(app.world.path("ui", "small.html"), `<main id="m"><h1>Small</h1></main>`);
-  const bin = new URL("../src/bin/proof", import.meta.url).pathname;
-  // never execFileSync here: proof calls back into this very process
-  const run = (args) => new Promise((done) => execFile(bin, args, { cwd: app.world.dir, encoding: "utf8" }, (e, out) => done({ out, code: e?.code ?? 0 })));
+  const run = (args) => runBin("proof", args, app.world.dir);
   const bad = await run(["draft"]);
   assert.equal(bad.code, 2, bad.out);
   assert.match(bad.out, /cut off/);
@@ -743,7 +740,7 @@ e2e("a new session starts fresh on the opening screen, and the drawer brings the
 });
 
 test("--extension is a path from where they typed it, not from inside the world", async () => {
-  const at = mkdtempSync(join(tmpdir(), "monad-ext-"));
+  const at = tempDir("monad-ext-");
   writeFileSync(join(at, "mine.js"), `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(join(at, "loaded"))}, "yes");`);
   const child = spawn(process.execPath, [join(here, "src", "monad.js"), "--no-open", "--port", "0", "--dir", join(at, "world"), "--extension", "mine.js"], { cwd: at, env: { ...process.env, MONAD_PORT: "", MONAD_MODEL: "", MONAD_KEYS: join(at, "keys"), PI_CODING_AGENT_DIR: join(at, "keys", "pi") }, stdio: "ignore" });
   try {
@@ -753,7 +750,7 @@ test("--extension is a path from where they typed it, not from inside the world"
 
 test("typing in the box reaches the box, even when the page has keys of its own", { skip: !chromium && !process.env.CI && "Playwright is not installed" }, async () => {
   const f = await fauxRuntime();
-  const dir = mkdtempSync(join(tmpdir(), "monad-keys-world-"));
+  const dir = tempDir("monad-keys-world-");
   const app = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
   writeFileSync(app.world.path("ui", "game.html"), `<main><p>game</p><script>onkeydown = (e) => { if (e.key === " " || e.key === "d") e.preventDefault(); };</script></main>`);
   await app.screen.present({ file: "game.html" });
@@ -770,7 +767,7 @@ test("typing in the box reaches the box, even when the page has keys of its own"
 
 test("one voice conversation at a time: taps that race, and an off before it opens, never leave one running", async () => {
   const f = await fauxRuntime();
-  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-race-voice-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const app = await startMonad({ dir: tempDir("monad-race-voice-"), port: 0, model: f.model, modelRuntime: f.runtime });
   const ws = new WebSocket(app.url.replace(/^http/, "ws").replace(/\/?$/, "/ws"));
   const voice = [];
   ws.onmessage = (e) => { if (typeof e.data === "string" && JSON.parse(e.data).type === "voice") voice.push(JSON.parse(e.data)); };
@@ -787,9 +784,8 @@ test("one voice conversation at a time: taps that race, and an off before it ope
 });
 
 test("pi --bg takes no flag for a name: --bg -p would drop -p", async () => {
-  const world = mkdtempSync(join(tmpdir(), "helper-flag-"));
-  const bin = new URL("../src/bin/pi", import.meta.url).pathname;
-  const { code, err } = await new Promise((done) => execFile(bin, ["--bg", "-p", "hi"], { cwd: world, encoding: "utf8" }, (e, o, err) => done({ code: e?.code ?? 0, err })));
+  const world = tempDir("helper-flag-");
+  const { code, err } = await runBin("pi", ["--bg", "-p", "hi"], world);
   assert.equal(code, 1);
   assert.match(err, /name the helper/);
   assert.equal(existsSync(join(world, ".state", "helpers", "-p.pid")), false);
@@ -797,7 +793,7 @@ test("pi --bg takes no flag for a name: --bg -p would drop -p", async () => {
 
 test("screen pieces hold up: a sort survives a redraw, charts take empty or early data, a past timer never taps, a card opened mid-close stays open, Alt+← in a field jumps words", { skip: !chromium && !process.env.CI && "Playwright is not installed" }, async () => {
   const f = await fauxRuntime();
-  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-pieces-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const app = await startMonad({ dir: tempDir("monad-pieces-"), port: 0, model: f.model, modelRuntime: f.runtime });
   const table = (rows) => `<m-table id="t"><table><thead><tr><th>Bike</th><th>Kg</th></tr></thead><tbody>${rows.map(([b, k]) => `<tr><td>${b}</td><td>${k}</td></tr>`).join("")}</tbody></table></m-table>`;
   const html = (rows) => `<main><h1>Pieces</h1>${table(rows)}<m-timer id="old" until="2020-01-01T00:00:00Z" data-action="rang"></m-timer>
     <m-chart id="none" style="height: 8rem">[]</m-chart>

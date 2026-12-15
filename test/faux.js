@@ -1,7 +1,7 @@
 // A scripted model for tests: pi's own faux provider, wired into a Monad.
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { fauxProvider, fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai/compat";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,9 +14,18 @@ export async function until(what, fn, ms = 5000) {
   throw new Error(`never: ${what}`);
 }
 
+const temps = [];
+process.once("exit", () => { for (const d of temps) try { rmSync(d, { recursive: true, force: true }); } catch {} });   // best effort: a killed helper may still be writing
+/** A fresh folder under the system's temp, removed when this test file's process exits. */
+export function tempDir(prefix) {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(d);
+  return d;
+}
+
 export async function fauxRuntime({ tokensPerSecond = 4000 } = {}) {
   const faux = fauxProvider({ tokensPerSecond });
-  const dir = mkdtempSync(join(tmpdir(), "monad-auth-"));
+  const dir = tempDir("monad-auth-");
   process.env.PI_CODING_AGENT_DIR ||= join(dir, "pi");   // never the real ~/.pi/agent: its settings and MCP servers stay out of tests
   const runtime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: join(dir, "models.json") });
   runtime.registerNativeProvider(faux.provider);

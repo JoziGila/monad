@@ -135,7 +135,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (!r || held !== r || reply || over) return;
     log({ type: "resumed", reply: r.id, after: clock() - r.at, by });
     held = null; reply = r;
-    r.id = ++count; r.saying = undefined;
+    r.id = ++count; r.saying = undefined; r.told = false;   // cut again, it is told again
     let before = 0, k = 0;
     while (k < r.parts.length && r.parts[k].ms !== undefined && before + r.parts[k].ms <= ms) before += r.parts[k++].ms;
     r.from = before;
@@ -185,12 +185,12 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     status();
     let timer;
     const filling = took && setTimeout(() => think(ask), THINKING);
-    const answered = await Promise.race([mind.hear(message.filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
+    const answered = await Promise.race([mind.hear(message.filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, null); })]);   // null: no answer in time, not a chosen silence
     clearTimeout(timer); clearTimeout(filling);
     if (reply?.say === null) { reply.done = true; settle(reply); }   // a "Hmm." that no words came after
     const current = asking === ask;     // newer words took over: what this turn's silence means is theirs to say
     if (current) asking = null;
-    if (!answered && !over && current) {
+    if (answered === false && !over && current) {
       if (cut && held) resume("voice");                        // silence after a cut: it plays on
       else if (took) unfinished = clock();                      // silence after their words: they aren't done
     }
@@ -238,7 +238,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   /** All of a reply is made: the page says when it has been heard. */
   function settle(r) {
     if (reply !== r || !r.done || r.made < r.parts.length) return;
-    if (r.parts.length) send({ type: "voice", end: r.id }); else reply = null;
+    if (r.sounded) send({ type: "voice", end: r.id }); else reply = null;   // nothing came out ("👍"): no page will say it was heard
   }
 
   function play(r, part, pcm) {

@@ -33,7 +33,12 @@ function talk(answer, { clock = Date.now } = {}) {
   } };
   const openSound = ({ on }) => { t.on = on; setTimeout(() => on({ ready: true })); return {
     hear: (pcm, speaking) => { t.speaking = speaking; },
-    say: (reply, part, text) => { t.spoken.push(text); on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) }); on({ reply, part, ms: 1000 }); },
+    say: (reply, part, text) => {   // as the mouth: no letters or digits, no sound
+      const voiced = /[\p{L}\p{N}]/u.test(text);
+      t.spoken.push(text);
+      if (voiced) on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) });
+      on({ reply, part, ms: voiced ? 1000 : 0 });
+    },
     think: (reply) => { t.spoken.push("Hmm."); on({ reply, part: 0, pcm: new Int16Array(9600) }); on({ reply, part: 0, ms: 400 }); },
     drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
   t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
@@ -428,4 +433,29 @@ test("headphones keep their sound: the computer's own microphone listens instead
   assert.equal(betterMic(mics, "MacBook Air Microphone (Built-in)"), null);
   assert.equal(betterMic(mics, "Yeti Stereo Microphone"), null, "a microphone they plugged in is theirs to choose");
   assert.equal(betterMic(mics.slice(0, 2), "Albi's AirPods Pro"), null, "nothing better, nothing changes");
+});
+
+test("a reply with nothing to say aloud still ends, so news that waits for quiet is told", async () => {
+  const t = talk(async function* (words) { if (/^Thanks/.test(words)) yield "👍 "; else if (/inbox/.test(words)) yield "The menu is ready. "; });
+  t.say("Thanks!");
+  await until("the reply", () => t.spoken.includes("👍"));
+  t.talk.news("(inbox/menu: menu ready: ui/menu.html)");
+  await until("the news", () => t.spoken.includes("The menu is ready."), 4000);
+  t.talk.close();
+});
+
+test("cut again after it played on, the second cut is told too", async () => {
+  const t = await cutRoosevelt(async function* (words) {
+    if (/what year/.test(words)) yield "2026. ";
+    else if (!/mm-hmm/.test(words)) yield "He was the 26th president. He broke up the trusts. ";
+  }, "mm-hmm");
+  const before = t.sounded();
+  await until("it plays on", () => t.log.some((e) => e.type === "resumed"));
+  await until("sound again", () => t.sounded() > before);
+  t.heard = 100;   // cut early in what it played on with
+  t.on({ ear: { type: "floor" } });
+  t.say("what year?");
+  await until("the second turn", () => t.told.length === 3);
+  assert.match(t.told[2], /^\(A sound stopped you\./, "it knows it was cut again");
+  t.talk.close();
 });

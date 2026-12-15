@@ -88,7 +88,8 @@ export function openWorld(dir, seed) {
 
     /** Presented screen versions from git history, oldest first. */
     screens() {
-      return git("log", "-n", "500", "--reverse", "--format=%h%x00%aI%x00%s").split("\n").flatMap((row) => {
+      // the last 500 screens, not the last 500 commits: a turn's own commits would crowd old screens out
+      return git("log", "-n", "500", "-E", "--grep=^v[0-9]+ ", "--reverse", "--format=%h%x00%aI%x00%s").split("\n").flatMap((row) => {
         const [commit, at, subject] = row.split("\0");
         const m = SCREEN_MSG.exec(subject);
         return m ? [{ commit, at, v: Number(m[1]), file: m[2] }] : [];

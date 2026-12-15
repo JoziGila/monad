@@ -53,6 +53,16 @@ test("installed packages stay out of history, and a lock left by a killed save i
   }
 });
 
+test("a screen stays in the history however many turn commits come after it", async () => {
+  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-many-")), seed);
+  writeFileSync(world.path("ui", "home.html"), "<main><h1>First</h1></main>");
+  await world.commit("v2 home.html: first");
+  const when = Math.floor(Date.now() / 1000);
+  const stream = Array.from({ length: 501 }, (_, i) => `commit refs/heads/main\ncommitter m <m@x> ${when} +0000\ndata 8\nturn: ${String(i).padStart(2, "0").slice(-2)}\n${i ? "" : "from refs/heads/main^0\n"}\n`).join("");
+  execFileSync("git", ["fast-import", "--quiet"], { cwd: world.dir, input: stream });
+  assert.deepEqual(world.screens().map((s) => s.v), [1, 2], "the seed's v1 and v2, under 501 turn commits");
+});
+
 test("a screen's version gets its own commit even when an earlier save already took its changes", async () => {
   const world = openWorld(mkdtempSync(join(tmpdir(), "monad-race-")), seed);
   writeFileSync(world.path("ui", "home.html"), "<main><h1>Tide tables</h1></main>");

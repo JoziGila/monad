@@ -188,8 +188,9 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const answered = await Promise.race([mind.hear(message.filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
     clearTimeout(timer); clearTimeout(filling);
     if (reply?.say === null) { reply.done = true; settle(reply); }   // a "Hmm." that no words came after
-    if (asking === ask) asking = null;
-    if (!answered && !over) {
+    const current = asking === ask;     // newer words took over: what this turn's silence means is theirs to say
+    if (current) asking = null;
+    if (!answered && !over && current) {
       if (cut && held) resume("voice");                        // silence after a cut: it plays on
       else if (took) unfinished = clock();                      // silence after their words: they aren't done
     }

@@ -45,6 +45,18 @@ function talk(answer, { clock = Date.now } = {}) {
   return t;
 }
 
+test("words that overtook an unanswered turn never leave a false \"they went quiet\" behind", async () => {
+  const t = talk(async function* (words) { if (/^One/.test(words)) { await pause(300); return; } yield "Sure."; });
+  t.say("One");
+  await pause(50);
+  t.say("Two");
+  await until("the answer", () => t.spoken.includes("Sure."));
+  t.over();
+  await pause(5000);
+  assert.ok(!t.told.some((w) => /went quiet/.test(w)), "the first turn's silence was overtaken, not unfinished");
+  t.talk.close();
+});
+
 test("their words are answered aloud, and the log keeps what was heard", async () => {
   const t = talk(async function* () { yield "The 26th president, "; yield "from 1901 to 1909. Want him on the screen?"; });
   t.say("Who was Theodore Roosevelt?");

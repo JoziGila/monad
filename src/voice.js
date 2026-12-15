@@ -12,6 +12,8 @@ const UNFINISHED = 4000;         // ms of silence after an unfinished sentence b
 const STILL = [10_000, 30_000];  // ms of quiet before a helper's new steps are told: the first time, then each after
 const UPDATES = 3;               // times one helper's steps are told, at most
 const ALONE = 3 * 60_000;        // ms nobody speaks, with no helper at work, before it ends
+export const THINK = "Hmm.";        // said while Monad finds its words (the mouth makes it once)
+const THINKING = 1200;           // ms after their words with nothing said before a "Hmm." fills the gap (a gap past ~1 s reads as trouble)
 const ANSWER = 60_000;           // ms an answer may take before it stops waiting for one
 
 /** What was said aloud, with its timings, one JSON line each. What was typed or built is in pi's own transcript. */
@@ -118,6 +120,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (!r) return;
     reply = null;
     sound.drop(r.id);
+    if (r.say === null) { if (r.sounded) send({ type: "voice", drop: r.id }); return; }   // a "Hmm." alone: nothing to go back to
     if (!r.sounded) { if (!r.done) muted.add(r.say); return; }
     send({ type: "voice", drop: r.id });
     held = r; r.at = clock();
@@ -182,14 +185,24 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const told = took ? [...lead, words, ...waited] : [...lead, ...waited, words];
     status();
     let timer;
+    const filling = took && setTimeout(() => think(ask), THINKING);
     const answered = await Promise.race([mind.hear(told.filter(Boolean).join("\n")), new Promise((r) => { timer = setTimeout(r, ANSWER, false); })]);
-    clearTimeout(timer);
+    clearTimeout(timer); clearTimeout(filling);
+    if (reply?.say === null) { reply.done = true; settle(reply); }   // a "Hmm." that no words came after
     if (asking === ask) asking = null;
     if (!answered && !over) {
       if (cut && held) resume("voice");                        // silence after a cut: it plays on
       else if (took) unfinished = clock();                      // silence after their words: they aren't done
     }
     status();
+  }
+
+  /** Monad is still finding its words, and nothing is playing: a "Hmm.", which its words go on from. */
+  function think(ask) {
+    if (over || asking !== ask || reply || held) return;
+    reply = { id: ++count, say: null, parts: [{ text: THINK, pcm: [] }], made: 0, done: false, sounded: false, thought: true, asked: ask.asked, took: ask.took, from: 0, logged: 0, text: "", seen: 0 };
+    log({ type: "thinking", after: clock() - ask.asked });
+    sound.think(reply.id);
   }
 
   /** Monad is speaking: its words so far, spoken a whole sentence at a time. */
@@ -199,7 +212,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (!text.trim() && !done) return;
     let r = reply ?? (held?.say === id ? held : null);   // paused while still being written: the rest joins it
     if (r?.say !== id) {
-      if (r?.done) { r.say = id; r.done = false; r.seen = 0; }            // more, straight after: the same reply goes on
+      if (r?.done || r?.say === null) { r.say = id; r.done = false; r.seen = 0; r.begun ??= asking?.begun; }   // more, straight after, or after its "Hmm.": the same reply goes on
       else {
         hold();
         r = reply = { id: ++count, say: id, parts: [], made: 0, done: false, sounded: false, asked: asking?.asked ?? clock(), begun: asking?.begun, took: asking?.took, from: 0, logged: 0, text: "", seen: 0 };
@@ -242,7 +255,10 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
         letGo();                                           // this is the answer now
         r.sounded = true;
         lastSaid = clock();
-        if (r.took) log({ type: "spoke", ...r.took, begun: r.begun && r.begun - r.asked, first: r.first && r.first - r.asked, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
+      }
+      if (r.took && !r.timed && m.part >= (r.thought ? 1 : 0)) {   // timed at its own words, not the "Hmm." before them
+        r.timed = true;
+        log({ type: "spoke", ...r.took, begun: r.begun && r.begun - r.asked, first: r.first && r.first - r.asked, clause: r.clause - r.asked, sound: clock() - r.clause, total: r.took.pause + r.took.words + clock() - r.asked });
       }
       r.parts[m.part].pcm.push(m.pcm);
       play(r, m.part, m.pcm);

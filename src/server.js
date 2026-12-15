@@ -114,6 +114,9 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
   const ping = setInterval(() => { for (const ws of wss.clients) ws.ping(); }, 30_000);
   ping.unref();
   server.on("close", () => clearInterval(ping));
+  // An upgraded socket is no longer the server's: "all connections" ends each page's line too.
+  const closeHttp = server.closeAllConnections.bind(server);
+  server.closeAllConnections = () => { for (const ws of wss.clients) ws.terminate(); closeHttp(); };
   wss.on("connection", (ws, req) => {
     const page = { send: (s) => ws.readyState === 1 && ws.send(s), probe: isProbe(req.headers) };
     let detach = () => {};

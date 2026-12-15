@@ -88,6 +88,17 @@ test("after a restart the screen carries on from the last committed version and 
   assert.equal((await screen.present()).v, 8);
 });
 
+test("closing Monad ends each page's line, so the page knows it is offline", async () => {
+  const { default: WebSocket } = await import("ws");
+  const f = await fauxRuntime();
+  const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-close-")), port: 0, model: f.model, modelRuntime: f.runtime });
+  const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: app.url });
+  await new Promise((r) => ws.on("open", r));
+  const closed = new Promise((r) => ws.on("close", () => r(true)));
+  await app.close();
+  assert.equal(await Promise.race([closed, new Promise((r) => setTimeout(r, 1000, false))]), true);
+});
+
 test("a wake-up that came due while Monad was down wakes the agent on start, knowing why", async () => {
   const dir = mkdtempSync(join(tmpdir(), "monad-wake-"));
   mkdirSync(join(dir, ".state"));

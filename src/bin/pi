@@ -29,7 +29,9 @@ if (!process.env.MONAD_WATCHER) {
 
 let args = process.argv.slice(2);
 const bg = args.indexOf("--bg");
-const name = bg < 0 ? null : (args[bg + 1] || "").replace(/[^\w.-]/g, "-").replace(/^\.+/, "");   // inbox/.x would never be read
+const given = bg < 0 ? "" : args[bg + 1] || "";
+// a flag is no name (--bg -p would drop -p); inbox/.x would never be read
+const name = bg < 0 ? null : given.startsWith("-") ? "" : given.replace(/[^\w.-]/g, "-").replace(/^\.+/, "");
 if (bg >= 0) args.splice(bg, 2);
 const run = ["-e", hush, "-e", steps, ...args];
 const helpers = join(".state", "helpers");
@@ -45,7 +47,7 @@ function scratch() {
 if (bg < 0) {
   const clean = scratch();
   const child = spawn(process.execPath, [cli, ...run], { stdio: "inherit", env });
-  child.on("exit", (code, signal) => { clean(); process.exit(signal ? 1 : code ?? 1); });
+  child.on("exit", (code, signal) => { clean(); process.exit(code ?? 1); });
 } else if (!name) {
   console.error("pi --bg <name> …: name the helper; its news comes to inbox/<name>");
   process.exit(1);
@@ -63,6 +65,7 @@ if (bg < 0) {
   watcher.unref();
   console.log(`${name} is on it; inbox/${name} will say when it is ready or if it fails.`);
 } else {
+  process.on("SIGTERM", () => {});   // Monad stops the group: the helper dies, and its exit handler still cleans up and tells
   const out = join(helpers, `${name}.out`), err = join(helpers, `${name}.err`);
   const [o, e] = [openSync(out, "w"), openSync(err, "w")];
   writeFileSync(stepsFile(helpers, name), "");                         // its steps start empty, whatever ran under this name before
@@ -79,7 +82,7 @@ if (bg < 0) {
     mkdirSync("inbox", { recursive: true });
     writeFileSync(join("inbox", name), news);
     // its news holds its last words: nothing of it is left to pile up
-    for (const f of [`${name}.pid`, `${name}.out`, `${name}.err`, `${name}.steps`]) rmSync(join(helpers, f), { force: true });
+    for (const f of [join(helpers, `${name}.pid`), out, err, stepsFile(helpers, name)]) rmSync(f, { force: true });
     clean();
     process.exit(0);
   });

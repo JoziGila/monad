@@ -36,7 +36,7 @@ const INBOX_CHARS = 4000;  // of one inbox file told to the mind
 
 // Each MCP server's own instructions, whole. pi names a server by their first line only, and the
 // rest is how the server asks to be used: which pages to read first, what to ask before building.
-// Runs after pi's MCP extension, which waits for the servers, so their tools are registered.
+// Runs after pi's MCP extension, which doesn't wait for codemode servers.
 // A server still connecting is named in pi's mcp_servers section; wait a little for its tools.
 const GUIDE_WAIT_MS = 5000;
 // Only the first prompt waits: a server that needs a sign-in or is down stays in mcp_servers, and
@@ -251,7 +251,7 @@ export async function createAgent({
       }
       if (ev?.type !== "toolcall_delta" && ev?.type !== "toolcall_start") return;
       const call = ev.partial?.content?.[ev.contentIndex];
-      if (call?.type === "toolCall" && /present$/.test(call.name)) {
+      if (call?.type === "toolCall" && call.name === "present") {
         screen.stream(call.id, call.arguments?.at?.replace?.(/^#/, ""), call.arguments?.html);
       }
     });
@@ -351,7 +351,7 @@ export async function createAgent({
       compaction: { modelOverrides: { [`${BRIDGE_PROVIDER}/${OPUS}`]: { reserveTokens: 800_000 } } },
       steeringMode: "all",   // words and taps that pile up while it works arrive together, so it answers where they ended up
     });
-    session.syncQueueModesFromSettings?.();
+    session.syncQueueModesFromSettings();
     heardAt ||= session.messages.findLast((m) => m.role === "user")?.timestamp || 0;
     unsubscribe = session.subscribe((e) => {
       if (e.type !== "agent_start") return;

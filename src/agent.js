@@ -91,8 +91,8 @@ export async function createAgent({
   const worldNews = () => {
     const files = world.tree();
     if (!known) { known = new Set(files); return `Your world's files:\n${files.join("\n")}`; }
-    const came = files.filter((f) => !known.has(f)), went = [...known].filter((f) => !files.includes(f));
-    known = new Set(files);
+    const now = new Set(files), came = files.filter((f) => !known.has(f)), went = [...known].filter((f) => !now.has(f));
+    known = now;
     return [came.length && `New in your world: ${came.join(", ")}`, went.length && `Gone from your world: ${went.join(", ")}`].filter(Boolean).join("\n");
   };
 

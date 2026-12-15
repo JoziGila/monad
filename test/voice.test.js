@@ -14,7 +14,7 @@ import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";
 import { openWorld } from "../src/world.js";
 import { createScreen } from "../src/screen.js";
-import { fauxRuntime, fauxAssistantMessage, fauxText, lastInput } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput } from "./faux.js";
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
@@ -369,9 +369,11 @@ test("only this machine's own page reaches the host", async () => {
 test("one mind: typed and spoken words reach the same session, its text is its voice, and inbox news waits for the voice", async () => {
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-one-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
-  f.faux.setResponses(Array.from({ length: 8 }, () => (ctx) => {
+  f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
     const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
     if (/vegetarian/.test(last)) return fauxAssistantMessage([fauxText("Noted.")]);
+    if (/a map/.test(last)) return fauxAssistantMessage([fauxToolCall("present", { file: "map.html", html: "<main><h1>Map</h1></main>" })]);
+    if (/heard nothing this turn/.test(last)) return fauxAssistantMessage([fauxText("There's the map.")]);
     return fauxAssistantMessage([fauxText("")]);
   }));
   const world = openWorld(mkdtempSync(join(tmpdir(), "monad-one-")), join(import.meta.dirname, "..", "src", "seed"));
@@ -388,7 +390,10 @@ test("one mind: typed and spoken words reach the same session, its text is its v
     assert.equal(await agent.hear("I'm vegetarian"), true, "answered aloud");
     assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
     const theirs = JSON.stringify(agent.session.messages.filter((m) => m.role === "user"));
-    assert.match(theirs, /my city is Tirana.*I'm vegetarian\\n\\n\(Said aloud\.\)/s, "one session heard both");
+    assert.match(theirs, /my city is Tirana.*I'm vegetarian\\n\\n\(Said aloud: /s, "one session heard both");
+    await until("that turn's end", () => !agent.session.isStreaming);
+    assert.equal(await agent.hear("Show me a map"), true);
+    assert.ok(speech.some((e) => e.done && e.text === "There's the map."), "a screen alone, while they talk, is sent back to be said");
     writeFileSync(world.path("inbox", "menu"), "menu ready: ui/menu.html");
     await until("the news, through the voice", () => news.length, 2000);
     assert.equal(news[0], "(inbox/menu: menu ready: ui/menu.html)");

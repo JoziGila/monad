@@ -29,6 +29,9 @@ const PREFIX = "mcp__custom-tools__";
 const MAX_WAKE = 24 * 60;  // minutes
 const GUIDE_CHARS = 16_000; // of one MCP server's own instructions in the prompt
 const SCRIPT_TOKENS = 25_000; // a codemode script's output kept whole, unless it says otherwise: a guide page arrives uncut
+// beside each spoken line, where it weighs most: speech is heard only once it is written, so a
+// screen drawn first is silence they wait through (3-4 s at "what is the capital of Albania?")
+const SPOKEN = "Said aloud: say your answer first, a short sentence, before any tool; the screen after.";
 const INBOX_CHARS = 4000;  // of one inbox file told to the mind
 
 // Each MCP server's own instructions, whole. pi names a server by their first line only, and the
@@ -300,10 +303,13 @@ export async function createAgent({
 
     pi.on("agent_before_settle", (e) => {
       const c = cycle.current;
-      if (!c.trigger || c.nudged || listening()) return;   // while they talk, silence can be the answer
-      const content = !c.presented && !c.spoke
-        ? "Nothing reached them this turn: no words and no present. If they asked for something, say it or show it now. If silence is right, you can stop."
-        : c.cut && `v${c.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
+      if (!c.trigger || c.nudged) return;
+      // while they talk, silence can be the answer (they aren't done, or it was a nod), but a screen alone never is
+      const content = listening()
+        ? c.presented && !c.spoke && "They are talking with you aloud and heard nothing this turn: say it now, in a sentence."
+        : !c.presented && !c.spoke
+          ? "Nothing reached them this turn: no words and no present. If they asked for something, say it or show it now. If silence is right, you can stop."
+          : c.cut && `v${c.cut} is still cut off on their screen, and they can't scroll to the rest. ${MAKE_FIT}`;
       if (!content) return;
       c.nudged = true;
       return {
@@ -440,7 +446,7 @@ export async function createAgent({
     get session() { return session; },
     models,
     /** Their words, said aloud: answered like typing; resolves true once something was said back. */
-    hear(text, how = "Said aloud.") {
+    hear(text, how = SPOKEN) {
       markHeard();
       heard?.(false);
       const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });

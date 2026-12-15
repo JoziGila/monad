@@ -122,7 +122,8 @@ const closing = [];   // what the model writes after a tool result, when not jus
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const desktop = async () => { await page.setViewportSize({ width: 1280, height: 800 }); await until("the desktop window", () => app.screen.viewport.window[0] === 1280); };
 const NOT_WOKEN = 1100;   // the server looks again 800 ms after a resize (monad.js): a wake would come within this
-const settle = async () => { for (const ms of [50, 150]) { await new Promise((r) => setTimeout(r, ms)); await app.agent.session.waitForIdle(); } };
+// the page's orb turns idle only when the server says the whole turn is over, nudges included
+const settle = async () => { await page.waitForFunction(() => document.querySelector("#orb").dataset.state === "idle"); await app.agent.session.waitForIdle(); };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
 describe("end to end", { skip: !chromium && "Playwright is not installed" }, () => {
@@ -615,9 +616,8 @@ e2e("with every page closed, a screen is still laid out, checked and pictured", 
   try {
     script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main><h1>Nobody watching</h1><button data-action="go">Go</button></main>` })]));
     app.agent.say("while away");
-    await settle();
-    const result = app.agent.session.messages.filter((m) => m.role === "toolResult" && m.toolName === "present").at(-1);
-    assert.match(result.content[0].text, /isn't open right now/);
+    const result = await until("the present, with nobody watching", () => app.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "present" && /isn't open right now/.test(m.content[0].text)));
+    await app.agent.session.waitForIdle();
     assert.equal(result.content.at(-1).type, "image");
   } finally {
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

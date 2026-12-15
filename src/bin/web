@@ -16,8 +16,8 @@ const HELP = `web: the internet from your shell
   web browse <url> [--shot file.png] [--wait ms]
                                        open it in Chromium, print the text, optionally save a
                                        picture you can look at with read
-Search is free: SearXNG when installed or SEARXNG_URL is set, else DuckDuckGo. A BRAVE_API_KEY or
-EXA_API_KEY in Monad's keys is used instead when set.
+Search is free: SearXNG when installed or SEARXNG_URL is set, else DuckDuckGo. An EXA_API_KEY in
+Monad's keys is used instead when set.
 For clicks, forms and sign-ins, write a script: require("playwright") works here, and
 chromium.connect(process.env.MONAD_BROWSER) reaches the browser Monad already runs.`;
 
@@ -130,7 +130,7 @@ async function read(urls, max, js) {
 // ---- search ---------------------------------------------------------------------------------
 // Free and keyless, plain HTTP: SearXNG when SEARXNG_URL names one (Monad starts its own when
 // installed, src/search.js), else DuckDuckGo's HTML results (its lite page if the first says
-// nothing). A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no
+// nothing). An Exa key, if Monad holds one, is used instead (through Monad's door: no
 // shell holds a key, src/hush.js).
 
 /** Monad's door for a keyed call, or the key itself when web runs on its own. */
@@ -180,12 +180,8 @@ function liteResults(html, n) {
 
 async function search(q, n) {
   const json = async (res) => { if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); return res.json(); };
-  let k;
-  if ((k = await keyed("BRAVE_API_KEY", `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`))) {
-    const r = await json(await fetch(k.url, { headers: { accept: "application/json", "x-subscription-token": k.key } }));
-    return (r.web?.results || []).map((x) => ({ title: x.title, url: x.url, snippet: decode((x.description || "").replace(/<[^>]+>/g, "")) }));
-  }
-  if ((k = await keyed("EXA_API_KEY", "https://api.exa.ai/search"))) {
+  const k = await keyed("EXA_API_KEY", "https://api.exa.ai/search");
+  if (k) {
     const r = await json(await fetch(k.url, { method: "POST", headers: { "content-type": "application/json", "x-api-key": k.key }, body: JSON.stringify({ query: q, numResults: n, contents: { text: { maxCharacters: 400 } } }) }));
     return r.results.map((x) => ({ title: x.title, url: x.url, snippet: x.text }));
   }

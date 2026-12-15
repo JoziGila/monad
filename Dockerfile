@@ -34,7 +34,7 @@ FROM node:22-bookworm-slim
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     NODE_ENV=production
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates curl patch tini fonts-noto-color-emoji python3 python3-numpy \
+ && apt-get install -y --no-install-recommends git ca-certificates curl patch tini fonts-noto-color-emoji python3 \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \

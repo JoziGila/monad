@@ -14,7 +14,7 @@ import { join } from "node:path";
 const HOSTS = {
   OPENROUTER_API_KEY: "openrouter.ai", DEEPSEEK_API_KEY: "api.deepseek.com", OPENCODE_API_KEY: "opencode.ai",
   OPENAI_API_KEY: "api.openai.com", ANTHROPIC_API_KEY: "api.anthropic.com", GEMINI_API_KEY: "generativelanguage.googleapis.com",
-  BRAVE_API_KEY: "api.search.brave.com", EXA_API_KEY: "api.exa.ai",
+  EXA_API_KEY: "api.exa.ai",
 };
 export const keyHosts = () => ({ ...HOSTS, ...Object.fromEntries((process.env.MONAD_KEY_HOSTS || "").split(",").filter(Boolean).map((p) => p.split("=").map((s) => s.trim()))) });
 export const STANDIN = "monad-key:";

@@ -148,13 +148,13 @@ Type `/connect` or `/model` to switch.
 so none of them throttles an agent searching at full pace. The image has it; on
 your machine, install it in a folder and point `MONAD_SEARXNG` at it (a venv in
 `bin/`, the source in `src/`), or set `SEARXNG_URL` to one you run. Without it,
-search falls back to DuckDuckGo's results over plain HTTP. A `BRAVE_API_KEY` or
-an `EXA_API_KEY` is used instead if you add one.
+search falls back to DuckDuckGo's results over plain HTTP. An `EXA_API_KEY` (free
+monthly credit, no card) is used instead if you add one.
 Secrets live in `~/.monad/keys`, outside the clone, so nothing can commit them; Monad adds a key to a call itself, so no shell or helper ever
 holds one.
 
 ```sh
-mkdir -p ~/.monad/keys && echo "BRAVE_API_KEY=..." >> ~/.monad/keys/env   # optional
+mkdir -p ~/.monad/keys && echo "EXA_API_KEY=..." >> ~/.monad/keys/env   # optional
 ```
 
 For the browser, install Chromium once: `npx playwright install --only-shell chromium`.

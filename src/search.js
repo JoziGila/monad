@@ -13,7 +13,8 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { keyless } from "./hush.js";
 
-const ENGINES = ["google", "brave", "bing", "startpage", "mojeek", "qwant", "wikipedia", "duckduckgo"];
+// general engines that load without a key (startpage and mojeek are switched off upstream: captchas)
+const ENGINES = ["google", "brave", "bing", "yahoo", "presearch", "yep", "mwmbl", "qwant", "wikipedia", "duckduckgo"];
 
 const freePort = () => new Promise((ok, fail) => {
   const s = createServer().once("error", fail);
@@ -31,7 +32,7 @@ export async function startSearch({ state, log = () => {} }) {
   const settings = join(state, "searxng.yml");
   writeFileSync(settings, [
     "use_default_settings: true",
-    "general: { instance_name: monad }",
+    "general: { instance_name: monad, contact_url: \"https://github.com/JoziGila/monad\" }",   // wikipedia won't load without one
     "search: { formats: [html, json], safe_search: 0 }",
     `server: { secret_key: "${randomBytes(24).toString("hex")}", bind_address: "127.0.0.1", port: ${port}, limiter: false, public_instance: false, image_proxy: false }`,
     // several general engines, so one that throttles (Google did after ~45 searches a minute) never empties a burst

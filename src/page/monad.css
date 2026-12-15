@@ -109,7 +109,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 @media (prefers-reduced-motion: reduce) { #caption[data-kind="step"] { animation: none; } }
 
 /* Voice. One button opens it; then the composer is the conversation's bar: the sound itself as a
-   wave, what Monad is doing where the placeholder was, captions, mute and End. Typing still works. */
+   wave, listening or thinking where the placeholder was, captions, mute and End. Typing still works. */
 #mic, .voice-tool {
   flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px 0; padding: 0;
   border: 0; border-radius: 999px; background: transparent; color: var(--muted-foreground); cursor: pointer;

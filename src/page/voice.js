@@ -35,16 +35,16 @@ export function speakerGate({ on = 0.06, off = 0.03, rise = 120, fall = 650 } = 
       if (want === lit[who]) { since[who] = now; continue; }
       if (now - since[who] >= (want ? rise : fall)) { lit[who] = want; since[who] = now; }
     }
-    return { who: lit.monad ? "monad" : lit.you ? "you" : "", you: lit.you, monad: lit.monad };
+    return { who: lit.monad ? "monad" : lit.you ? "you" : "" };
   };
 }
 
-/** The line in the box while a conversation is open: muted, the work going on, or simply listening. */
-export function lineOf({ phase, muted, doing = [] }) {
+/** The line in the box while a conversation is open: muted, waiting on an answer, or listening. */
+export function lineOf({ phase, muted, thinking }) {
   if (phase === "off") return "";
   if (phase === "connecting") return "Waking up";
   if (muted) return "Muted";
-  return doing.length ? `${doing[0]}${doing.length > 1 ? `, and ${doing.length - 1} more` : ""}` : "Listening";
+  return thinking ? "Thinking" : "Listening";
 }
 
 /** How many ms of what was lined up has played by `now`: pieces are [start, seconds]. */
@@ -63,7 +63,7 @@ export function createVoice({ button, send, caption, hint }) {
   const surfaces = [composer, document.getElementById("aura")];
   let phase = "off", run = 0, muted = false, captions = localStorage.getItem("monad.captions") === "1";
   let mic = null, audio = null;        // one audio context for both ways: macOS turns down any sound that isn't the mic's own
-  let out = null, call = null, look = null, reply = 0, pieces = [], drain = 0, gaps = 0, lead = AHEAD[0], doing = [], thinking = false;
+  let out = null, call = null, look = null, reply = 0, pieces = [], drain = 0, gaps = 0, lead = AHEAD[0], thinking = false;
 
   const show = (p) => {
     phase = p;
@@ -93,7 +93,7 @@ export function createVoice({ button, send, caption, hint }) {
 
   async function start() {
     const my = ++run;
-    doing = []; thinking = false;
+    thinking = false;
     show("connecting");
     look = wave(composer.querySelector("#wave"), surfaces, () => ({ waiting: phase === "connecting" || thinking, muted }));
     try {
@@ -163,7 +163,7 @@ export function createVoice({ button, send, caption, hint }) {
     if (m.state === "live" && phase === "connecting") { show("live"); document.body.toggleAttribute("data-captions", captions); }
     if (m.state === "off") end(m.reason, /^Voice (off|closed)/.test(m.reason ?? "") ? "info" : "error");
     if (phase !== "live") return;
-    if (m.doing) { doing = m.doing; thinking = m.thinking; hint(); }
+    if ("thinking" in m) { thinking = m.thinking; hint(); }
     if (m.words && captions) caption(m.words, "heard");
     if (m.says && captions) setTimeout(() => phase === "live" && m.reply >= reply && caption(m.says, "said"), m.reply > reply ? 0 : 1000 * (ahead() - audio.currentTime));
     if (m.drop) send({ reply: m.drop, played: m.drop === reply ? silence() : 0 });
@@ -183,7 +183,7 @@ export function createVoice({ button, send, caption, hint }) {
     if (e.code === "KeyC") { e.preventDefault(); setCaptions(!captions); }
   });
   addEventListener("pagehide", () => phase !== "off" && close(null));
-  return { play, receive, left: () => end("Voice disconnected.", "error"), get line() { return lineOf({ phase, muted, doing }); } };
+  return { play, receive, left: () => end("Voice disconnected.", "error"), get line() { return lineOf({ phase, muted, thinking }); } };
 }
 
 /** Of these microphones, the one to use instead of a Bluetooth one, if the computer has its own. */

@@ -369,8 +369,8 @@ test("the line in the box says what matters, and who speaks stays steady through
   assert.equal(lineOf({ phase: "off" }), "", "no conversation, the box speaks for itself");
   assert.equal(lineOf({ phase: "connecting" }), "Waking up");
   assert.equal(lineOf({ phase: "live" }), "Listening");
-  assert.equal(lineOf({ phase: "live", doing: ["Building Roosevelt", "Looking up: x"] }), "Building Roosevelt, and 1 more");
-  assert.equal(lineOf({ phase: "live", muted: true, doing: ["Building Roosevelt"] }), "Muted", "what matters most first");
+  assert.equal(lineOf({ phase: "live", thinking: true }), "Thinking");
+  assert.equal(lineOf({ phase: "live", muted: true, thinking: true }), "Muted", "what matters most first");
   const gate = speakerGate();
   gate({ you: 0, monad: 0.5 }, 0);
   assert.equal(gate({ you: 0, monad: 0.5 }, 200).who, "monad");

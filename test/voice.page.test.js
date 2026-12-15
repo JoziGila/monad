@@ -42,8 +42,8 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     assert.equal(await page.getAttribute("body", "data-voice"), "live");
     const line = () => page.getAttribute("#input", "placeholder");
     assert.equal(await line(), "Listening");
-    tell({ doing: ["Building Roosevelt"], thinking: false });
-    await until("what it is doing", async () => (await line()) === "Building Roosevelt");
+    tell({ thinking: true });
+    await until("that it is thinking", async () => (await line()) === "Thinking");
     await page.click("#mute");
     assert.equal(await line(), "Muted");
     await page.evaluate(() => document.querySelector("#mute").click());

@@ -43,7 +43,8 @@ customElements.define("m-timer", class extends HTMLElement {
     if (left === 0) {
       this.setAttribute("data-done", "");
       clearInterval(this.iv);
-      if (!this.fired && this.dataset.action) { this.fired = true; this.click(); }
+      // an opened card's copy keeps time but never taps: the timer on the screen does, once
+      if (!this.fired && this.dataset.action && !this.closest("#zoom")) { this.fired = true; this.click(); }
     } else this.removeAttribute("data-done");
   }
 });

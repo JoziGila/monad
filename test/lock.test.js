@@ -131,3 +131,22 @@ test("the probe passes the lock with its cookie only, never with a header any si
     assert.equal(await status({ cookie: "monad_probe=wrong!" }), 403);
   } finally { server.close(); }
 });
+
+test("a proof's page arrives whole, even when a character is split between two chunks", async () => {
+  let got;
+  const server = await serve({ screen: { attach: () => () => {}, viewport: {}, proof: async (html) => { got = html; return { problems: [] }; } } });
+  const { connect } = await import("node:net");
+  try {
+    const body = Buffer.from("<p>café</p>"), at = body.indexOf(0xa9);   // between é's two bytes
+    await new Promise((done) => {
+      const s = connect(server.address().port, "127.0.0.1", async () => {
+        s.write(`POST /proof HTTP/1.1\r\nHost: localhost\r\nx-monad-token: ${process.env.MONAD_TOKEN}\r\nContent-Length: ${body.length}\r\n\r\n`);
+        s.write(body.subarray(0, at));
+        await new Promise((r) => setTimeout(r, 50));
+        s.end(body.subarray(at));
+      });
+      s.on("data", () => s.destroy()); s.on("close", done);
+    });
+    assert.equal(got, "<p>café</p>");
+  } finally { server.close(); }
+});

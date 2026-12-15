@@ -76,6 +76,7 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
     }
     if (req.url.split("?")[0] === "/proof" && req.method === "POST" && ours(req)) {
       let html = "";
+      req.setEncoding("utf8");   // a character split across two chunks stays whole
       for await (const chunk of req) if ((html += chunk).length > PROOF_CHARS) { res.writeHead(413).end("too big"); return; }
       const { problems, image } = await screen.proof(html, { picture: /[?&]picture\b/.test(req.url) });
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ viewport: screen.viewport, problems, image }));

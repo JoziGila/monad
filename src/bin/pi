@@ -47,7 +47,7 @@ function scratch() {
 if (bg < 0) {
   const clean = scratch();
   const child = spawn(process.execPath, [cli, ...run], { stdio: "inherit", env });
-  child.on("exit", (code, signal) => { clean(); process.exit(code ?? 1); });
+  child.on("exit", (code) => { clean(); process.exit(code ?? 1); });
 } else if (!name) {
   console.error("pi --bg <name> …: name the helper; its news comes to inbox/<name>");
   process.exit(1);

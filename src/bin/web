@@ -121,16 +121,17 @@ async function read(urls, max, js) {
   for (const p of pages) {
     if (p.error) { console.log(`## ${p.url}\nfailed: ${p.error}\n`); continue; }
     const file = keep(p);
-    const status = p.status && p.status >= 400 ? ` (HTTP ${p.status})` : "";
+    const status = p.status >= 400 ? ` (HTTP ${p.status})` : "";
     const body = p.text.length > max ? p.text.slice(0, max) + `\n… [${p.text.length - max} more chars in ${file}]` : p.text;
     console.log(`## ${p.title || p.url}${status}\n${p.url}${p.via ? " (rendered)" : ""}\n\n${body}\n`);
   }
 }
 
 // ---- search ---------------------------------------------------------------------------------
-// Free and keyless, plain HTTP: SearXNG when SEARXNG_URL names one (Monad starts its own when installed,
-// src/search.js), else DuckDuckGo's HTML results (its lite page if the first says nothing). A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no shell
-// holds a key, src/hush.js).
+// Free and keyless, plain HTTP: SearXNG when SEARXNG_URL names one (Monad starts its own when
+// installed, src/search.js), else DuckDuckGo's HTML results (its lite page if the first says
+// nothing). A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no
+// shell holds a key, src/hush.js).
 
 /** Monad's door for a keyed call, or the key itself when web runs on its own. */
 let monad;   // asked once a run

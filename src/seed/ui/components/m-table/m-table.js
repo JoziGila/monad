@@ -105,7 +105,6 @@ customElements.define("m-table", class extends HTMLElement {
     this.quietly(() => {
       const body = this.table.tBodies[0];
       this.body.sort((a, b) => (key(a) > key(b) ? k : key(a) < key(b) ? -k : 0)).forEach((r) => body.append(r));
-      this.enhance();
     });
   }
 });

@@ -156,7 +156,7 @@ customElements.define("m-chart", class extends HTMLElement {
   }
 
   draw(d, animate) {
-    if (!d?.series[0]?.values.length || !this.svg) return;   // no data, nothing to draw
+    if (!d?.series[0]?.values.length) return;   // no data, nothing to draw
     animate &&= !matchMedia("(prefers-reduced-motion: reduce)").matches;   // bars animate from script, which no CSS rule stops
     const W = this.clientWidth, H = this.clientHeight;
     if (!W || !H) return;
@@ -245,10 +245,10 @@ customElements.define("m-chart", class extends HTMLElement {
     }
   }
 
-  // A ranking: one bar per label on a shared scale from zero, longest first, values at the bar ends.
   get easing() { return getComputedStyle(this).getPropertyValue("--ease-out").trim() || "ease"; }   // theme.css's curve
   get target() { return this.hasAttribute("target") ? num(this.getAttribute("target")) : null; }
 
+  // A ranking: one bar per label on a shared scale from zero, longest first, values at the bar ends.
   bars(d, animate, W, H, f) {
     const svg = this.svg, hl = this.getAttribute("highlight"), note = this.getAttribute("note");
     const target = this.target;

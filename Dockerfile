@@ -43,10 +43,12 @@ RUN apt-get update \
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY patches ./patches
-# Voice stays off on the web until it is timed on the box: its models are left out.
+# Voice stays off on the web until it is timed on the box: its models are left out. So is the agent
+# SDK's musl build (this is glibc) and full Chromium: every launch is headless, so the shell is enough.
 RUN npm ci --no-audit --no-fund \
  && rm -rf node_modules/onnxruntime-node node_modules/onnxruntime-common node_modules/sherpa-onnx-* \
- && npx playwright install --with-deps chromium \
+      node_modules/@anthropic-ai/claude-agent-sdk-*-musl \
+ && npx playwright install --with-deps --only-shell chromium \
  && npm cache clean --force
 COPY --from=office /out/bin/ /usr/local/bin/
 COPY --from=office /out/licenses/ /usr/share/licenses/

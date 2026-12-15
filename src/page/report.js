@@ -1,5 +1,7 @@
 // Self-report: what doesn't fit, images that didn't load, and a picture of the screen when asked to look.
 
+import { oneLine } from "/page/html.js";
+
 const SPILL = 6;   // a few px into dock margin isn't a real cut
 
 function viewportOf(stage) {
@@ -16,7 +18,7 @@ function describe(el) {
   let s = el.localName;
   if (el.id) s += `#${el.id}`;
   else if (el.classList.length) s += "." + [...el.classList].filter((c) => !c.startsWith("data-")).slice(0, 2).join(".");
-  const text = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 32);
+  const text = oneLine(el.textContent, 32);
   return text ? `${s} "${text}${text.length === 32 ? "…" : ""}"` : s;
 }
 

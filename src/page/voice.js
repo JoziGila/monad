@@ -106,7 +106,11 @@ export function createVoice({ button, send, caption, hint }) {
       const lift = audio.createGain();
       lift.gain.value = 2.2; out.connect(lift);              // -16 LUFS, the level of a podcast; its peaks stay under full
       // Chrome takes only a call's sound out of the microphone; the others take out all the page plays
-      if (window.chrome) call = await loopback(audio, lift); else lift.connect(audio.destination);
+      if (window.chrome) {
+        const line = await loopback(audio, lift);
+        if (my !== run) return line.hangUp();               // ended while the call was set up: end() had none to hang up
+        call = line;
+      } else lift.connect(audio.destination);
       const module = URL.createObjectURL(new Blob([MIC], { type: "text/javascript" }));
       await audio.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
       if (my !== run) return;
@@ -239,11 +243,11 @@ function wave(canvas, surfaces, mode) {
   const listen = (node) => {
     const a = node.context.createAnalyser(), bins = new Uint8Array(1024), hz = node.context.sampleRate / 2048, buf = new Uint8Array(512);
     a.fftSize = 2048; a.smoothingTimeConstant = 0.5; node.connect(a);
+    const at = (x) => Math.round((140 * (4200 / 140) ** (x / (HALF + 1))) / hz);   // the bin where bar x starts
     return {
       level() { a.getByteTimeDomainData(buf); return Math.min(1, 4 * Math.sqrt(buf.reduce((sum, v) => sum + ((v - 128) / 128) ** 2, 0) / buf.length)); },
       // low notes in the middle, 4 kHz at the ends, spaced as the ear hears them
       bars() { a.getByteFrequencyData(bins); return heights.map((_, i) => {
-        const at = (x) => Math.round((140 * (4200 / 140) ** (x / (HALF + 1))) / hz);
         let sum = 0, n = 0;
         for (let k = at(i); k <= Math.max(at(i), at(i + 1) - 1) && k < 1024; k++, n++) sum += bins[k];
         return n ? sum / n / 255 : 0;

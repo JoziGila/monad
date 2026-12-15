@@ -1,8 +1,7 @@
 // Ears and mouth in a process of their own, alive while a conversation is: a crash in native code
 // can't take Monad down, their memory goes with them, and listening never waits for the host.
 //
-// Parent → child: { hear, speaking } microphone · { reply, part, say } speak · { reply, think } the
-//                 kept "Hmm." as that reply's first part · { drop } that reply
+// Parent → child: { hear, speaking } microphone · { reply, part, say } speak · { drop } that reply
 // Child → parent: { ready } · { ear } see ears.js · { reply, part, pcm } · { reply, part, ms } a part is made
 //                 · { failed }
 // Only the host that forked it can speak to it; nothing here touches the network or the disk
@@ -29,7 +28,6 @@ export function openSound({ names = [], on }) {
   return {
     hear: (pcm, speaking) => tell({ hear: pcm, speaking }),
     say: (reply, part, text) => tell({ reply, part, say: text }),
-    think: (reply) => tell({ reply, think: true }),
     drop: (reply) => tell({ drop: reply }),
     close() { closed = true; child.kill(); },
   };
@@ -48,12 +46,6 @@ if (process.argv[2] === "--sound") {
     process.on("message", (m) => {
       if (m.hear) ears.hear(m.hear, m.speaking).catch(fail);
       else if (m.drop) { dropped = Math.max(dropped, m.drop); if (speaking?.reply <= dropped) speaking.stop.abort(); }
-      else if (m.think) line = line.then(() => {
-        if (m.reply <= dropped) return;
-        before = null;
-        for (const pcm of mouth.think) tell({ reply: m.reply, part: 0, pcm: wire(pcm) });
-        tell({ reply: m.reply, part: 0, ms: mouth.think.length * 80 });
-      }).catch(fail);
       else if (m.say) line = line.then(async () => {
         if (m.reply <= dropped) return;
         speaking = { reply: m.reply, stop: new AbortController() };

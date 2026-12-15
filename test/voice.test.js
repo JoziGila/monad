@@ -38,7 +38,6 @@ function talk(answer, { clock = Date.now } = {}) {
       if (voiced) on({ reply, part, pcm: new Int16Array(24_000).fill(part + 1) });
       on({ reply, part, ms: voiced ? 1000 : 0 });
     },
-    think: (reply) => { t.spoken.push("Hmm."); on({ reply, part: 0, pcm: new Int16Array(9600) }); on({ reply, part: 0, ms: 400 }); },
     drop: (id) => t.dropped.push(id), close() { t.soundClosed = true; } }; };
   t.talk = converse({ mind, openSound, clock, log: (e) => t.log.push(e), ended: (why) => { t.ended = why; },
     send: (m) => { t.sent.push(m); if (m.drop) setTimeout(() => t.talk.played(m.drop, t.heard ?? 500)); } });
@@ -77,18 +76,14 @@ test("their words are answered aloud, and the log keeps what was heard", async (
   t.talk.close();
 });
 
-test('a slow answer is filled with "Hmm." and goes on from it as one reply; a quick one never is', async () => {
-  const t = talk(async function* (words) { if (/slow/.test(words)) await pause(1500); yield "Tirana."; });
+test("a slow answer is never filled with a filler: its first sound is its words", async () => {
+  const t = talk(async function* () { await pause(1500); yield "Tirana."; });
   t.say("A slow one");
   await until("the answer", () => t.spoken.includes("Tirana."), 3000);
-  assert.deepEqual(t.spoken, ["Hmm.", "Tirana."]);
-  assert.equal(t.sent.filter((m) => m.end).length, 1, "one reply, the Hmm and the words");
-  assert.ok(t.log.find((e) => e.type === "spoke").clause >= 1500, "timed at its words, not the Hmm");
-  t.over();
-  t.say("A quick one");
-  await until("the second answer", () => t.spoken.length === 3);
-  await pause(1300);
-  assert.deepEqual(t.spoken.slice(2), ["Tirana."]);
+  assert.deepEqual(t.spoken, ["Tirana."]);
+  assert.equal(t.sent.filter((m) => m.end).length, 1);
+  assert.ok(t.log.find((e) => e.type === "spoke").clause >= 1500, "timed at its words");
+  assert.ok(!t.log.some((e) => e.type === "thinking"));
   t.talk.close();
 });
 

@@ -59,8 +59,7 @@ for (const [i, pcm] of spoken.entries()) {
   const start = log.length;
   while (!ended && !(theirEnd && now() - theirEnd > 30_000)) await new Promise((r) => setTimeout(r, 50));
   const words = log.slice(start).find((e) => e.type === "spoken" && e.who === "them")?.text;
-  const hmm = log.slice(start).some((e) => e.type === "thinking");
-  console.log(`Q${i + 1} heard "${words}" → ${firstSound ? `first sound ${firstSound - theirEnd} ms after they stopped` : "no sound in 30 s"}${hmm ? ' (a "Hmm." first)' : ""}: ${said.join(" ")}`);
+  console.log(`Q${i + 1} heard "${words}" → ${firstSound ? `first sound ${firstSound - theirEnd} ms after they stopped` : "no sound in 30 s"}: ${said.join(" ")}`);
   if (!ended) continue;
   while (agent.session.isStreaming) await new Promise((r) => setTimeout(r, 100));   // its turn is over, and all of it heard
   await new Promise((r) => setTimeout(r, 2500));

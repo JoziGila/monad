@@ -10,9 +10,6 @@
 // at a comma: Monad sounded slow and halting. Silence is left out at the start, kept to 240 ms inside
 // a sentence and 160 ms after it. Every piece is still made, so the sounder's memory flows on.
 //
-// THINK is made once at the start, a clean take kept and replayed as is: said while Monad finds its
-// words, it must come at once and the same each time (about one take in five rambles on for seconds).
-//
 // onnxruntime runs one model at a time per thread. So the thinking (what the next 80 ms should be)
 // and the sounding (turning that into a wave) each have a thread, and work at once.
 
@@ -22,7 +19,6 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { fileURLToPath } from "node:url";
 import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
-import { THINK } from "./voice.js";
 
 const RATE = 24_000;
 const STEPS = 2, HEAT = 0.3, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
@@ -30,7 +26,6 @@ const SOONEST = 6, RING = 3;                     // pieces before an end is beli
 const OPENING = "Good, I have that ready for you now.";
 const CONTEXT = 150;                             // pieces of the sentence before (12 s) a sentence may go on from
 const HUSH = 0.01, GAP = 3, END = 2;            // below this loudness a piece is silence; pieces of silence kept inside a sentence, and after it
-const TAKES = 5, SHORT = 10;                     // takes of THINK at most, and the pieces (0.8 s) a clean one fits in
 
 const floats = (data, shape) => new ort.Tensor("float32", data, shape);
 const NO_SOUND = floats(new Float32Array(0), [1, 0, 32]), NO_TEXT = floats(new Float32Array(0), [1, 0, 1024]);
@@ -145,13 +140,7 @@ export async function createMouth(dir) {
     yield* quiet.slice(0, END);
   }
 
-  let think = [];
-  for (let i = 0; i < TAKES && !(think.length && think.length <= SHORT); i++) {
-    const take = [];
-    for await (const pcm of say(THINK)) if (take.push(pcm) > SHORT && think.length) break;   // a ramble: no need to hear it out
-    if (!think.length || take.length < think.length) think = take;
-  }
-  return { say, think };
+  return { say };
 }
 
 /** The sounding, on a thread of its own: pieces in order, `fresh` on the first of a sentence. */

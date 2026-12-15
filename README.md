@@ -175,8 +175,7 @@ A server that signs in with OAuth needs one login:
 
 **Voice** is Monad, aloud: press the mic. The same mind that keeps the screen
 hears you and speaks its answer as it writes it, with ears and a mouth that run
-on this computer. A short answer comes first and the screen after; if it needs
-a moment, it says "Hmm." rather than leave a silence. Any sound under it pauses
+on this computer. A short answer comes first and the screen after. Any sound under it pauses
 it at once: a nod or a cough and it plays on, a question of your own takes the
 floor. While a helper works it tells you, in a quiet stretch, how it is going.
 `Alt M` mutes, `Alt C` shows captions.

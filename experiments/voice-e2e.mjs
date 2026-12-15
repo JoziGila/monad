@@ -35,7 +35,7 @@ const agent = await createAgent({ world, screen, src: R.slice(0, -1), model: "cl
 const log = [], t0 = performance.now(), now = () => Math.round(performance.now() - t0);
 let live = false, firstSound = null, ended = null, said = [];
 talk = converse({
-  mind: { hear: (w) => agent.hear(w), helpers: () => [] }, openSound, names: () => ["Monad"], ended: () => {},
+  mind: { hear: (w) => agent.hear(w), helpers: () => [] }, openSound, names: () => ["Monad"], ended: (why) => { console.error(why); process.exit(1); },   // with no voice, every line would wait 30 s
   log: (e) => log.push({ t: now(), ...e }),
   send: (m) => {
     if (Buffer.isBuffer(m)) { firstSound ??= now(); return; }

@@ -14,11 +14,9 @@ import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";
 import { openWorld } from "../src/world.js";
 import { createScreen } from "../src/screen.js";
-import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput, pause, until } from "./faux.js";
 
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const NOT_WITHIN = RESUME + 300;   // a quiet resume lands by RESUME plus one 200 ms tick: a window past that catches one
-const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
 
 /** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time; yielding nothing is silence. */
 function talk(answer, { clock = Date.now } = {}) {
@@ -47,13 +45,16 @@ function talk(answer, { clock = Date.now } = {}) {
 }
 
 test("words that overtook an unanswered turn never leave a false \"they went quiet\" behind", async () => {
-  const t = talk(async function* (words) { if (/^One/.test(words)) { await pause(300); return; } yield "Sure."; });
+  let now = Date.now();
+  const t = talk(async function* (words) { if (/^One/.test(words)) { await pause(300); return; } yield "Sure."; }, { clock: () => now });
   t.say("One");
   await pause(50);
   t.say("Two");
   await until("the answer", () => t.spoken.includes("Sure."));
   t.over();
-  await pause(5000);
+  await pause(400);   // the first turn's silence comes in
+  now += 5000;        // past UNFINISHED: a false "went quiet" would be told by the next tick
+  await pause(450);
   assert.ok(!t.told.some((w) => /went quiet/.test(w)), "the first turn's silence was overtaken, not unfinished");
   t.talk.close();
 });

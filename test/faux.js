@@ -7,6 +7,13 @@ import { join } from "node:path";
 
 export { fauxAssistantMessage, fauxToolCall, fauxText };
 
+export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Wait for `fn` (sync or async) to give something, and return it; fail naming `what` after `ms`. */
+export async function until(what, fn, ms = 5000) {
+  for (const t = Date.now(); Date.now() - t < ms; await pause(20)) { const v = await fn(); if (v) return v; }
+  throw new Error(`never: ${what}`);
+}
+
 export async function fauxRuntime({ tokensPerSecond = 4000 } = {}) {
   const faux = fauxProvider({ tokensPerSecond });
   const dir = mkdtempSync(join(tmpdir(), "monad-auth-"));

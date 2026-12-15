@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMonad } from "../src/monad.js";
-import { fauxRuntime } from "./faux.js";
+import { fauxRuntime, until } from "./faux.js";
 
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 
@@ -23,7 +23,6 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
       server.onMessage((m) => ws.send(m));
     });
     const tell = (m) => host.send(JSON.stringify({ type: "voice", ...m }));
-    const until = async (what, fn) => { for (let i = 0; i < 400; i++, await new Promise((r) => setTimeout(r, 20))) { const v = await fn(); if (v) return v; } assert.fail(`never: ${what}`); };
     const speech = (reply, seconds) => { const b = Buffer.alloc(4 + seconds * 48_000); b.writeUInt32LE(reply); for (let i = 0; i < seconds * 24_000; i++) b.writeInt16LE(Math.sin(i / 10) * 9000, 4 + i * 2); host.send(b); };
     const mic = () => page.getAttribute("#mic", "data-state");
     await page.goto(app.url);
@@ -47,10 +46,12 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     assert.equal(await line(), "Muted");
     await page.evaluate(() => document.querySelector("#mute").click());
     assert.equal(await line(), "Muted", "a script can't unmute it");
-    const loudest = async () => { heard = 0; await new Promise((r) => setTimeout(r, 1300)); return heard; };
-    await loudest(); assert.equal(await loudest(), 0, "muted, only silence leaves the page");
+    const loudest = async (ms) => { heard = 0; await new Promise((r) => setTimeout(r, ms)); return heard; };
+    await loudest(300);   // what was on its way before the mute
+    assert.equal(await loudest(1300), 0, "muted, only silence leaves the page");
     await page.keyboard.press("Alt+KeyM");
-    assert.ok((await loudest()) > 500, "and unmuted, sound again");
+    heard = 0;
+    await until("sound again, unmuted", () => heard > 500);
 
     speech(1, 0.4); tell({ end: 1 });
     const whole = await until("the account of reply 1", () => got.find((m) => m.reply === 1));

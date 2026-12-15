@@ -14,7 +14,7 @@ import { startMonad } from "../src/monad.js";
 import { heading, helpersIn, scriptLimit } from "../src/agent.js";
 import { noteSteps, stepsFile } from "../src/steps.js";
 import { standIns } from "../src/hush.js";
-import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput, until } from "./faux.js";
 
 const here = new URL("..", import.meta.url).pathname;
 const seed = join(here, "src", "seed");
@@ -63,9 +63,8 @@ return { note: r.content[0].text, meterInside: JSON.stringify(r).includes("[mete
   const mcp = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
   try {
     mcp.agent.say("look it up");
-    await new Promise((r) => setTimeout(r, 300));
+    const result = await until("the script's result", () => mcp.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "codemode"));
     await mcp.agent.session.waitForIdle();
-    const result = mcp.agent.session.messages.find((m) => m.role === "toolResult" && m.toolName === "codemode");
     const text = result.content.map((c) => c.text).join("");
     assert.match(text, /tides: 42 \(authorised\)/);
     assert.match(text, /"meterInside":false/);
@@ -108,8 +107,7 @@ test("a wake-up that came due while Monad was down wakes the agent on start, kno
   f.faux.setResponses(Array.from({ length: 4 }, () => (ctx) => { woke ||= lastInput(ctx); return fauxAssistantMessage([]); }));
   const app = await startMonad({ dir, port: 0, model: f.model, modelRuntime: f.runtime });
   try {
-    await new Promise((r) => setTimeout(r, 300));
-    await app.agent.session.waitForIdle();
+    await until("the wake", () => woke);
     assert.match(woke, /wake: .*see if the tea is ready/);
   } finally { await app.close(); }
 });
@@ -122,7 +120,7 @@ const chromium = await import("playwright").then((m) => m.chromium, () => null);
 const script = [];
 const closing = [];   // what the model writes after a tool result, when not just stopping
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
-const until = async (fn, ms = 5000) => { for (const t = Date.now(); !fn(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() - t > ms) throw new Error("timed out"); };
+const desktop = async () => { await page.setViewportSize({ width: 1280, height: 800 }); await until("the desktop window", () => app.screen.viewport.window[0] === 1280); };
 const NOT_WOKEN = 1100;   // the server looks again 800 ms after a resize (monad.js): a wake would come within this
 const settle = async () => { for (const ms of [50, 150]) { await new Promise((r) => setTimeout(r, ms)); await app.agent.session.waitForIdle(); } };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
@@ -306,7 +304,7 @@ e2e("a file dropped in inbox/ wakes the agent with what it says, and is gone", a
   let heard = "";
   script.push((ctx) => { heard = lastInput(ctx); return fauxAssistantMessage("Noted."); });
   writeFileSync(app.world.path("inbox", "flights"), "flights are done: files/flights.md");
-  await new Promise((r) => setTimeout(r, 400));
+  await until("the inbox news", () => heard);
   await settle();
   assert.match(heard, /inbox\/flights: flights are done: files\/flights\.md/);
   assert.equal(existsSync(app.world.path("inbox", "flights")), false);
@@ -354,7 +352,7 @@ e2e("a helper in the background that fails says so in the inbox, never ready", a
   const bin = new URL("../src/bin/pi", import.meta.url).pathname;
   const out = await new Promise((done) => execFile(bin, ["--bg", "nowhere", "-p", "--model", "nope/nope", "hi"], { cwd: app.world.dir, encoding: "utf8" }, (e, o) => done(o)));
   assert.match(out, /nowhere is on it/);
-  await until(() => /nowhere/.test(heard), 20000);
+  await until("the shell's answer", () => /nowhere/.test(heard), 20000);
   assert.match(heard, /inbox\/nowhere: nowhere failed/);
   for (const f of ["pid", "out", "err", "steps"]) assert.equal(existsSync(app.world.path(".state", "helpers", `nowhere.${f}`)), false, `no .${f} left once its news is in`);
   await settle();
@@ -549,18 +547,17 @@ e2e("a resize reflows by itself; only a screen that no longer fits wakes the age
   await settle();
   const calls = faux.state.callCount;
   await page.setViewportSize({ width: 1100, height: 700 });
-  await until(() => app.screen.viewport.window[0] === 1100);
+  await until("the 1100 window", () => app.screen.viewport.window[0] === 1100);
   await page.waitForTimeout(NOT_WOKEN);
   assert.equal(faux.state.callCount, calls);
 
   await page.setViewportSize({ width: 400, height: 800 });
   const columns = await page.evaluate(() => getComputedStyle(document.querySelector("#m")).gridTemplateColumns.split(" ").length);
   assert.equal(columns, 1);
-  await until(() => app.screen.viewport.window[0] === 400);
+  await until("the 400 window", () => app.screen.viewport.window[0] === 400);
   await page.waitForTimeout(NOT_WOKEN);
   assert.equal(faux.state.callCount, calls, "it reflowed to one column and still fits: nobody woken");
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForTimeout(1000);
+  await desktop();
 
   let note = "";
   script.push(() => fauxAssistantMessage([present({ file: "home.html", html: WIDE })]));
@@ -568,11 +565,10 @@ e2e("a resize reflows by itself; only a screen that no longer fits wakes the age
   await settle();
   script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1 id="t">Narrow</h1></main>` })]); });
   await page.setViewportSize({ width: 400, height: 800 });
-  await page.waitForTimeout(1000);
+  await until("the refit note", () => note);
   await settle();
   assert.match(note, /from desktop to phone.*no longer fits/);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForTimeout(1000);
+  await desktop();
 });
 
 e2e("a view's script reruns when its text changes, and what it set survives later presents", async () => {
@@ -638,14 +634,11 @@ e2e("a resize during a turn is heard once the turn ends", async () => {
   script.push(() => fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2" })]));
   for (let i = 0; i < 3; i++) script.push((ctx) => { heard.push(lastInput(ctx)); return fauxAssistantMessage(/no longer fits/.test(lastInput(ctx)) ? [present({ file: "home.html", html: `<main id="m"><h1>Narrow</h1></main>` })] : "ok"); });
   await said("take a while");
-  await page.waitForTimeout(500);
+  await until("the long turn", () => app.agent.session.isStreaming);
   await page.setViewportSize({ width: 400, height: 800 });
+  await until("the refit, once the turn ended", () => heard.some((t) => /no longer fits/.test(t)), 8000);
   await settle();
-  await page.waitForTimeout(1500);
-  await settle();
-  assert.ok(heard.some((t) => /no longer fits/.test(t)), heard.join("\n---\n"));
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForTimeout(1000);
+  await desktop();
   await settle();
   script.length = 0;
 });
@@ -658,7 +651,7 @@ e2e("a second page opened at another kind of size wakes the agent", async () => 
   script.push((ctx) => { note = lastInput(ctx); return fauxAssistantMessage([present({ file: "home.html", html: `<main id="m"><h1>Narrow</h1></main>` })]); });
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
   await phone.goto(page.url());
-  await phone.waitForTimeout(1200);
+  await until("the refit note", () => note);
   await settle();
   assert.match(note, /no longer fits/);
   await phone.close();
@@ -701,8 +694,7 @@ test("--extension is a path from where they typed it, not from inside the world"
   writeFileSync(join(at, "mine.js"), `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(join(at, "loaded"))}, "yes");`);
   const child = spawn(process.execPath, [join(here, "src", "monad.js"), "--no-open", "--port", "0", "--dir", join(at, "world"), "--extension", "mine.js"], { cwd: at, env: { ...process.env, MONAD_PORT: "", MONAD_MODEL: "", MONAD_KEYS: join(at, "keys"), PI_CODING_AGENT_DIR: join(at, "keys", "pi") }, stdio: "ignore" });
   try {
-    for (let i = 0; i < 200 && !existsSync(join(at, "loaded")); i++) await new Promise((r) => setTimeout(r, 50));
-    assert.ok(existsSync(join(at, "loaded")));
+    await until("the extension loaded", () => existsSync(join(at, "loaded")), 10_000);
   } finally { child.kill(); }
 });
 

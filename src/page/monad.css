@@ -338,4 +338,5 @@ body[data-muted] #aura { opacity: 0.3; }
   #caption[data-kind="step"], #aura .rim { animation: none; }
   #mute .slash { transition: none; }
   #composer[data-working]::before { animation: none; background-size: 100% 100%; opacity: 0.25; }
+  :is(#stage, #ghost, #proof)::before, :is(#stage, #ghost, #proof)::after { transition: none; }
 }

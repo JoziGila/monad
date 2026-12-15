@@ -104,7 +104,6 @@ customElements.define("m-chart", class extends HTMLElement {
         :host(:hover) .hover.on { opacity: 1; }
         @keyframes draw { to { stroke-dashoffset: 0; } }
         @keyframes fade { to { opacity: 1; } }
-        @media (prefers-reduced-motion: reduce) { .draw, .fade { animation: none; stroke-dashoffset: 0; opacity: 1; } }
       </style><button class="switch" part="switch" type="button" hidden>Table</button><svg></svg><slot></slot>`;
       this.svg = this.shadowRoot.querySelector("svg");
       this.switch = this.shadowRoot.querySelector(".switch");
@@ -158,6 +157,7 @@ customElements.define("m-chart", class extends HTMLElement {
 
   draw(d, animate) {
     if (!d || !this.svg) return;
+    animate &&= !matchMedia("(prefers-reduced-motion: reduce)").matches;   // bars animate from script, which no CSS rule stops
     const W = this.clientWidth, H = this.clientHeight;
     if (!W || !H) return;
     const type = this.getAttribute("type") || "line", f = this.getAttribute("format") || "";

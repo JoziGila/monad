@@ -17,6 +17,7 @@ customElements.define("m-timer", class extends HTMLElement {
           .l { font-size: 0.875rem; color: var(--muted-foreground); }
           :host([data-done]) .t { color: var(--primary); animation: pulse 1.6s ease-in-out infinite; }
           @keyframes pulse { 50% { opacity: .45; } }
+          @media (prefers-reduced-motion: reduce) { :host([data-done]) .t { animation: none; } }
         </style>
         <svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="47"/><circle class="arc" cx="50" cy="50" r="47" pathLength="100" stroke-dasharray="100"/></svg>
         <div class="c"><div class="t"></div><div class="l"></div></div>`;

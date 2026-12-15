@@ -13,7 +13,7 @@ customElements.define("m-clock", class extends HTMLElement {
           .d { color: var(--muted-foreground); font-size: 1.25rem; letter-spacing: -0.01em; }
           :host([size="sm"]) .d { font-size: 0.875rem; }
         </style>
-        <div class="t"></div><div class="d"></div>`;
+        <div aria-live="off" style="display: contents"><div class="t"></div><div class="d"></div></div>`;   // a tick is no news to a screen reader
     }
     this.tick();
     this.timer = setInterval(() => this.tick(), 1000);
@@ -25,7 +25,8 @@ customElements.define("m-clock", class extends HTMLElement {
     const parts = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: zone, hourCycle: "h23" }).formatToParts(now);
     const get = (t) => parts.find((p) => p.type === t)?.value;
     const sec = this.hasAttribute("seconds") ? `<span class="s">${get("second")}</span>` : "";
-    this.shadowRoot.querySelector(".t").innerHTML = `${get("hour")}:${get("minute")}${sec}`;
+    const t = this.shadowRoot.querySelector(".t"), time = `${get("hour")}:${get("minute")}${sec}`;
+    if (t.innerHTML !== time) t.innerHTML = time;
     const date = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: zone }).format(now);
     const label = this.getAttribute("label");
     this.shadowRoot.querySelector(".d").textContent = label ? `${label} · ${date}` : date;

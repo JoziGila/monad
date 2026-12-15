@@ -54,8 +54,8 @@ function hushed(command) {
 }
 
 /** This process's environment without the keys, for a program Monad starts that needs none. */
-export function keyless(env = process.env) {
-  const out = { ...env };
+export function keyless() {
+  const env = process.env, out = { ...env };
   for (const n of (env.MONAD_HUSH || "").split(/\s+/)) if (n) delete out[n];   // every name, odd or not: fails closed
   for (const n of ["MONAD_TOKEN", "MONAD_BROWSER"]) delete out[n];
   return out;

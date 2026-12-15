@@ -84,7 +84,7 @@ function prepaint(html) {
 
 let live = "";
 function render(html, { v, look = false } = {}) {
-  if (v >= 0) live = html;
+  if (v >= 0) { live = html; held = null; }
   const before = measure();
   const added = morph(html);
   enter(added);
@@ -94,7 +94,6 @@ function render(html, { v, look = false } = {}) {
   delete stage.dataset.building;
   if (zoom.current && !zoom.current.src.isConnected) zoom.close(true);
   if (v !== -1 && past) scrubbed({ live: true });
-  if (v >= 0) held = null;
   if (v === undefined) { runScripts(); return; }
   version = v;
   unbusy();

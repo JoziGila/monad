@@ -8,7 +8,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const WORLD_IGNORE = ".state/\n";
-// Never history: installed packages and caches. Thousands of small files make every save crawl on a
+// Never history: installed packages, caches and the inbox. Thousands of small files make every save crawl on a
 // network disk. Kept in .git/info/exclude so the world's own .gitignore stays its own.
 const NEVER = ["node_modules/", ".cache/", "__pycache__/", ".venv/", "inbox/"];
 const READ_MS = 20_000, SAVE_MS = 120_000;

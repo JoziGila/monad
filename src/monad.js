@@ -24,14 +24,13 @@ import { converse, journal, plain, stepNote } from "./voice.js";
 import { loadKeys } from "./hush.js";
 
 const src = import.meta.dirname;
-const args = process.argv.slice(2);
 const isMain = process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename;
 
 if (isMain) await main();
 
 async function main() {
   const { values } = parseArgs({
-    args,
+    args: process.argv.slice(2),
     options: {
       dir: { type: "string", default: process.env.MONAD_WORLD || join(src, "..", "world") },
       host: { type: "string", default: process.env.MONAD_HOST || "127.0.0.1" }, port: { type: "string", default: process.env.MONAD_PORT || "4747" },
@@ -68,10 +67,10 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
 
   let state = "idle", wake = null, missed = false, idle = [];
   const setState = (next, nextWake = null) => {
-    const at = nextWake?.at ?? null;
+    const at = (next === "idle" && nextWake?.at) || null;
     if (next === state && at === (wake?.at ?? null)) return;
     state = next;
-    wake = next === "idle" && at ? { at } : null;
+    wake = at && { at };
     screen.broadcast({ type: "state", state, wake });
     if (state !== "idle") return;
     if (missed) { missed = false; recheck(); }
@@ -83,12 +82,12 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     if (level === "error") console.error(`  ! ${text}`);
   };
 
-  let agent, connect, waiting = null;
+  let waiting = null;
   const needsAuth = () => { setState("idle", agent.wake); connect.open(); };
   const bridge = !modelRuntime && bridgePath();
   // fine-grained tool streaming lets Claude Code stream present's HTML while it is being written
   if (bridge) process.env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING ??= "1";
-  agent = await createAgent({
+  const agent = await createAgent({
     world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     // its words: spoken while they talk (the voice captions them as heard), else a caption above the box
@@ -96,7 +95,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     onStep: ({ tool, args }) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text }); },
     listening: () => !!voice, onNews: (text) => !!voice?.talk.news(text),
   });
-  connect = createConnect({
+  const connect = createConnect({
     runtime: agent.models,
     agent,
     show: (html) => screen.setOverlay(html),
@@ -162,7 +161,10 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   async function openVoice(page) {
     const mine = opening = { page };
     const send = (m) => page.send(Buffer.isBuffer(m) ? m : JSON.stringify(m));
-    if (!(await connected())) return opening === mine && (opening = null, send({ type: "voice", state: "off", reason: "Connect a model first." }));
+    if (!(await connected())) {
+      if (opening === mine) { opening = null; send({ type: "voice", state: "off", reason: "Connect a model first." }); }
+      return;
+    }
     try {
       const { openSound } = await import("./sound.js");
       if (opening !== mine) return;

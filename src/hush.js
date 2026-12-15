@@ -62,7 +62,7 @@ export function keyless() {
 }
 
 /** For a helper: a stand-in for each key Monad holds, never the key. */
-export function standIns(env = process.env) {
+export function standIns(env) {
   return Object.fromEntries(Object.keys(keyHosts()).filter((n) => env[n] && !env[n].startsWith(STANDIN)).map((n) => [n, STANDIN + n]));
 }
 

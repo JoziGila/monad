@@ -19,6 +19,7 @@ export function conversations(entries) {
 export function score(entries) {
   const of = (type) => entries.filter((e) => e.type === type);
   const resumed = of("resumed"), paused = of("paused"), spoke = of("spoke");
+  const resumedBy = (by) => spread(resumed.filter((e) => e.by === by).map((e) => e.after));
   const stage = (key) => spread(spoke.map((e) => e[key]).filter((x) => x !== undefined));
   return {
     from: entries[0]?.at, to: entries.at(-1)?.at,
@@ -27,8 +28,7 @@ export function score(entries) {
     begun: stage("begun"), say: stage("first"), sentence: stage("clause"),
     stop: spread(paused.map((e) => e.after)),                    // their sound → its voice stops
     pauses: paused.length,
-    silence: spread(resumed.filter((e) => e.by === "silence").map((e) => e.after)),
-    voice: spread(resumed.filter((e) => e.by === "voice").map((e) => e.after)),
+    silence: resumedBy("silence"), voice: resumedBy("voice"),
     replaced: of("replaced").length,
   };
 }

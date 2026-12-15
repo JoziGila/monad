@@ -95,7 +95,7 @@ export async function createMouth(dir) {
   const me = clip(join(dir, "voice.wav"));
   const voice = await told(blank(talk.inputMetadata), (await listen.run({ audio: floats(me, [1, 1, me.length]) })).latents);
 
-  /** `text`, going on from `opening`: words already said and their pieces. Without one, the pieces are kept in `made`. */
+  /** `text`, going on from `opening` (words already said and their pieces); its own pieces are added to `made`. */
   async function* speak(text, { signal, opening, made = [] }) {
     const short = pieces(text, vocab, score).length < 6, ids = pieces(opening ? `${opening.text} ${text}` : text, vocab, score);
     const { embeddings } = await words.run({ token_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) });

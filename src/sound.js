@@ -29,7 +29,7 @@ export function openSound({ names = [], on }) {
   return {
     hear: (pcm, speaking) => tell({ hear: pcm, speaking }),
     say: (reply, part, text) => tell({ reply, part, say: text }),
-    think: (reply) => tell({ reply, part: 0, think: true }),
+    think: (reply) => tell({ reply, think: true }),
     drop: (reply) => tell({ drop: reply }),
     close() { closed = true; child.kill(); },
   };

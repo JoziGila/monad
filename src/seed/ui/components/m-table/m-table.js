@@ -14,7 +14,6 @@ m-table th[data-sort] { cursor: pointer; user-select: none; }
 m-table th[data-sort]:hover { color: var(--foreground); }
 m-table th[aria-sort]::after { content: " ↓"; color: var(--highlight, var(--primary)); }
 m-table th[aria-sort="ascending"]::after { content: " ↑"; }
-m-table tr[hidden] { display: none; }
 `;
 if (!document.getElementById("m-table-css")) document.head.append(Object.assign(document.createElement("style"), { id: "m-table-css", textContent: css }));
 

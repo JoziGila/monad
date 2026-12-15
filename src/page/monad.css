@@ -63,7 +63,6 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
   cursor: zoom-out;
   animation: zoom-in 320ms var(--ease-out);
 }
-#zoom[hidden] { display: none; }
 #zoom[data-closing] { animation: zoom-out 260ms var(--ease-out) forwards; }
 #zoom > .zoomed {
   position: relative; cursor: auto; width: min(60rem, 100%); max-height: 100%; overflow: auto; scrollbar-width: thin;
@@ -103,7 +102,9 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 /* a screen that doesn't fit stays in view, softly faded where it is cut, until Monad fits it in place */
 #stage[data-cut] { mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent); }
 /* the work line: Monad's own words lead, on up to two lines (the dock keeps room for two, so they never cover the screen); a step it is on is quieter */
-#caption[data-kind="monad"] { color: var(--foreground); white-space: normal; text-wrap: pretty; max-width: min(680px, 92vw); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* words, theirs or Monad's, wrap to two lines at most */
+#caption:is([data-kind="monad"], [data-kind="heard"], [data-kind="said"]) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#caption[data-kind="monad"] { color: var(--foreground); text-wrap: pretty; max-width: min(680px, 92vw); }
 #caption[data-kind="step"] { animation: step-in 1.6s var(--ease-out) infinite alternate; }
 @keyframes step-in { from { opacity: 0.55; } to { opacity: 1; } }
 
@@ -145,7 +146,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #mute[aria-pressed="true"] .slash { stroke-dashoffset: 0; }
 /* captions are read while listening: larger, whole, on up to two lines, in room of their own */
 body[data-captions] { --dock: 140px; }
-#caption[data-kind="heard"], #caption[data-kind="said"] { white-space: normal; text-wrap: balance; font-size: 15px; max-width: min(620px, 90vw); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#caption[data-kind="heard"], #caption[data-kind="said"] { text-wrap: balance; font-size: 15px; max-width: min(620px, 90vw); }
 #caption[data-kind="said"] { color: var(--foreground); }
 @media (max-width: 480px) { #composer[data-voice] { gap: 10px; padding-left: 14px; } #composer[data-voice] #wave { width: 56px; } }
 
@@ -276,7 +277,6 @@ body[data-muted] #aura { opacity: 0.3; }
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
   opacity: 0; transition: opacity 240ms var(--ease-out);
 }
-#sessions[hidden] { display: none; }
 #sessions[data-open] { opacity: 1; }
 #sessions > nav {
   position: absolute; top: 12px; left: 12px; bottom: 12px; width: min(312px, calc(100vw - 24px)); box-sizing: border-box; outline: none;

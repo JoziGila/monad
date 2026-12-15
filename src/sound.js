@@ -46,7 +46,7 @@ if (process.argv[2] === "--sound") {
     const fail = (e) => { tell({ failed: e.message }); process.exit(1); };
     const wire = (pcm) => Int16Array.from(pcm, (v) => Math.max(-1, Math.min(1, v)) * 32767);
     process.on("message", (m) => {
-      if (m.hear) ears.hear(new Float32Array(m.hear.buffer, m.hear.byteOffset, m.hear.length), m.speaking).catch(fail);
+      if (m.hear) ears.hear(m.hear, m.speaking).catch(fail);
       else if (m.drop) { dropped = Math.max(dropped, m.drop); if (speaking?.reply <= dropped) speaking.stop.abort(); }
       else if (m.think) line = line.then(() => {
         if (m.reply <= dropped) return;

@@ -24,7 +24,7 @@ export function score(entries) {
   return {
     from: entries[0]?.at, to: entries.at(-1)?.at,
     first: stage("total"),                                       // their pause → its first sound
-    // the wait, in stages from when Monad was asked: the model's first word, the first word of say, a whole sentence
+    // the wait, in stages from when Monad was asked: the model's first word, the first word it wrote, a whole sentence
     begun: stage("begun"), say: stage("first"), sentence: stage("clause"),
     stop: spread(paused.map((e) => e.after)),                    // their sound → its voice stops
     pauses: paused.length,

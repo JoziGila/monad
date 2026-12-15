@@ -1,7 +1,7 @@
 // The mouth: text to speech on this machine, passed on 80 ms at a time while it is being made.
 //
 // Pocket TTS (Kyutai, CC-BY-4.0) on onnxruntime. It imitates one short clip, Monad's voice: VCTK
-// speaker 286 (CC-BY-4.0). Text is spoken, never run. Files: ~/.monad/voice/mouth.
+// speaker 286 (CC-BY-4.0). Text is spoken, never run. Files: <models()>/mouth (sound.js).
 //
 // Every sentence is spoken as the one after OPENING, which nobody hears. Started from the clip alone,
 // each came out at another pitch, and short ones garbled their first word.

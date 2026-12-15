@@ -1,7 +1,7 @@
 # Voice on one mind — design
 
 Status: built on branch `voice-one-mind`, on top of Jozi's "One mind with many hands" PR (#25,
-branch `claude/project-thread-851fwj`). Decisions 1–3 and 6 are in; 4, 5 and 7 are open.
+branch `claude/project-thread-851fwj`). Decisions 1–3, 6 and 7 are in; 4 and 5 are open.
 
 ## Why
 
@@ -86,7 +86,7 @@ Changes, ~40 lines:
    `stepNote(e.toolName, e.args)` on `tool_execution_start`. It is active only when `MONAD_HELPER`
    is set. `bin/pi` loads it next to `hush.js` and empties the file when a helper starts.
 2. `mind.helpers()` in `agent.js` returns `[{ name, steps }]` for each `.state/helpers/*.pid`.
-3. A tick branch in `voice.js` for the quiet line, using `told` and `updates` maps.
+3. A tick branch in `voice.js` for the quiet line, using the `told` map (each helper's steps and how often they were told).
 4. Two prompt lines: say what you sent off and how long it takes; read `.steps` when asked, never a
    transcript.
 

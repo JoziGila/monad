@@ -304,6 +304,19 @@ test("a nod under it pauses it, and it plays on from the same spot without askin
   t.talk.close();
 });
 
+test("a nod after a reply was all heard lets go of it, so news still comes in the quiet", async () => {
+  const t = talk(async function* (words) { yield /inbox/.test(words) ? "The map is ready. " : "One. Two. "; });
+  t.heard = 2000;                                     // the sound came in its last moment: the page heard all of it
+  t.say("Count");
+  await until("both parts", () => t.sounded() === 2 && t.sent.some((m) => m.end));
+  t.on({ ear: { type: "sound" } });
+  t.on({ ear: { type: "nod" } });
+  await pause(500);
+  assert.equal(t.talk.news("(inbox/map: ready)"), true);
+  await until("the news", () => t.spoken.includes("The map is ready."), 4000);
+  t.talk.close();
+});
+
 test("real words while it is paused always reach Monad, even with no sign they took the floor", async () => {
   const t = talk(async function* (words) { yield /budget/.test(words) ? "Sure, a budget. " : "It is a long story. And it goes on. "; });
   t.heard = 1400;

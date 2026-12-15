@@ -6,7 +6,7 @@
 // Child → parent: { ready } · { ear } see ears.js · { reply, part, pcm } · { reply, part, ms } a part is made
 //                 · { failed }
 // Only the host that forked it can speak to it; nothing here touches the network or the disk
-// beyond reading the models.
+// beyond reading the models (and writing their bpe.vocab once, ears.js).
 
 import { fork } from "node:child_process";
 import { homedir } from "node:os";

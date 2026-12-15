@@ -4,7 +4,8 @@
 //
 // Trust: words are the person's, and go to Monad as theirs. Nothing here runs a model or a tool.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { decide, RESUME } from "./turns.js";
 
 export const QUIET = 1000;              // ms without a sound from anyone before it may go on
@@ -18,6 +19,7 @@ const ANSWER = 60_000;           // ms an answer may take before it stops waitin
 
 /** What was said aloud, with its timings, one JSON line each. What was typed or built is in pi's own transcript. */
 export function journal(file) {
+  mkdirSync(dirname(file), { recursive: true });   // a new world has no log/ yet: the first word spoken would end Monad
   return { log: (entry) => appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`) };
 }
 
@@ -133,11 +135,13 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const r = held;
     const ms = await r?.heard;
     if (!r || held !== r || reply || over) return;
-    log({ type: "resumed", reply: r.id, after: clock() - r.at, by });
-    held = null; reply = r;
-    r.id = ++count; r.saying = undefined; r.told = false;   // cut again, it is told again
+    held = null;
     let before = 0, k = 0;
     while (k < r.parts.length && r.parts[k].ms !== undefined && before + r.parts[k].ms <= ms) before += r.parts[k++].ms;
+    if (r.done && k === r.parts.length) return;   // all of it was heard: nothing to go on with
+    log({ type: "resumed", reply: r.id, after: clock() - r.at, by });
+    reply = r;
+    r.id = ++count; r.saying = undefined; r.told = false;   // cut again, it is told again
     r.from = before;
     r.made = k;
     for (let i = k; i < r.parts.length; i++) {
@@ -317,7 +321,6 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     if (over) return;
     over = true;
     clearInterval(tick);
-    if (reply?.sounded) close(reply);
     log({ type: "close", reason });
     sound.close();
     send({ type: "voice", state: "off", reason });

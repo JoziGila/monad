@@ -135,7 +135,9 @@ export function createVoice({ button, send, caption, hint }) {
   }
   function close(message = "Voice off.") { send({ on: false }); end(message); }
 
-  const ahead = () => { const last = pieces.at(-1); const end = last ? last[0] + last[1] : 0; return end > audio.currentTime ? end : audio.currentTime + lead; };
+  const endOf = (p) => (p ? p[0] + p[1] : 0);   // a piece is [start, seconds]
+  const ahead = () => { const until = endOf(pieces.at(-1)); return until > audio.currentTime ? until : audio.currentTime + lead; };
+  const left = () => 1000 * (ahead() - audio.currentTime);   // ms of what is lined up still to play
   // Monad's speech: piece after piece, without gaps
   function play(data) {
     if (phase !== "live" || data.byteLength <= 4) return;
@@ -146,7 +148,7 @@ export function createVoice({ button, send, caption, hint }) {
     for (let i = 0; i < x.length; i++) x[i] = pcm[i] / 32768;
     const node = audio.createBufferSource(), at = ahead(), last = pieces.at(-1);
     // it ran dry: one longer pause now, and more in hand from here on, rather than a stutter at every piece
-    if (last && at > last[0] + last[1] + 0.001) { gaps += at - last[0] - last[1]; lead = Math.min(AHEAD[1], lead * 2.5); }
+    if (last && at > endOf(last) + 0.001) { gaps += at - endOf(last); lead = Math.min(AHEAD[1], lead * 2.5); }
     node.buffer = piece; node.connect(out); node.start(at);
     pieces.push([at, piece.duration, node]);
   }
@@ -165,11 +167,11 @@ export function createVoice({ button, send, caption, hint }) {
     if (phase !== "live") return;
     if ("thinking" in m) { thinking = m.thinking; hint(); }
     if (m.words && captions) caption(m.words, "heard");
-    if (m.says && captions) setTimeout(() => phase === "live" && m.reply >= reply && caption(m.says, "said"), m.reply > reply ? 0 : 1000 * (ahead() - audio.currentTime));
+    if (m.says && captions) setTimeout(() => phase === "live" && m.reply >= reply && caption(m.says, "said"), m.reply > reply ? 0 : left());
     if (m.drop) send({ reply: m.drop, played: m.drop === reply ? silence() : 0 });
     if (m.end === reply && pieces.length) {
       const id = reply;
-      drain = setTimeout(() => { if (id === reply) send({ reply: id, played: silence(), gaps: Math.round(gaps * 1000) }); if (!gaps) lead = Math.max(AHEAD[0], lead * 0.8); }, 1000 * (ahead() - audio.currentTime) + 30);
+      drain = setTimeout(() => { if (id === reply) send({ reply: id, played: silence(), gaps: Math.round(gaps * 1000) }); if (!gaps) lead = Math.max(AHEAD[0], lead * 0.8); }, left() + 30);
     }
   }
 

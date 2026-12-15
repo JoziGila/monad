@@ -195,7 +195,7 @@ customElements.define("m-chart", class extends HTMLElement {
 
     if (bar) {
       const bw = Math.max(2, Math.min(48, (iw / n) * 0.62));
-      const easing = getComputedStyle(this).getPropertyValue("--ease-out").trim() || "ease";
+      const easing = this.easing;
       d.series[0].values.forEach((v, i) => {
         const on = hl !== null && (hl === String(i) || hl === d.labels[i]);
         const y0 = y(Math.max(0, lo)), y1 = y(v);
@@ -223,7 +223,7 @@ customElements.define("m-chart", class extends HTMLElement {
       });
     }
 
-    const target = this.hasAttribute("target") ? num(this.getAttribute("target")) : null;
+    const target = this.target;
     if (!spark && target !== null && target >= lo && target <= hi) {
       svg.append(el("line", { class: "target", x1: left, x2: W - right, y1: y(target), y2: y(target) }));
       svg.append(el("text", { class: "target-label", x: W - right, y: y(target) - 6, "text-anchor": "end" }, this.getAttribute("target-label") || format(target, f)));
@@ -245,9 +245,12 @@ customElements.define("m-chart", class extends HTMLElement {
   }
 
   // A ranking: one bar per label on a shared scale from zero, longest first, values at the bar ends.
+  get easing() { return getComputedStyle(this).getPropertyValue("--ease-out").trim() || "ease"; }   // theme.css's curve
+  get target() { return this.hasAttribute("target") ? num(this.getAttribute("target")) : null; }
+
   bars(d, animate, W, H, f) {
     const svg = this.svg, hl = this.getAttribute("highlight"), note = this.getAttribute("note");
-    const target = this.hasAttribute("target") ? num(this.getAttribute("target")) : null;
+    const target = this.target;
     let items = d.labels.map((label, i) => ({ label, v: d.series[0].values[i], i }));
     if (this.getAttribute("sort") !== "none") items.sort((a, b) => b.v - a.v);
     svg.replaceChildren();
@@ -259,7 +262,7 @@ customElements.define("m-chart", class extends HTMLElement {
     const valueW = Math.max(...items.map((it) => format(it.v, f).length)) * 8 + 12;
     const lo = Math.min(0, ...items.map((it) => it.v)), hi = Math.max(target ?? -Infinity, ...items.map((it) => it.v), lo + 1);
     const x = (v) => labelW + ((v - lo) / (hi - lo)) * (W - labelW - valueW);
-    const easing = getComputedStyle(this).getPropertyValue("--ease-out").trim() || "ease";
+    const easing = this.easing;
     items.forEach((it, k) => {
       const on = hl !== null && (hl === String(it.i) || hl === it.label);
       const yc = top + band * (k + 0.5);

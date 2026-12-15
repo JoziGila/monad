@@ -69,6 +69,7 @@ test("locally, only this machine by name, as before", async () => {
   assert.equal(await l({ host: "localhost:4747", origin: "http://localhost:4747" }), true);
   assert.equal(await l({ host: "evil.example:4747" }), false);
   assert.equal(local({ host: "localhost:4747", origin: "http://localhost:3000" }), false);
+  assert.equal(local({ host: "localhost:4747", origin: "https://evil.example" }), false);
 });
 
 test("the server: /healthz is open and says nothing, every other route and the socket are locked", async () => {

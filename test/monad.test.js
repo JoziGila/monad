@@ -112,6 +112,7 @@ const script = [];
 const closing = [];   // what the model writes after a tool result, when not just stopping
 const said = (text) => page.fill("#input", text).then(() => page.press("#input", "Enter"));
 const until = async (fn, ms = 5000) => { for (const t = Date.now(); !fn(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() - t > ms) throw new Error("timed out"); };
+const NOT_WOKEN = 1100;   // the server looks again 800 ms after a resize (monad.js): a wake would come within this
 const settle = async () => { for (const ms of [50, 150]) { await new Promise((r) => setTimeout(r, ms)); await app.agent.session.waitForIdle(); } };
 const toolResults = () => app.agent.session.messages.filter((m) => m.role === "toolResult").map((m) => m.content.map((c) => c.text).join(""));
 
@@ -159,7 +160,6 @@ e2e("each step ends with one meter line, and web, proof and pi are on PATH", asy
   assert.match(shell, /bin\/web/);
   assert.match(shell, /bin\/proof/);
   assert.match(shell, /bin\/pi/);
-  assert.match(shell, /bin\/office/);
   assert.match(shell, /bin\/office/);
   assert.doesNotMatch(shell, /\[meter\]/);
   assert.match(shown, /\[meter\]/);
@@ -538,13 +538,15 @@ e2e("a resize reflows by itself; only a screen that no longer fits wakes the age
   await settle();
   const calls = faux.state.callCount;
   await page.setViewportSize({ width: 1100, height: 700 });
-  await page.waitForTimeout(1000);
+  await until(() => app.screen.viewport.window[0] === 1100);
+  await page.waitForTimeout(NOT_WOKEN);
   assert.equal(faux.state.callCount, calls);
 
   await page.setViewportSize({ width: 400, height: 800 });
   const columns = await page.evaluate(() => getComputedStyle(document.querySelector("#m")).gridTemplateColumns.split(" ").length);
   assert.equal(columns, 1);
-  await page.waitForTimeout(1000);
+  await until(() => app.screen.viewport.window[0] === 400);
+  await page.waitForTimeout(NOT_WOKEN);
   assert.equal(faux.state.callCount, calls, "it reflowed to one column and still fits: nobody woken");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForTimeout(1000);

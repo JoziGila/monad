@@ -10,6 +10,7 @@ export { fauxAssistantMessage, fauxToolCall, fauxText };
 export async function fauxRuntime({ tokensPerSecond = 4000 } = {}) {
   const faux = fauxProvider({ tokensPerSecond });
   const dir = mkdtempSync(join(tmpdir(), "monad-auth-"));
+  process.env.PI_CODING_AGENT_DIR ||= join(dir, "pi");   // never the real ~/.pi/agent: its settings and MCP servers stay out of tests
   const runtime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: join(dir, "models.json") });
   runtime.registerNativeProvider(faux.provider);
   await runtime.setRuntimeApiKey(faux.provider.id ?? "faux", "test");

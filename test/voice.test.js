@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
+import { RESUME } from "../src/turns.js";
 import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
-import { local as trusted } from "../src/lock.js";
 import { conversations, report, score } from "../src/score.js";
 import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";
@@ -17,6 +17,7 @@ import { createScreen } from "../src/screen.js";
 import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput } from "./faux.js";
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOT_WITHIN = RESUME + 300;   // a quiet resume lands by RESUME plus one 200 ms tick: a window past that catches one
 const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
 
 /** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time; yielding nothing is silence. */
@@ -100,7 +101,7 @@ test("talking over it stops it, and the next words say how much was heard", asyn
   assert.match(t.told[1], /^\(A sound stopped you\. They heard: "First, the price\."\. Not said yet: "Then the plan for spring\."[\s\S]*Wait, stop$/);
   assert.equal(t.log.find((e) => e.who === "monad").cut, true);
   await until("the answer", () => t.spoken.includes("Of course."));
-  t.over(); await pause(700);
+  t.over(); await pause(NOT_WITHIN);
   assert.deepEqual(t.spoken, ["First, the price.", "Then the plan for spring.", "Of course."], "they asked for something else: the rest is let go");
   const paused = t.log.find((e) => e.type === "paused");
   assert.ok(paused && paused.reply === 1 && paused.after >= 0 && paused.after < 1000, "the stop is logged, timed from their sound");
@@ -178,7 +179,7 @@ test("thread: a side question is answered, then it goes back with a short Anyway
   }, "wait, what year is it?");
   await until("going back", () => t.spoken.includes("Anyway, he broke up the trusts."));
   assert.match(t.told[1], /A sound stopped you\. They heard: "He was the 26th president\."\. Not said yet: "He broke up the trusts\."/);
-  t.over(); await pause(700);
+  t.over(); await pause(NOT_WITHIN);
   assert.equal(t.told.length, 2, "nothing more is asked of it");
   t.talk.close();
 });
@@ -189,7 +190,7 @@ test('thread: "never mind" is answered, and the old reply never comes back', asy
     else yield "He was the 26th president. He broke up the trusts. ";
   }, "never mind, build me a budget");
   await until("the answer", () => t.spoken.includes("Sure, a budget."));
-  t.over(); await pause(1500);
+  t.over(); await pause(NOT_WITHIN);
   assert.equal(t.told.length, 2);
   assert.ok(!t.log.some((e) => e.type === "resumed"), "never played on");
   assert.ok(t.log.some((e) => e.type === "replaced"), "the new answer took its place");
@@ -214,7 +215,7 @@ test("news from the inbox never plays over a reply; it comes in the next quiet",
 
 test("their words come before news that waited: answered first, then the news", async () => {
   let go;
-  const t = talk(async function* (words) { if (/graph/.test(words)) await new Promise((r) => { go = r; }); yield "Sure. "; });
+  const t = talk(async function* (words) { if (/^Build me a graph/.test(words)) await new Promise((r) => { go = r; }); yield "Sure. "; });
   t.say("Build me a graph");
   await until("asked", () => go);
   t.talk.news("(inbox/graph: graph is ready. Its last words: done)");
@@ -288,23 +289,12 @@ test("a nod under it pauses it, and it plays on from the same spot without askin
   await until("sound", () => t.sounded() === 2);
   t.on({ ear: { type: "sound" } });
   assert.deepEqual(t.dropped, [1]);
+  t.talk.mic(Buffer.alloc(1280));
+  assert.equal(t.speaking, true, "paused, the nod model is still told the voice is speaking, so a nod is judged as one");
   t.on({ ear: { type: "nod" } });
   const [part] = await until("the rest", () => heardSound(t, 2)[0]);
   assert.equal(part, 2, "the sentence that was playing, not a new one");
   assert.equal(t.told.length, 1);
-  t.talk.close();
-});
-
-test("paused under their sound, the ears still hear it as over the voice, so a nod is judged as a nod", async () => {
-  const t = talk(async function* () { yield "It is a long story. And it goes on. "; });
-  t.heard = 1400;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "sound" } });
-  t.talk.mic(Buffer.alloc(1280));
-  assert.equal(t.speaking, true, "the nod model is told the voice is speaking");
-  t.on({ ear: { type: "nod" } });
-  await until("the rest", () => heardSound(t, 2)[0]);
   t.talk.close();
 });
 
@@ -387,11 +377,6 @@ test("the line in the box says what matters, and who speaks stays steady through
   gate({ you: 0, monad: 0.5 }, 0);
   assert.equal(gate({ you: 0, monad: 0.5 }, 200).who, "monad");
   assert.equal(gate({ you: 0, monad: 0 }, 300).who, "monad", "a breath is not a stop");
-});
-
-test("only this machine's own page reaches the host", async () => {
-  assert.ok(trusted({ host: "localhost:4747", origin: "http://localhost:4747" }));
-  for (const h of [{ host: "evil.example:4747" }, { host: "localhost:4747", origin: "https://evil.example" }, { host: "localhost:4747", origin: "http://localhost:3000" }]) assert.ok(!trusted(h));
 });
 
 test("one mind: typed and spoken words reach the same session, its text is its voice, and inbox news waits for the voice", async () => {

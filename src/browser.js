@@ -4,14 +4,15 @@
 // screen is laid out, checked for fit and pictured before it is shown. So a screen is proofed and
 // pictured with every tab closed, and a phone never lays out proofs or sends pictures.
 //
-// The probe signs in with a secret header known only to this process, from this machine.
+// The probe signs in with a secret cookie known only to this process, from this machine. A cookie,
+// not a header: Chromium sends it only to Monad, never to the other sites a screen loads from.
 // Without Playwright or Chromium, there is no probe and the person's own page does the work.
 
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-export const PROBE_HEADER = "x-monad-probe";
+export const PROBE_COOKIE = "monad_probe";
 
 export async function startBrowser({ url, log = () => {} }) {
   let chromium;
@@ -33,7 +34,8 @@ export async function startBrowser({ url, log = () => {} }) {
     const want = { width: viewport.window[0], height: viewport.window[1] };
     const theme = viewport.dark ? "dark" : "light";
     if (!page || page.isClosed()) {
-      context = await browser.newContext({ viewport: want, colorScheme: theme, deviceScaleFactor: 1, extraHTTPHeaders: { [PROBE_HEADER]: secret } });
+      context = await browser.newContext({ viewport: want, colorScheme: theme, deviceScaleFactor: 1 });
+      await context.addCookies([{ name: PROBE_COOKIE, value: secret, url }]);
       page = await context.newPage();
       await page.goto(`${url}/?probe=1`, { waitUntil: "load" });
     } else {

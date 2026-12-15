@@ -8,7 +8,7 @@ import { join } from "node:path";
 import WebSocket from "ws";
 import { converse, heardOf, plain, speakable, stepNote } from "../src/voice.js";
 import { betterMic, lineOf, playedOf, speakerGate } from "../src/page/voice.js";
-import { trusted } from "../src/server.js";
+import { local as trusted } from "../src/lock.js";
 import { conversations, report, score } from "../src/score.js";
 import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";

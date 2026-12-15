@@ -8,14 +8,14 @@ import { extname, join, normalize, sep } from "node:path";
 import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
 import { iconSvg, nearbyIcons } from "./icons.js";
-import { local } from "./lock.js";
-import { PROBE_HEADER } from "./browser.js";
+import { cookie, local } from "./lock.js";
+import { PROBE_COOKIE } from "./browser.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 
-export const trusted = local;
 const DAY = "max-age=86400";
+const PROOF_CHARS = 4_000_000;   // a would-be screen; far past any page a person reads
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -29,13 +29,14 @@ const TYPES = {
 // the person's size; /keys/<token>/ passes a call on with Monad's key in it (src/hush.js); /helper tells
 // bin/pi where pi's logins and MCP servers are.
 process.env.MONAD_TOKEN ||= randomBytes(24).toString("hex");
-const ours = (req) => req.headers[TOKEN_HEADER] === process.env.MONAD_TOKEN && local(req.headers);
+const same = (a, b) => typeof a === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const ours = (req) => same(req.headers[TOKEN_HEADER], process.env.MONAD_TOKEN) && local(req.headers);
 
 export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), probeSecret = () => null }) {
   // the server's own headless page (src/browser.js): from this machine, with the secret only this process knows
   const isProbe = (headers) => {
-    const want = probeSecret(), got = headers[PROBE_HEADER];
-    return Boolean(want && typeof got === "string" && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want)) && local(headers));
+    const want = probeSecret(), got = cookie(headers.cookie, PROBE_COOKIE);
+    return Boolean(want && same(got, want) && local(headers));
   };
   const allowed = async (headers) => isProbe(headers) || lock(headers);
   const pkgDir = (name) => require.resolve.paths(name).map((p) => join(p, name)).find((p) => existsSync(join(p, "package.json")));
@@ -63,7 +64,7 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
   const server = http.createServer(async (req, res) => {
     if (req.url === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }).end("ok"); return; }
     const door = /^\/keys\/([0-9a-f]+)(\/.*)$/.exec(req.url);   // the token is in the path: a provider's own calls carry no header of ours
-    if (door && door[1] === process.env.MONAD_TOKEN && local(req.headers)) {
+    if (door && same(door[1], process.env.MONAD_TOKEN) && local(req.headers)) {
       try { await passOn(req, res, door[2]); }
       catch (e) { if (!res.headersSent) res.writeHead(e.status || 502).end(`keys: ${e.message}`); else res.end(); }
       return;
@@ -74,7 +75,7 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
     }
     if (req.url.split("?")[0] === "/proof" && req.method === "POST" && ours(req)) {
       let html = "";
-      for await (const chunk of req) html += chunk;
+      for await (const chunk of req) if ((html += chunk).length > PROOF_CHARS) { res.writeHead(413).end("too big"); return; }
       const { problems, image } = await screen.proof(html, { picture: /[?&]picture\b/.test(req.url) });
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ viewport: screen.viewport, problems, image }));
       return;

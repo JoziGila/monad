@@ -28,13 +28,13 @@ const TYPES = {
 // Doors for the mind's tools and its helpers (src/bin/proof, src/bin/pi, src/bin/web): from this
 // machine, with the token Monad hands to the shells it starts. /proof lays a would-be screen out at
 // the person's size; /keys/<token>/ passes a call on with Monad's key in it (src/hush.js); /helper tells
-// bin/pi where pi's logins and MCP servers are.
+// bin/pi where pi's logins and MCP servers are, and the extensions the mind loaded.
 process.env.MONAD_TOKEN ||= randomBytes(24).toString("hex");
 // in bytes: a header's characters past 0x7f are two bytes each, and timingSafeEqual throws on unequal lengths
 const same = (a, b) => { if (typeof a !== "string") return false; const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const ours = (req) => same(req.headers[TOKEN_HEADER], process.env.MONAD_TOKEN) && local(req.headers);
 
-export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), probeSecret = () => null }) {
+export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), extensions = [], probeSecret = () => null }) {
   // the server's own headless page (src/browser.js): from this machine, with the secret only this process knows
   const isProbe = (headers) => {
     const want = probeSecret(), got = cookie(headers.cookie, PROBE_COOKIE);
@@ -72,7 +72,7 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
       return;
     }
     if (req.url === "/helper" && ours(req)) {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ agentDir: process.env.PI_CODING_AGENT_DIR || null, keys: Object.keys(keyHosts()).filter((n) => process.env[n]) }));
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ agentDir: process.env.PI_CODING_AGENT_DIR || null, extensions, keys: Object.keys(keyHosts()).filter((n) => process.env[n]) }));
       return;
     }
     if (req.url.split("?")[0] === "/proof" && req.method === "POST" && ours(req)) {

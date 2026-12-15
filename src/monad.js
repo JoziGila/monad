@@ -87,8 +87,10 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const bridge = !modelRuntime && bridgePath();
   // fine-grained tool streaming lets Claude Code stream present's HTML while it is being written
   if (bridge) process.env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING ??= "1";
+  // helpers load the same: without the bridge, a Claude sign-in alone leaves them no model
+  const loaded = bridge ? [...extensions, bridge] : extensions;
   const agent = await createAgent({
-    world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime,
+    world, screen, src, model, thinking, extensions: loaded, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
     // its words: spoken while they talk (the voice captions them as heard), else a caption above the box
     onSpeech: (e) => (voice ? voice.talk.speech(e) : screen.broadcast({ type: "words", id: e.id, text: e.done ? e.text.slice(0, 1200) : e.text.slice(-600), done: e.done })),
@@ -274,7 +276,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const onPage = (msg, page) => handle(msg, page).catch((e) => notice({ level: "error", text: e.message }));
 
   let browser = null;
-  const server = createServer({ src, world, screen, onPage, onSound, lock, probeSecret: () => browser?.secret });
+  const server = createServer({ src, world, screen, onPage, onSound, lock, extensions: loaded, probeSecret: () => browser?.secret });
 
   const timers = new Map();
   const watcher = watch(world.path("ui"), { recursive: true }, (_event, filename) => {

@@ -15,8 +15,9 @@ import { alive, stepsFile } from "../steps.js";
 const cli = join(import.meta.dirname, "..", "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
 const hush = join(import.meta.dirname, "..", "hush.js"), steps = join(import.meta.dirname, "..", "steps.js");
 
-// from Monad: where pi's logins and MCP servers are, and which keys it can call with
-let env = process.env;
+// from Monad: where pi's logins and MCP servers are, the extensions the mind loaded (its Claude
+// bridge among them), and which keys it can call with
+let env = process.env, loads = [];
 // a helper's watcher is MONAD_WATCHER; the helper itself is MONAD_HELPER (its steps go by that name),
 // so a helper's own shell may start helpers of its own
 if (!process.env.MONAD_WATCHER) {
@@ -24,6 +25,7 @@ if (!process.env.MONAD_WATCHER) {
   if (helper) {
     env = { ...process.env, MONAD_DOOR: door, ...standIns(Object.fromEntries(helper.keys.map((k) => [k, "held"]))) };
     if (helper.agentDir) env.PI_CODING_AGENT_DIR = helper.agentDir;
+    loads = helper.extensions.flatMap((e) => ["-e", e]);
   }
 }
 
@@ -33,7 +35,7 @@ const given = bg < 0 ? "" : args[bg + 1] || "";
 // a flag is no name (--bg -p would drop -p); inbox/.x would never be read
 const name = bg < 0 ? null : given.startsWith("-") ? "" : given.replace(/[^\w.-]/g, "-").replace(/^\.+/, "");
 if (bg >= 0) args.splice(bg, 2);
-const run = ["-e", hush, "-e", steps, ...args];
+const run = ["-e", hush, "-e", steps, ...loads, ...args];
 const helpers = join(".state", "helpers");
 
 /** Its scratch files stay in the world, and go when it ends. */
@@ -60,7 +62,7 @@ if (bg < 0) {
   }
   // hand off to a watcher of its own, so this shell returns at once
   mkdirSync(helpers, { recursive: true });
-  const watcher = spawn(process.execPath, [import.meta.filename, "--bg", name, ...args], { detached: true, stdio: "ignore", env: { ...env, MONAD_WATCHER: name } });
+  const watcher = spawn(process.execPath, [import.meta.filename, "--bg", name, ...loads, ...args], { detached: true, stdio: "ignore", env: { ...env, MONAD_WATCHER: name } });
   writeFileSync(join(helpers, `${name}.pid`), String(watcher.pid));   // its process group: Monad stops it on close
   watcher.unref();
   console.log(`${name} is on it; inbox/${name} will say when it is ready or if it fails.`);

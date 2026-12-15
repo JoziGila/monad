@@ -3,7 +3,7 @@
 
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
@@ -739,12 +739,18 @@ e2e("a new session starts fresh on the opening screen, and the drawer brings the
 });
 });
 
-test("--extension is a path from where they typed it, not from inside the world", async () => {
+test("--extension is a path from where they typed it, not from inside the world, and helpers load it too", async () => {
   const at = tempDir("monad-ext-");
-  writeFileSync(join(at, "mine.js"), `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(join(at, "loaded"))}, "yes");`);
-  const child = spawn(process.execPath, [join(here, "src", "monad.js"), "--no-open", "--port", "0", "--dir", join(at, "world"), "--extension", "mine.js"], { cwd: at, env: { ...process.env, MONAD_PORT: "", MONAD_MODEL: "", MONAD_KEYS: join(at, "keys"), PI_CODING_AGENT_DIR: join(at, "keys", "pi") }, stdio: "ignore" });
+  writeFileSync(join(at, "mine.js"), `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(join(at, "loaded-"))} + process.pid, "yes");`);
+  const loaded = () => readdirSync(at).filter((f) => f.startsWith("loaded-")).length;
+  const env = { ...process.env, MONAD_PORT: "", MONAD_MODEL: "", MONAD_KEYS: join(at, "keys"), PI_CODING_AGENT_DIR: join(at, "keys", "pi"), MONAD_TOKEN: "ext-test-token" };
+  const child = spawn(process.execPath, [join(here, "src", "monad.js"), "--no-open", "--port", "0", "--dir", join(at, "world"), "--extension", "mine.js"], { cwd: at, env, stdio: "ignore" });
   try {
-    await until("the extension loaded", () => existsSync(join(at, "loaded")), 10_000);
+    await until("the extension loaded", () => loaded() === 1, 10_000);
+    await until("Monad is listening", () => existsSync(join(at, "world", ".state", "server.json")), 10_000);
+    // a Claude sign-in's models come from the bridge extension: a helper without the mind's extensions had none
+    execFileSync(join(here, "src", "bin", "pi"), ["--list-models"], { cwd: join(at, "world"), env, stdio: "ignore" });
+    assert.equal(loaded(), 2, "the helper loaded the mind's extension");
   } finally { child.kill(); }
 });
 

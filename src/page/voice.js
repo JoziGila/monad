@@ -148,6 +148,7 @@ export function createVoice({ button, send, caption, hint }) {
     const id = new DataView(data).getUint32(0, true), pcm = new Int16Array(data, 4);
     if (id < reply) return;
     if (id > reply) { silence(); reply = id; gaps = 0; }
+    else clearTimeout(drain);   // more of the same reply: its next end says when all of it is heard
     const piece = audio.createBuffer(1, pcm.length, RATE), x = piece.getChannelData(0);
     for (let i = 0; i < x.length; i++) x[i] = pcm[i] / 32768;
     const node = audio.createBufferSource(), at = ahead(), last = pieces.at(-1);

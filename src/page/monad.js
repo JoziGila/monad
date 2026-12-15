@@ -32,7 +32,8 @@ function connect() {
   ws.onmessage = (e) => (typeof e.data === "string" ? receive(JSON.parse(e.data)) : voice.play(e.data));
   ws.onclose = () => { presence("offline"); voice.left(); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
 }
-const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
+/** To the server: true if it went, false while the line is down. */
+const send = (msg) => ws?.readyState === 1 && (ws.send(msg instanceof ArrayBuffer ? msg : JSON.stringify(msg)), true);
 
 function receive(msg) {
   switch (msg.type) {
@@ -98,13 +99,13 @@ function render(html, { v, look = false } = {}) {
   version = v;
   unbusy();
   runScripts();
-  reporter.settle(v, { look });
+  if (v >= 0) reporter.settle(v, { look });   // a look back or a sign-in has nothing to report, and its report would take the live screen's problems
 }
 
 // Streaming: cut only at complete elements so no half-sentence or empty box flashes.
 const streams = new Map();
 function streamed(msg) {
-  if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
+  if (msg.cancel) { if (streams.delete(msg.id) && !(past && !follow)) inOrder(() => render(live)); return; }   // looking back, the past stays
   if (past && !follow) return;
   let s = streams.get(msg.id);
   if (!s) streams.set(msg.id, (s = { text: "", cut: "", queued: false }));
@@ -254,8 +255,16 @@ function prepare(html) {
   t.innerHTML = html;
   variants(t.content);
   for (const sc of t.content.querySelectorAll("script")) { sc.dataset.type = sc.getAttribute("type") ?? ""; sc.type = INERT; }
+  // whatever a tap reaches, a key reaches too: a tappable card or row joins the tab order
+  for (const el of t.content.querySelectorAll(TAPPABLE)) {
+    if (el.matches(NATIVE) || el.hasAttribute("tabindex")) continue;
+    el.tabIndex = 0;
+    if (el.localName !== "tr" && !el.hasAttribute("role")) el.setAttribute("role", "button");
+  }
   return t.content;
 }
+const TAPPABLE = `[data-action], ${ZOOMABLE}`;
+const NATIVE = "a[href], button, input, select, textarea, summary, form, m-timer";
 const attrs = (el) => new Map([...el.attributes].map((a) => [a.name, a.value]));
 const leafText = (el) => (el.childElementCount ? undefined : el.textContent);
 function remember(root) {
@@ -373,7 +382,7 @@ const reporter = createReporter({ stage, problems, send, loaded, getVersion: () 
 // for the next thing they say.
 function event(action, { target, label, values = {} }, deliver = "now") {
   if (past && deliver === "now") follow = true;   // acting on an earlier screen brings it back: the answer lands here
-  send({ type: "event", action, target, label, values, deliver, v: version, page: pageState() });
+  return send({ type: "event", action, target, label, values, deliver, v: version, page: pageState() });
 }
 
 // What they changed on the page: every named control not at the value it came with, and how each
@@ -393,7 +402,7 @@ function pageState() {
     } else if (el.value !== el.defaultValue) out[k] = el.value.slice(0, 200);
     if (Object.keys(out).length >= 24) break;
   }
-  for (const t of stage.querySelectorAll("m-table")) if (t.state) out[`table ${t.id || t.querySelector("caption")?.textContent.trim().slice(0, 40) || ""}`.trim()] = t.state;
+  for (const t of stage.querySelectorAll("m-table")) if (t.state) out[`table ${t.id || oneLine(t.querySelector("caption")?.textContent, 40) || ""}`.trim()] = t.state;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -405,7 +414,7 @@ function unbusy() {
 
 function emit(el, values, busy = el) {
   const label = oneLine(el.getAttribute("aria-label") || el.textContent, 80);
-  event(el.dataset.action, { target: el.dataset.target || el.id || undefined, label: label || undefined, values });
+  if (!event(el.dataset.action, { target: el.dataset.target || el.id || undefined, label: label || undefined, values })) return say("Not connected. Tap again once the line is back.", "info");
   if (busy) { busy.setAttribute("aria-busy", "true"); busy.dataset.tapped = ""; }   // only a tap's wait is cleared by the page
   if (!el.dataset.action.startsWith("monad.")) presence("working");
 }
@@ -419,6 +428,11 @@ function valuesOf(el) {
 }
 
 function listen(root) {
+  root.addEventListener("keydown", (e) => {   // Enter or Space on a tappable card is a tap
+    if ((e.key !== "Enter" && e.key !== " ") || e.target.matches(NATIVE) || !e.target.matches(TAPPABLE)) return;
+    e.preventDefault();
+    e.target.click();
+  });
   root.addEventListener("click", (e) => {
     const link = e.target.closest("a[href]:not([data-action])");
     if (link) { e.preventDefault(); open(link.href, "_blank", "noopener"); return; }
@@ -618,6 +632,7 @@ addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
   const t = document.activeElement;
   if (t === input || t?.matches?.("input, textarea, select, [contenteditable]")) return;
+  if (e.key === " " && t !== document.body) return;   // Space presses the button or opens the summary it is on
   input.focus();
 });
 
@@ -633,8 +648,9 @@ window.monad = Object.freeze({
   on(kind, fn) { if (kind === "change") listeners.add(fn); return () => listeners.delete(fn); },
   send(action, values = {}) {
     if (!action) return;
-    event(String(action), { label: String(action), values });
-    if (!String(action).startsWith("monad.")) presence("working");   // Monad's own actions start no turn
+    const sent = event(String(action), { label: String(action), values });
+    if (sent && !String(action).startsWith("monad.")) presence("working");   // Monad's own actions start no turn
+    return sent;
   },
   note(text) { if (text) send({ type: "note", text: String(text).slice(0, 1000) }); },
 });
@@ -644,7 +660,7 @@ const sessions = createSessions({ send, done: () => input.focus() });
 const voice = createVoice({
   button: $("#mic"),
   hint: placeholder,
-  send: (m) => ws?.readyState === 1 && (ws.send(m instanceof ArrayBuffer ? m : JSON.stringify({ type: "voice", ...m })), true),
+  send: (m) => send(m instanceof ArrayBuffer ? m : { type: "voice", ...m }),
   caption: say,
 });
 

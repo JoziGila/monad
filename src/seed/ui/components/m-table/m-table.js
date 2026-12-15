@@ -11,6 +11,7 @@
 const css = `
 m-table { display: block; min-width: 0; }
 m-table th[data-sort] { cursor: pointer; user-select: none; }
+m-table th[data-sort]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 m-table th[data-sort]:hover { color: var(--foreground); }
 m-table th[aria-sort]::after { content: " ↓"; color: var(--highlight, var(--primary)); }
 m-table th[aria-sort="ascending"]::after { content: " ↑"; }
@@ -77,7 +78,10 @@ customElements.define("m-table", class extends HTMLElement {
       const numeric = filled.length > 0 && filled.filter((t) => num(t) !== null).length * 2 > filled.length;
       if (numeric) { th.classList.add("num"); rows.forEach((r) => r.cells[c]?.classList.add("num")); }
       // a header tap sorts and goes no further, so a card around the table neither opens nor fires
-      if (!th.dataset.sort) { th.dataset.sort = numeric ? "num" : "text"; th.onclick = (e) => { e.stopPropagation(); this.sort(c); }; }
+      th.dataset.sort ||= numeric ? "num" : "text";
+      th.onclick ??= (e) => { e.stopPropagation(); this.sort(c); };   // a copy (an opened card, a redraw) keeps the attribute but not the handler
+      th.tabIndex = 0;
+      th.onkeydown ??= (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); th.click(); } };
     });
   }
 

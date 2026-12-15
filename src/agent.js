@@ -3,8 +3,8 @@
 // they talk, a caption above the box while they type. present is the screen. Scratch work goes in
 // its thinking, never in text.
 //
-// Slow work goes to subagents: plain `pi` runs it starts from its shell, with a brief and a model
-// of its choosing. Anything that drops a file in inbox/ (a subagent done in the background, a long
+// Slow work goes to helpers: plain `pi` runs it starts from its shell, with a brief and a model
+// of its choosing. Anything that drops a file in inbox/ (a helper done in the background, a long
 // download, a watcher) wakes it, like a tap. Context is pi's own: the conversation only grows, and
 // pi compacts its older part into a summary near the limit. pi's session runtime starts a new
 // conversation or returns to an earlier one; the world is shared by all of them.
@@ -158,8 +158,8 @@ export async function createAgent({
       label: "Present",
       description:
         "Show the person a page from ui/. With html, it writes ui/<file> (defaulting to the active page, or filling element #at) " +
-        "and streams onto their screen as you write it. With file alone, it switches to an existing page in ui/ (one a subagent built, say). " +
-        "With at and part, it fills element #at with a part a subagent built (a file in ui/). " +
+        "and streams onto their screen as you write it. With file alone, it switches to an existing page in ui/ (one a helper built, say). " +
+        "With at and part, it fills element #at with a part a helper built (a file in ui/). " +
         "With neither, it shows the active page as it is on disk. " +
         "Returns a picture of what they now see plus anything cut off or broken. Optionally schedule a wake-up.",
       promptSnippet: "Show or stream a page in ui/, or fill one part of it, and see what they see",

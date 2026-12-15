@@ -23,7 +23,7 @@ screen is where they see it first; the file is what they take away. See [[sheets
   A1:F20` reads values; `info` tells what is in a file; `convert` writes .pdf, .csv, .md.
 
 ## Who builds it
-A file is work for a subagent: brief it with the content, the musts and where to write, and it
+A file is work for a helper: brief it with the content, the musts and where to write, and it
 renders and checks its own file and reports when it is ready. Show the result on the screen
 (a page with the key figures, or the rendered slide) with a link to the file in files/.
 The world's git keeps every version; there is no other version log.

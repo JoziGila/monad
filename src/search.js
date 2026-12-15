@@ -47,7 +47,7 @@ export async function startSearch({ state, log = () => {} }) {
   });
   let closing = false;
   const url = `http://127.0.0.1:${port}`;
-  process.env.SEARXNG_URL = url;   // shells and subagents inherit it; bin/web falls back to DuckDuckGo until it answers
+  process.env.SEARXNG_URL = url;   // shells and helpers inherit it; bin/web falls back to DuckDuckGo until it answers
   log(`search: SearXNG at ${url}`);
   return { url, close() { closing = true; child.kill(); } };
 }

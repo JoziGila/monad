@@ -506,7 +506,7 @@ e2e("a present into an id that isn't there changes nothing and says so", async (
   assert.equal(await page.$("#lost"), null);
 });
 
-e2e("a part a subagent built fills its element by id, unjudged", async () => {
+e2e("a part a helper built fills its element by id, unjudged", async () => {
   mkdirSync(app.world.path("ui", "parts"), { recursive: true });
   writeFileSync(app.world.path("ui", "parts", "today.html"), `<h3>Today</h3><p id="ready">Built elsewhere</p>`);
   script.push(() => fauxAssistantMessage([present({ at: "today", part: "parts/today.html" })]));

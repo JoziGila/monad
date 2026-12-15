@@ -54,8 +54,7 @@ async function speechDetector(file) {
 /** Over the voice: are they nodding along, or taking the floor? */
 async function nodDetector(file) {
   const model = await ort.InferenceSession.create(file, { intraOpNumThreads: 1 });
-  const memory = () => blank(model.inputMetadata, (name) => name !== "chunk" && name !== "bot_state");
-  let state = memory(), on = -Infinity, off = -Infinity, paused = -Infinity, was = false, at = 0;
+  let state = blank(model.inputMetadata, (name) => name !== "chunk" && name !== "bot_state"), on = -Infinity, off = -Infinity, paused = -Infinity, was = false, at = 0;
   return async (pcm, speaking) => {
     at += MS / 1000;
     if (speaking !== was) {

@@ -305,13 +305,13 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     for (const name of told.keys()) if (!at.some((h) => h.name === name)) told.delete(name);   // it ended: its name is free again
     // a helper's new steps, only in a quiet stretch and only when there is something new: never "still going"
     if (!held && quiet > STILL[lastStill ? 1 : 0]) {
-      const fresh = at.flatMap(({ name, steps }) => {
+      const updates = at.flatMap(({ name, steps }) => {
         const was = told.get(name) ?? { steps: 0, times: 0 };
         if (was.times >= UPDATES || steps.length <= was.steps) return [];
         told.set(name, { steps: steps.length, times: was.times + 1 });
         return [`"${name}": ${[...new Set(steps.slice(was.steps))].slice(-2).join("; ")}`];
       });
-      if (fresh.length) { lastStill = t; return void turn(`(Still at work: ${fresh.join(" · ")}. Tell them in a few words how it is going, or write nothing if they've moved on.)`); }
+      if (updates.length) { lastStill = t; return void turn(`(Still at work: ${updates.join(" · ")}. Tell them in a few words how it is going, or write nothing if they've moved on.)`); }
     }
     if (!at.length && t - Math.max(lastWords, lastSaid) > ALONE) finish("Voice closed after three quiet minutes.");
   }, 200);

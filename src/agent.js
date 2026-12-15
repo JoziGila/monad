@@ -115,7 +115,7 @@ export async function createAgent({
   let cycle = freshCycle();
   const bridged = () => session.model?.provider === BRIDGE_PROVIDER;
 
-  // world/bin/ and src/bin/ (web, proof, pi) on PATH; Monad's node_modules on NODE_PATH for Playwright scripts
+  // world/bin/ and src/bin/ (web, proof, office, pi) on PATH; Monad's node_modules on NODE_PATH for Playwright scripts
   const prepend = (key, dir) => {
     const was = process.env[key];
     if (!(was || "").split(delimiter).includes(dir)) process.env[key] = was ? dir + delimiter + was : dir;

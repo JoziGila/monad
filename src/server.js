@@ -29,7 +29,8 @@ const TYPES = {
 // the person's size; /keys/<token>/ passes a call on with Monad's key in it (src/hush.js); /helper tells
 // bin/pi where pi's logins and MCP servers are.
 process.env.MONAD_TOKEN ||= randomBytes(24).toString("hex");
-const same = (a, b) => typeof a === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+// in bytes: a header's characters past 0x7f are two bytes each, and timingSafeEqual throws on unequal lengths
+const same = (a, b) => { if (typeof a !== "string") return false; const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const ours = (req) => same(req.headers[TOKEN_HEADER], process.env.MONAD_TOKEN) && local(req.headers);
 
 export function createServer({ src, world, screen, onPage, onSound, lock = async (headers) => local(headers), probeSecret = () => null }) {

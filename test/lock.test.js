@@ -100,6 +100,23 @@ test("the server: /healthz is open and says nothing, every other route and the s
   } finally { server.close(); }
 });
 
+test("a token or probe cookie of the right length in characters but not in bytes is refused, and the server stays up", async () => {
+  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
+  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: async () => false, probeSecret: () => "a".repeat(48) });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address(), { connect } = await import("node:net");
+  try {
+    for (const header of ["Cookie: monad_probe=", "x-monad-token: "]) {
+      const reply = await new Promise((r) => {
+        const s = connect(port, "127.0.0.1", () => s.end(Buffer.concat([Buffer.from(`GET /proof HTTP/1.1\r\nHost: localhost\r\n${header}`), Buffer.alloc(48, 0xff), Buffer.from("\r\n\r\n")])));
+        let got = ""; s.on("data", (d) => { got += d; }); s.on("close", () => r(got)); s.on("error", () => r(got));
+      });
+      assert.match(reply, /^HTTP\/1\.1 403/, header);
+    }
+    assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status, 200, "still up");
+  } finally { server.close(); }
+});
+
 test("the probe passes the lock with its cookie only, never with a header any site could be sent", async () => {
   const world = { path: (...p) => "/nonexistent/" + p.join("/") };
   const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: async () => false, probeSecret: () => "s3cret" });

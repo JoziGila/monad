@@ -77,7 +77,7 @@ export function overflow(stage) {
 }
 
 export function createReporter({ stage, problems, send, loaded, getVersion, reduced }) {
-  let settleTimer, shooter;
+  let settleTimer, shooter, settling = 0;
 
   async function capture() {
     try {
@@ -107,10 +107,12 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
     send({ type: "render", v, reply, problems: found, viewport: viewportOf(stage), ...(image ? { image } : {}) });
   }
 
+  // the server waits 3 s for a report: images get 2.5 s of that, and only the newest screen reports
   async function settle(v, opts = {}) {
     clearTimeout(settleTimer);
-    await loaded(stage, stage.querySelector("img") ? 3000 : 800);
-    settleTimer = setTimeout(() => report(v, { ...opts, reply: true }), reduced ? 0 : 60);
+    const mine = ++settling;
+    await loaded(stage, stage.querySelector("img") ? 2500 : 800);
+    if (mine === settling) settleTimer = setTimeout(() => report(v, { ...opts, reply: true }), reduced ? 0 : 60);
   }
 
   return { report, settle, viewport: () => viewportOf(stage) };

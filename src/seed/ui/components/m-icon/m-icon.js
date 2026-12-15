@@ -4,7 +4,7 @@
 // Decorative by default; give label="Sunny" when the icon carries meaning alone.
 const drawn = new Map();            // name -> Promise<svg text>, shared by every icon on the page
 const glyph = (name) => {
-  if (!drawn.has(name)) drawn.set(name, fetch(`/icons/${name}.svg`).then((r) => (r.ok ? r.text() : "")).catch(() => ""));
+  if (!drawn.has(name)) drawn.set(name, fetch(`/icons/${encodeURIComponent(name)}.svg`).then((r) => (r.ok ? r.text() : "")).catch(() => ""));
   return drawn.get(name);
 };
 

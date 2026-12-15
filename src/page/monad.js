@@ -247,7 +247,6 @@ new MutationObserver((records) => {
   for (const r of records) if (/\b(btn|badge)-/.test(r.target.className)) variants(r.target, true);
 }).observe(stage, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
-// Keep local script/DOM mutations intact across morphs unless the new HTML explicitly changed them
 const INERT = "text/x-monad";
 function prepare(html) {
   const t = document.createElement("template");
@@ -264,6 +263,7 @@ function prepare(html) {
 }
 const TAPPABLE = `[data-action], ${ZOOMABLE}`;
 const NATIVE = "a[href], button, input, select, textarea, summary, form, m-timer";
+// Keep local script/DOM mutations intact across morphs unless the new HTML explicitly changed them
 const attrs = (el) => new Map([...el.attributes].map((a) => [a.name, a.value]));
 const leafText = (el) => (el.childElementCount ? undefined : el.textContent);
 function remember(root) {
@@ -301,7 +301,7 @@ function morph(html, { into = stage, partial = false } = {}) {
       beforeAttributeUpdated: (name, el, how) => !(how === "remove" && (name === "aria-busy" || name === "data-tapped") && el.hasAttribute("data-tapped")),
     },
   });
-  const auto = !partial && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
+  const auto = !partial && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute("autofocus"));
   if (auto) requestAnimationFrame(() => auto.focus({ preventScroll: true }));
   autoload();
   return added;
@@ -542,9 +542,9 @@ function words({ text, done }) {
 /** Words split into captions that each fit the line's two rows. */
 function paginate(line) {
   caption.dataset.kind = "monad";
-  const out = [], words = line.split(" ");
+  const out = [];
   let page = "";
-  for (const w of words) {
+  for (const w of line.split(" ")) {
     const next = page ? `${page} ${w}` : w;
     caption.textContent = next;
     if (page && caption.scrollHeight > caption.clientHeight + 1) { out.push(page); page = w; }

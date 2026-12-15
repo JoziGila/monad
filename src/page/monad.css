@@ -257,7 +257,6 @@ body[data-muted] #aura { opacity: 0.3; }
 }
 @keyframes orb-spin { to { transform: rotate(1turn); } }
 
-
 /* Sessions: a drawer over the stage, never beside it, so the screen keeps its size. A faint grip
    on the left edge says it is there. */
 #edge { position: fixed; z-index: 2; left: 0; top: 0; bottom: 0; width: 12px; }
@@ -337,6 +336,7 @@ body[data-muted] #aura { opacity: 0.3; }
   #sessions, #sessions > nav { transition: none; }
   #caption[data-kind="step"], #aura .rim { animation: none; }
   #caption { transform: none; }
+  #zoom { animation: none; }
   #mute .slash { transition: none; }
   #composer[data-working]::before { animation: none; background-size: 100% 100%; opacity: 0.25; }
   :is(#stage, #ghost, #proof)::before, :is(#stage, #ghost, #proof)::after { transition: none; }

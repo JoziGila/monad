@@ -61,8 +61,9 @@
     label:not([class]) { display: grid; gap: 0.4em; font-size: 0.875em; font-weight: 500; }
 
     table:not([class]) { width: 100%; border-collapse: collapse; font-size: 0.875em; font-variant-numeric: tabular-nums; }
-    table:not([class]) th { text-align: left; font-weight: 500; color: var(--muted-foreground); padding: 0 0.75em 0.6em; border-bottom: 1px solid var(--border); }
-    table:not([class]) td { padding: 0.7em 0.75em; border-bottom: 1px solid var(--border); }
+    table:not([class]) :is(th, td) { border-bottom: 1px solid var(--border); }
+    table:not([class]) th { text-align: left; font-weight: 500; color: var(--muted-foreground); padding: 0 0.75em 0.6em; }
+    table:not([class]) td { padding: 0.7em 0.75em; }
     table:not([class]) :is(th, td):first-child { padding-left: 0; }
     table:not([class]) :is(th, td):last-child { padding-right: 0; }
     :is(td, th).num { text-align: right; }

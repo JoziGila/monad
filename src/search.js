@@ -38,15 +38,14 @@ export async function startSearch({ state, log = () => {} }) {
     cwd: src, stdio: ["ignore", "ignore", "pipe"],
     env: { ...keyless(), SEARXNG_SETTINGS_PATH: settings, SEARXNG_PORT: String(port), SEARXNG_BIND_ADDRESS: "127.0.0.1" },
   });
-  let tail = "";
+  let tail = "", closing = false;
+  const url = `http://127.0.0.1:${port}`;
   child.stderr.on("data", (d) => { tail = (tail + d).slice(-2000); });
   child.on("error", (e) => log(`! SearXNG didn't start (${e.message}); searching DuckDuckGo`));
   child.on("exit", (code) => {
     if (code && !closing) log(`! SearXNG stopped (exit ${code}); searching DuckDuckGo. ${tail.trim().split("\n").pop() || ""}`);
     if (process.env.SEARXNG_URL === url) delete process.env.SEARXNG_URL;
   });
-  let closing = false;
-  const url = `http://127.0.0.1:${port}`;
   process.env.SEARXNG_URL = url;   // shells and helpers inherit it; bin/web falls back to DuckDuckGo until it answers
   log(`search: SearXNG at ${url}`);
   return { url, close() { closing = true; child.kill(); } };

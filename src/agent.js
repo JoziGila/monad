@@ -147,8 +147,6 @@ export async function createAgent({
       return { message: { customType: "monad_now", content: now(), display: false } };
     });
 
-    // a codemode script keeps its whole output unless it asks otherwise: a guide page read in one
-    // script arrives uncut, not with its middle (often the part that matters) left out
     pi.on("tool_call", (e) => scriptLimit(e.toolName, e.input));
     hush(pi);   // and no shell of its own ever holds a key
 

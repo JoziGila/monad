@@ -1,4 +1,4 @@
-// Self-report: what doesn't fit, images that didn't load, and active-tab screenshotting (modern-screenshot).
+// Self-report: what doesn't fit, images that didn't load, and a picture of the screen when asked to look.
 
 const SPILL = 6;   // a few px into dock margin isn't a real cut
 

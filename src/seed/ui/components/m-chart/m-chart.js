@@ -70,7 +70,7 @@ function curve(pts) {
 
 const el = (tag, attrs = {}, text) => {
   const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined) e.setAttribute(k, v);
   if (text !== undefined) e.textContent = text;
   return e;
 };
@@ -175,7 +175,7 @@ customElements.define("m-chart", class extends HTMLElement {
     const n = d.labels.length, iw = W - left - right, ih = H - top - bottom;
     const x = (i) => left + (bar ? (i + 0.5) * (iw / n) : n === 1 ? iw / 2 : (i * iw) / (n - 1));
     const y = (v) => top + ih - ((v - lo) / (hi - lo)) * ih;
-    this.geom = { x, y, n, W, H, top, bottom, ih };
+    this.geom = { x, n, W };   // what hover needs
 
     const svg = this.svg;
     svg.replaceChildren();
@@ -233,7 +233,7 @@ customElements.define("m-chart", class extends HTMLElement {
       const i = d.labels.findIndex((l, k) => hl === l || hl === String(k));
       if (i >= 0) {
         const vy = y(d.series[0].values[i]);
-        svg.append(el("text", { class: "note", x: x(i), y: Math.max(14, vy - (bar ? 24 : 12)), "text-anchor": i > n * 0.7 ? "end" : i < n * 0.3 ? "start" : "middle" }, note));
+        svg.append(el("text", { class: "note", x: x(i), y: Math.max(14, vy - 12), "text-anchor": i > n * 0.7 ? "end" : i < n * 0.3 ? "start" : "middle" }, note));
       }
     }
 

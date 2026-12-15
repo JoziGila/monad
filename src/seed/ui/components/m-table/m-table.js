@@ -26,6 +26,7 @@ const num = (s) => {
   return isNaN(n) ? null : m[1] === "-" || m[1] === "−" ? -n : n;
 };
 const text = (cell) => (cell?.textContent || "").trim().replace(/\s+/g, " ");
+const heading = (th) => text(th).replace(/[↑↓]/g, "").trim();   // a column's name, without its sort arrow
 
 customElements.define("m-table", class extends HTMLElement {
   connectedCallback() {
@@ -42,7 +43,7 @@ customElements.define("m-table", class extends HTMLElement {
   /** Every row as an object keyed by header text; numeric cells as numbers. */
   get rows() { return this.body.map((r) => this.record(r)); }
   record(r) {
-    const names = this.heads.map((h, i) => text(h).replace(/[↑↓]/g, "").trim() || `col${i + 1}`);
+    const names = this.heads.map((h, i) => heading(h) || `col${i + 1}`);
     return Object.fromEntries(names.map((n, i) => {
       const t = text(r.cells[i]);
       return [n, this.heads[i]?.dataset.sort === "num" ? num(t) : t];
@@ -64,7 +65,7 @@ customElements.define("m-table", class extends HTMLElement {
   get state() {
     const th = this.heads.find((h) => h.hasAttribute("aria-sort")), all = this.body.length, shown = this.body.filter((r) => !r.hidden).length;
     const parts = [];
-    if (th) parts.push(`sorted by ${text(th).replace(/[↑↓]/g, "").trim()} ${th.getAttribute("aria-sort")}`);
+    if (th) parts.push(`sorted by ${heading(th)} ${th.getAttribute("aria-sort")}`);
     if (shown < all) parts.push(`${shown} of ${all} rows shown`);
     return parts.join(", ") || undefined;
   }
@@ -84,7 +85,7 @@ customElements.define("m-table", class extends HTMLElement {
   /** Sort by a column (its index or header text); direction toggles unless given. */
   sort(col, dir) {
     const heads = this.heads;
-    const c = typeof col === "number" ? col : heads.findIndex((h) => text(h).replace(/[↑↓]/g, "").trim().toLowerCase() === String(col).toLowerCase());
+    const c = typeof col === "number" ? col : heads.findIndex((h) => heading(h).toLowerCase() === String(col).toLowerCase());
     const th = heads[c];
     if (!th) return;
     dir ??= th.getAttribute("aria-sort") === "descending" ? "ascending" : "descending";

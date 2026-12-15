@@ -5,12 +5,12 @@ import { Idiomorph } from "/vendor/idiomorph.js";
 import { VOID, tagEnd } from "/page/html.js";
 import { createZoom, ZOOMABLE } from "/page/zoom.js";
 import { createReporter, overflow } from "/page/report.js";
-import { createSessions } from "/page/sessions.js";
+import { createSessions, hm } from "/page/sessions.js";
 import { createVoice } from "/page/voice.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
-const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status");
+const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status"), composer = $("#composer");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // theme.css's curve (a module runs only once the stylesheets before it have loaded); a theme
 // without one gets CSS's own default, as the stylesheets do
@@ -42,7 +42,7 @@ function receive(msg) {
       return inOrder(async () => { await prepaint(msg.html); render(msg.html, msg); });
     case "stream": return streamed(msg);
     case "change": return changed(msg.path);
-    case "state": return presence(msg.state, msg.since, msg.wake);
+    case "state": return presence(msg.state, msg.wake);
     case "said": return say(msg.text, "you");
     case "notice": return say(msg.text, msg.level);
     case "reload": return location.reload();
@@ -475,20 +475,18 @@ addEventListener("resize", () => {
 
 let captionTimer, steps = 0;
 
-function presence(next, at, wake) {
+function presence(next, wake) {
   if (next === "working" && state !== "working") steps = 0;
   const finished = state === "working" && next === "idle";
   state = next;
-  orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
-  $("#composer").toggleAttribute("data-working", next === "working");
+  orbState();
+  composer.toggleAttribute("data-working", next === "working");
   placeholder();
-  statusEl.removeAttribute("data-on"); statusEl.title = "";
+  const back = next === "idle" && wake?.at;
+  statusEl.toggleAttribute("data-on", !!back);
+  statusEl.title = back ? "Monad will check back by itself then" : "";
+  if (back) statusEl.textContent = `back ${hm(wake.at)}`;
   if (next === "idle") {
-    if (wake?.at) {
-      statusEl.textContent = `back ${hm(wake.at)}`;
-      statusEl.setAttribute("data-on", "");
-      statusEl.title = "Monad will check back by itself then";
-    }
     unbusy();
     // a clear finish: the work line says so, then goes quiet
     if (finished && (caption.dataset.kind === "step" || caption.dataset.kind === "you")) say(steps > 1 ? `Done · ${steps} steps` : "Done", "done");
@@ -558,18 +556,20 @@ function say(text, kind = "you") {
   if (kind === "heard" || kind === "said") fadeCaption(4000 + text.length * 30);   // spoken words, with captions on
 }
 
-const hm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function fadeCaption(ms) { clearTimeout(captionTimer); captionTimer = setTimeout(() => caption.removeAttribute("data-on"), ms); }
 
 function grow() { input.style.height = "auto"; input.style.height = input.scrollHeight + "px"; }
+function clearInput() { input.value = ""; grow(); composer.removeAttribute("data-typing"); orbState(); }
+// idle, the orb listens while they type in the box
+function orbState() { orb.dataset.state = state === "idle" && document.activeElement === input && input.value ? "listening" : state; }
 
-$("#composer").addEventListener("submit", (e) => { e.preventDefault(); speak(); });
+composer.addEventListener("submit", (e) => { e.preventDefault(); speak(); });
 input.addEventListener("input", () => {
   grow();
-  $("#composer").toggleAttribute("data-typing", !!input.value.trim());
-  if (state === "idle") orb.dataset.state = input.value ? "listening" : "idle";
+  composer.toggleAttribute("data-typing", !!input.value.trim());
+  orbState();
 });
-input.addEventListener("blur", () => { if (state === "idle") orb.dataset.state = "idle"; });
+input.addEventListener("blur", orbState);
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); speak(); }
   // what they type is the box's: a page's own keys (a game's space, WASD, arrows) never take it
@@ -580,10 +580,10 @@ function speak() {
   const text = input.value.trim();
   if (!text) return;
   const msg = { type: "say", text, about: zoom.current?.about, page: pageState() };
-  if (ws?.readyState !== 1) { unsent = msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); input.value = ""; grow(); return; }
+  if (ws?.readyState !== 1) { unsent = msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); clearInput(); return; }
   send(msg);
   say(text, "you");
-  input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
+  clearInput();
   presence("working");
 }
 
@@ -609,7 +609,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {   // one step back: their draft, an open card, the past, then the turn itself
     const typing = document.activeElement === input;
-    if (typing && input.value) { input.value = ""; grow(); orb.dataset.state = state; }
+    if (typing && input.value) clearInput();
     else if (zoom.current) zoom.close();
     else if (past) send({ type: "scrub", step: 1e9 });
     else if (typing && state === "working") send({ type: "stop" });

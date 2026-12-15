@@ -35,7 +35,7 @@ export function createSessions({ send, done }) {
       const shot = el("span", { className: "shot" });
       if (s.picture) shot.style.backgroundImage = `url("${s.picture}")`;
       else shot.textContent = s.title.trim()[0] || "·";
-      const meta = el("span", { className: "meta", textContent: `${time(s.modified)} · ${count(s.screens)}` });
+      const meta = el("span", { className: "meta", textContent: `${hm(s.modified)} · ${count(s.screens)}` });
       const button = el("button", { type: "button", className: "row", onclick: () => (s.current ? close() : pick(s.id)) },
         shot, el("span", { className: "name", textContent: s.title }), meta);
       if (s.current) button.setAttribute("aria-current", "true");
@@ -76,7 +76,8 @@ function el(tag, props, ...children) {
   return node;
 }
 const count = (n) => (n ? `${n} screen${n === 1 ? "" : "s"}` : "no screens yet");
-const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** A time as 14:05. */
+export const hm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function day(iso) {
   const d = new Date(iso), today = new Date();
   const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);

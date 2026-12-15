@@ -62,14 +62,13 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const aloud = journal(world.path("log", "voice.jsonl"));
   let voice = null;                   // { page, talk }: the conversation going on, if any
 
-  let state = "idle", since = 0, wake = null, missed = false, idle = [];
+  let state = "idle", wake = null, missed = false, idle = [];
   const setState = (next, nextWake = null) => {
     const at = nextWake?.at ?? null;
     if (next === state && at === (wake?.at ?? null)) return;
     state = next;
-    since = next === "working" ? Date.now() : 0;
     wake = next === "idle" && at ? { at } : null;
-    screen.broadcast({ type: "state", state, since, wake });
+    screen.broadcast({ type: "state", state, wake });
     if (state === "idle" && missed) { missed = false; recheck(); }
     if (state === "idle") for (const fn of idle.splice(0)) fn();
   };
@@ -177,7 +176,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const onPage = async (msg, page) => {
     switch (msg.type) {
       case "hello":
-        page.send(JSON.stringify({ type: "state", state, since, wake }));
+        page.send(JSON.stringify({ type: "state", state, wake }));
         resized(page);
         break;
       case "say": {
@@ -199,7 +198,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         if (screen.overlaid || !(await connect.ready())) {
           waiting = message;
           setState("idle", agent.wake);
-          page.send(JSON.stringify({ type: "state", state, since, wake }));   // the page set itself working
+          page.send(JSON.stringify({ type: "state", state, wake }));   // the page set itself working
           if (!screen.overlaid) connect.open();
           break;
         }

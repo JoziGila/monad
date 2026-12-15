@@ -106,7 +106,6 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #caption[data-kind="monad"] { color: var(--foreground); white-space: normal; text-wrap: pretty; max-width: min(680px, 92vw); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 #caption[data-kind="step"] { animation: step-in 1.6s var(--ease-out) infinite alternate; }
 @keyframes step-in { from { opacity: 0.55; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { #caption[data-kind="step"] { animation: none; } }
 
 /* Voice. One button opens it; then the composer is the conversation's bar: the sound itself as a
    wave, listening or thinking where the placeholder was, captions, mute and End. Typing still works. */
@@ -180,7 +179,6 @@ body[data-voice="connecting"] #aura { opacity: 0.45; }
 html:not(.dark) #aura .glow { opacity: calc(0.1 + var(--level, 0) * 0.22); }
 /* muted, it is only there */
 body[data-muted] #aura { opacity: 0.3; }
-@media (prefers-reduced-motion: reduce) { #aura .rim { animation: none; } #mute .slash { transition: none; } }
 
 #composer {
   pointer-events: auto; position: relative;
@@ -223,7 +221,6 @@ body[data-muted] #aura { opacity: 0.3; }
 }
 #composer[data-working]::before { opacity: 0.5; animation: sweep 1.6s var(--ease-out) infinite; }
 @keyframes sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
-@media (prefers-reduced-motion: reduce) { #composer[data-working]::before { animation: none; background-size: 100% 100%; opacity: 0.25; } }
 
 #status {
   font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); white-space: nowrap;
@@ -341,4 +338,7 @@ body[data-muted] #aura { opacity: 0.3; }
 @media (prefers-reduced-motion: reduce) {
   #orb, #orb::after { animation: none !important; }
   #sessions, #sessions > nav { transition: none; }
+  #caption[data-kind="step"], #aura .rim { animation: none; }
+  #mute .slash { transition: none; }
+  #composer[data-working]::before { animation: none; background-size: 100% 100%; opacity: 0.25; }
 }

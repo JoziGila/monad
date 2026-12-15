@@ -90,6 +90,7 @@ const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<
 export function createConnect({ runtime, agent, show, done }) {
   let flow = null;
   let answer = null;
+  let claudeIn = false;   // Claude Code said it is signed in; asked again only after a sign-in error opens this
 
   const frame = (body, aside = "") => `
 <main id="connect" class="grid h-full w-full max-w-5xl mx-auto grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-16 items-center">
@@ -220,11 +221,11 @@ export function createConnect({ runtime, agent, show, done }) {
     async ready() {
       const { model } = agent.session;
       if (!model) return false;
-      if (model.provider === BRIDGE_PROVIDER) return (await claudeStatus()).loggedIn === true;
+      if (model.provider === BRIDGE_PROVIDER) return (claudeIn ||= (await claudeStatus()).loggedIn === true);
       try { return runtime.hasConfiguredAuth(model.provider) || (await runtime.checkAuth(model.provider)) !== undefined; }
       catch { return false; }
     },
-    open() { flow?.controller.abort(); flow = null; choose(); },
+    open() { claudeIn = false; flow?.controller.abort(); flow = null; choose(); },
     event({ action, values = {} }) {
       if (action === "monad.login") return login(values.provider, values.type || "oauth");
       if (action === "monad.pick") return pick(values.kind);

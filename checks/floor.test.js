@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const candidate = process.env.MONAD_CANDIDATE || join(import.meta.dirname, "..");
 const { startMonad } = await import(join(candidate, "src", "monad.js"));
-const { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } = await import(join(candidate, "test", "faux.js"));
+const { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput, until } = await import(join(candidate, "test", "faux.js"));
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 
 test("the candidate starts, serves its page, speaks through present and hears a tap", async () => {
@@ -27,8 +27,9 @@ test("the candidate starts, serves its page, speaks through present and hears a 
     return fauxAssistantMessage([fauxToolCall("present", { html: screen })]);
   }));
   const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-floor-")), port: 0, model: f.model, modelRuntime: f.runtime });
-  const browser = await chromium?.launch();
+  let browser;
   try {
+    browser = await chromium?.launch();
     const res = await fetch(app.url);
     assert.equal(res.status, 200);
     assert.match(await res.text(), /id="stage"/);
@@ -45,9 +46,8 @@ test("the candidate starts, serves its page, speaks through present and hears a 
     assert.ok(shown && !shown.isError, "present returned without error");
     assert.ok(shown.content.some((c) => c.type === "image"), "present hands back a picture of their screen");
     await page.click("#b");
-    await new Promise((r) => setTimeout(r, 1500));
+    await until("a tap reaches the agent", () => /tap/.test(heard), 10_000);
     await app.agent.session.waitForIdle();
-    assert.match(heard, /tap/, "a tap reaches the agent");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

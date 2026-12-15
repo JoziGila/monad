@@ -124,6 +124,7 @@ export function createServer({ src, world, screen, onPage, onSound, lock = async
       if (binary) return onSound(raw, page);          // the microphone, while its page has the voice
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
+      if (!msg || typeof msg !== "object") return;   // "null" or 1 parses too
       if (msg.type === "hello") detach = screen.attach(page, msg.viewport);
       onPage(msg, page);
     });

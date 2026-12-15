@@ -53,7 +53,8 @@ export function createScreen(world) {
   const current = () => (overlay ? { type: "view", v: -2, html: overlay } : { type: "view", v, file, html });
   // a page's stage size; the person's own page sets the screen's
   const see = (vp, page) => {
-    if (!vp) return;
+    const whole = Array.isArray(vp?.window) && vp.window.length === 2 && [vp.width, vp.height, ...vp.window].every(Number.isFinite);
+    if (!whole) return;   // a page's word: only a whole viewport counts
     page.viewport = vp;
     if (page === theirs()) viewport = vp;
   };
@@ -146,6 +147,7 @@ export function createScreen(world) {
 
     /** A page reported how a version rendered (or viewport resized); only the active tab counts. */
     rendered(report, page) {
+      report = { ...report, problems: Array.isArray(report.problems) ? report.problems.map(String) : [] };
       if (page.probe) {
         // a resize also reports; only the answer to the view counts
         if (report.reply && report.v === waiting?.v && waiting.page === page) { lastReport = report; waiting.resolve(report); }

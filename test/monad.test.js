@@ -286,7 +286,10 @@ e2e("a page message that fails is a notice, never the end of Monad", async () =>
   const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
   await new Promise((r, j) => { ws.on("open", r); ws.on("error", j); });
   ws.send(JSON.stringify({ type: "event", action: 1 }));
-  await new Promise((r) => setTimeout(r, 200));
+  ws.send("null");
+  ws.send(JSON.stringify({ type: "hello", viewport: {} }));
+  ws.send(JSON.stringify({ type: "render", v: app.screen.version }));
+  await new Promise((r) => setTimeout(r, 1000));   // the refit check runs 800 ms after a render
   ws.close();
   assert.equal((await fetch(`${app.url}/healthz`)).status, 200, "still up");
   assert.equal(heading("<h1>Mail &#99999999; &amp; more</h1>"), "Mail &#99999999; & more", "a code point past Unicode is left as written");

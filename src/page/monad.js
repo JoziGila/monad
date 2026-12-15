@@ -99,7 +99,7 @@ function render(html, { v, look = false } = {}) {
   version = v;
   unbusy();
   runScripts();
-  if (v >= 0) reporter.settle(v, { look });   // a look back or a sign-in has nothing to report, and its report would take the live screen's problems
+  reporter.settle(v, { look });
 }
 
 // Streaming: cut only at complete elements so no half-sentence or empty box flashes.
@@ -381,8 +381,9 @@ const reporter = createReporter({ stage, problems, send, loaded, getVersion: () 
 // Every event has this shape: a tap, a form or a change wakes the agent now; an opened card waits
 // for the next thing they say.
 function event(action, { target, label, values = {} }, deliver = "now") {
-  if (past && deliver === "now") follow = true;   // acting on an earlier screen brings it back: the answer lands here
-  return send({ type: "event", action, target, label, values, deliver, v: version, page: pageState() });
+  const sent = send({ type: "event", action, target, label, values, deliver, v: version, page: pageState() });
+  if (sent && past && deliver === "now") follow = true;   // acting on an earlier screen brings it back: the answer lands here
+  return sent;
 }
 
 // What they changed on the page: every named control not at the value it came with, and how each

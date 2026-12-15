@@ -111,6 +111,7 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
   async function settle(v, opts = {}) {
     clearTimeout(settleTimer);
     const mine = ++settling;
+    if (v < 0) return;   // a look back or a sign-in reports nothing, and a pending report of the screen before it is void
     await loaded(stage, stage.querySelector("img") ? 2500 : 800);
     if (mine === settling) settleTimer = setTimeout(() => report(v, { ...opts, reply: true }), reduced ? 0 : 60);
   }

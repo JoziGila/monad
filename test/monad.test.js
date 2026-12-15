@@ -460,6 +460,37 @@ e2e("looking back scrubs world/.git commits and returns to live", async () => {
   await page.waitForSelector("#stage:not([data-past]) #card");
 });
 
+e2e("looking back while a new screen settles never reports the past screen as the new one", async () => {
+  const empty = `<m-table id="t"><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></m-table>
+<script>customElements.whenDefined("m-table").then(() => t.filter(() => false))</script>`;
+  // two screens with that problem: the one a step back depends on whether the new one is committed yet
+  for (const file of ["empty.html", "empty2.html"]) {
+    script.push(() => fauxAssistantMessage([present({ file, html: empty })]));
+    await said(`show ${file}`);
+    await settle();
+    assert.match(lastPresent().content.map((c) => c.text).join(""), /shows 0 of 1 rows/);
+  }
+  // an image that never answers holds the new screen's report for 2.5 s: time enough to look back
+  script.push(() => fauxAssistantMessage([present({ file: "home.html", html: `<main id="slow"><h1>Slow</h1><img src="http://10.255.255.1/x.png" alt=""></main>` })]));
+  await page.evaluate(() => {
+    const send = (window.realSend = WebSocket.prototype.send);
+    window.sentReports = [];
+    WebSocket.prototype.send = function (d) { if (typeof d === "string" && d.includes('"type":"render"')) window.sentReports.push(d); return send.call(this, d); };
+  });
+  await said("a slow screen");
+  await page.waitForSelector("#stage #slow");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.waitForSelector("#stage[data-past] m-table");
+  await settle();
+  await pause(300);   // their page's report, had it gone, comes 2.5 s after the view: in by now
+  assert.doesNotMatch(lastPresent().content.map((c) => c.text).join(""), /shows 0 of 1 rows/, "the past screen's problem isn't the new screen's");
+  // with a probe the server goes by the probe's report, so their page's own reports are what show it
+  const sent = await page.evaluate(() => { WebSocket.prototype.send = window.realSend; return window.sentReports; });
+  assert.ok(!sent.some((r) => r.includes("shows 0 of 1 rows")), "their page reported the past screen as the new one");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#stage:not([data-past]) #slow");
+});
+
 e2e("draft edits stay private until present, which returns a screenshot", async () => {
   writeFileSync(app.world.path("ui", "home.html"), `<main id="m"><h1 id="t">Draft only</h1></main>`);
   await pause(400);

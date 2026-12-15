@@ -5,7 +5,8 @@
 // pictured with every tab closed, and a phone never lays out proofs or sends pictures.
 //
 // The probe signs in with a secret cookie known only to this process, from this machine. A cookie,
-// not a header: Chromium sends it only to Monad, never to the other sites a screen loads from.
+// not a header: Chromium sends it only to Monad, never to the other sites a screen loads from; and
+// httpOnly, so no script on a screen can read it.
 // Without Playwright or Chromium, there is no probe and the person's own page does the work.
 
 import { randomBytes } from "node:crypto";
@@ -35,7 +36,7 @@ export async function startBrowser({ url, log = () => {} }) {
     const theme = viewport.dark ? "dark" : "light";
     if (!page || page.isClosed()) {
       context = await browser.newContext({ viewport: want, colorScheme: theme, deviceScaleFactor: 1 });
-      await context.addCookies([{ name: PROBE_COOKIE, value: secret, url }]);
+      await context.addCookies([{ name: PROBE_COOKIE, value: secret, url, httpOnly: true, sameSite: "Strict" }]);   // no page script reads it
       page = await context.newPage();
       await page.goto(`${url}/?probe=1`, { waitUntil: "load" });
     } else {

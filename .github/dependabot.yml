@@ -1,0 +1,6 @@
+# Keeps the pinned actions in ci.yml current: a weekly pull request per update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

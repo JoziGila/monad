@@ -32,14 +32,25 @@ export function overflow(stage) {
     }
     return false;
   };
-  const cut = [];
+  // one walk of the stage: what spills past its edge, what a box hides, and text too small to read
+  const cut = [], hidden = [], tiny = [];
   let worstY = 0, worstX = 0;
   for (const el of stage.querySelectorAll("*")) {
-    const b = over(el);
-    if (!b || getComputedStyle(el).position === "fixed" || clipped(el)) continue;
-    worstY = Math.max(worstY, b.bottom - bottom);
-    worstX = Math.max(worstX, b.right - right);
-    if (!cut.some((c) => c.contains(el))) cut.push(el);
+    const o = getComputedStyle(el), b = over(el);
+    if (b && o.position !== "fixed" && !clipped(el)) {
+      worstY = Math.max(worstY, b.bottom - bottom);
+      worstX = Math.max(worstX, b.right - right);
+      if (!cut.some((c) => c.contains(el))) cut.push(el);
+    }
+    // a part that scrolls itself still lets them reach it, and an ellipsis or a clamp is cut on purpose
+    if ((o.overflowX !== "visible" || o.overflowY !== "visible") && !/auto|scroll/.test(o.overflowY + o.overflowX)
+      && o.textOverflow !== "ellipsis" && !(o.webkitLineClamp && o.webkitLineClamp !== "none")) {
+      const dy = el.scrollHeight - el.clientHeight, dx = el.scrollWidth - el.clientWidth;
+      if ((dy >= 3 || dx >= 3) && !hidden.some((h) => h.el.contains(el))) hidden.push({ el, dy, dx });
+    }
+    // wherever its size came from (an arbitrary text-[10px] too)
+    if (!el.closest("svg") && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
+      && parseFloat(o.fontSize) < 12.5 && o.visibility !== "hidden" && el.getClientRects().length) tiny.push(el);
   }
   const found = [];
   if (cut.length && (worstY > SPILL || worstX > SPILL)) {
@@ -49,25 +60,8 @@ export function overflow(stage) {
     found.push(`cut off: the screen is ${parts.join(" and ")} for the ${v.width}×${v.height} stage (${cut.slice(0, 4).map(describe).join("; ")}).`);
   }
   stage.toggleAttribute("data-cut", worstY > SPILL);   // what doesn't fit stays in view, faded where it is cut
-  const hidden = [];
-  for (const el of stage.querySelectorAll("*")) {
-    const o = getComputedStyle(el);
-    if (o.overflowX === "visible" && o.overflowY === "visible") continue;
-    if (/auto|scroll/.test(o.overflowY + o.overflowX)) continue;   // a part that scrolls itself still lets them reach it
-    if (o.textOverflow === "ellipsis" || (o.webkitLineClamp && o.webkitLineClamp !== "none")) continue;
-    const dy = el.scrollHeight - el.clientHeight, dx = el.scrollWidth - el.clientWidth;
-    if ((dy < 3 && dx < 3) || hidden.some((h) => h.contains(el))) continue;
-    hidden.push(el);
-    if (hidden.length <= 4) {
-      found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}.`);
-    }
-  }
-  // text too small to read on this stage, wherever its size came from (an arbitrary text-[10px] too)
-  const tiny = [];
-  for (const el of stage.querySelectorAll("*")) {
-    if (el.closest("svg") || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
-    const o = getComputedStyle(el);
-    if (parseFloat(o.fontSize) < 12.5 && o.visibility !== "hidden" && el.getClientRects().length) tiny.push(el);
+  for (const { el, dy, dx } of hidden.slice(0, 4)) {
+    found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}.`);
   }
   // a table whose rows are all hidden (a filter that passes nothing) reads as an empty answer
   for (const t of stage.querySelectorAll("table")) {

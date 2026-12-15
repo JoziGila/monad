@@ -10,6 +10,12 @@ import { stepNote } from "./voice.js";
 
 export const stepsFile = (dir, name) => join(dir, `${name}.steps`);
 
+/** Whether process `pid` is still there: a watcher that died leaves its .pid behind. */
+export function alive(pid) {
+  if (!(pid > 0)) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }   // there, just not ours to signal
+}
+
 export default function (pi) {
   const name = process.env.MONAD_HELPER;
   if (name) noteSteps(pi, stepsFile(join(".state", "helpers"), name));   // a run in the foreground prints its own way

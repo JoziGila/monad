@@ -13,7 +13,7 @@
 // marked as the inbox's, never as theirs.
 
 import hush from "./hush.js";
-import { stepsFile } from "./steps.js";
+import { alive, stepsFile } from "./steps.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
@@ -565,12 +565,6 @@ function pids(dir) {
   let names;
   try { names = readdirSync(dir).filter((n) => n.endsWith(".pid")).map((n) => n.slice(0, -4)).sort(); } catch { return []; }
   return names.map((name) => { try { return [name, Number(readFileSync(join(dir, `${name}.pid`), "utf8"))]; } catch { return [name, 0]; } });
-}
-
-/** Whether process `pid` is still there: a watcher that died leaves its .pid behind. */
-function alive(pid) {
-  if (!(pid > 0)) return false;
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
 const base64 = (dataUrl) => dataUrl.slice(dataUrl.indexOf(",") + 1);

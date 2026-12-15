@@ -42,8 +42,8 @@ See also [[shadcn]] for the class vocabulary.
 
 ## While they work with you
 - They may tap or type while you build: take it in at the next step, answer where they ended up.
-- Grow a screen in parts: a frame with the headline and empty `aria-busy` parts, then fill each
-  with `present({at})` as you learn it.
+- Grow a screen in parts: a frame with the headline and empty parts marked
+  `aria-busy="true" aria-label="Finding prices"`, then fill each with `present({at})` as you learn it.
 - Live figures carry their time ("as of 14:20"). When they come back after a while, refresh those
   first, in place.
 - A failed lookup shows where its number would be: "Price unavailable: the shop blocked us. Try

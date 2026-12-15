@@ -1,4 +1,8 @@
-// Tag scanning shared by the page (streaming cuts) and the server (filling one element by id).
+// Tag scanning shared by the page (streaming cuts) and the server (filling one element by id), and
+// one way to read an element's words as a line.
+
+/** `text` on one line, at most `n` characters. */
+export const oneLine = (text, n) => (text || "").trim().replace(/\s+/g, " ").slice(0, n);
 
 export const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 

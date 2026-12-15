@@ -1,13 +1,11 @@
 // Depth without a round trip: any card with `.detail` or `data-zoom` opens large in place.
 // The agent hears about it quietly (`deliver: "later"`) as context for the next thing you say.
 
+import { oneLine } from "/page/html.js";
+
 export const ZOOMABLE = "[data-zoom], :has(> .detail)";
 
-const titleOf = (el) =>
-  (el.querySelector("h1, h2, h3, h4, strong")?.textContent ||
-    el.getAttribute("aria-label") ||
-    el.textContent ||
-    "").trim().replace(/\s+/g, " ").slice(0, 60);
+const titleOf = (el) => oneLine(el.querySelector("h1, h2, h3, h4, strong")?.textContent || el.getAttribute("aria-label") || el.textContent, 60);
 
 /** Uniform scale (by width) + clipPath reveal so card text never stretches during zoom. */
 function morphFrames(small, big, el) {

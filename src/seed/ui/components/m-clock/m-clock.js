@@ -1,7 +1,7 @@
 // <m-clock></m-clock>  The time, large and quiet, with the date beneath. Ticks on its own.
 // zone="Asia/Tokyo" (default: theirs), label="Tokyo" (before the date), seconds, size="sm" (compact).
 customElements.define("m-clock", class extends HTMLElement {
-  static observedAttributes = ["zone", "seconds", "label", "size"];
+  static observedAttributes = ["zone", "seconds", "label"];   // size is styled by :host([size]) alone
   connectedCallback() {
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" }).innerHTML = `

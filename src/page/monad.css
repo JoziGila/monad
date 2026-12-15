@@ -44,6 +44,8 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 
 #stage { transition: filter 400ms var(--ease-out); }
 #stage[data-past] { filter: saturate(0.35) brightness(0.92); }
+/* a screen that doesn't fit stays in view, softly faded where it is cut, until Monad fits it in place */
+#stage[data-cut] { mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent); }
 
 #proof { visibility: hidden; pointer-events: none; z-index: -1; }
 #proof[data-hold] { visibility: visible; z-index: 50; background: var(--background); }
@@ -99,10 +101,7 @@ html.dark { --composer-shadow: 0 0 0 1px oklch(0 0 0 / 0.4), 0 16px 40px -12px o
 #caption[data-on] { opacity: 1; transform: none; }
 #caption[data-kind="you"]::before { content: "you"; font-family: var(--font-mono); font-size: 11px; opacity: 0.6; margin-right: 0.75em; }
 #caption[data-kind="error"] { color: var(--destructive); white-space: normal; }
-/* a screen that doesn't fit stays in view, softly faded where it is cut, until Monad fits it in place */
-#stage[data-cut] { mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent); }
-/* the work line: Monad's own words lead, on up to two lines (the dock keeps room for two, so they never cover the screen); a step it is on is quieter */
-/* words, theirs or Monad's, wrap to two lines at most */
+/* the work line: words, theirs or Monad's, on up to two lines (the dock keeps room for two, so they never cover the screen); a step it is on is quieter */
 #caption:is([data-kind="monad"], [data-kind="heard"], [data-kind="said"]) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 #caption[data-kind="monad"] { color: var(--foreground); text-wrap: pretty; max-width: min(680px, 92vw); }
 #caption[data-kind="step"] { animation: step-in 1.6s var(--ease-out) infinite alternate; }
@@ -157,7 +156,7 @@ body[data-captions] { --dock: 140px; }
    assistant. A thin bright rim and a wide blurred glow; both swell with --level (whoever is
    speaking) and turn slowly. It sits above the stage but never takes a click or covers content. */
 #aura { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 700ms var(--ease-out); }
-body[data-voice="live"] #aura, body[data-voice="connecting"] #aura { opacity: 1; }
+body[data-voice="live"] #aura { opacity: 1; }
 body[data-voice="connecting"] #aura { opacity: 0.45; }
 /* a ring is masked to the window's edge; the glow is that ring, blurred after masking
    (a filter on the masked element itself runs before its mask and leaves a hard band) */
@@ -209,9 +208,7 @@ body[data-muted] #aura { opacity: 0.3; }
 #enter {
   font-family: var(--font-mono); font-size: 11px; line-height: 1; color: var(--muted-foreground);
   border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; background: var(--muted);
-  opacity: 0; transform: scale(0.9); transition: opacity var(--dur-1), transform var(--dur-1) var(--ease-out);
 }
-#composer[data-typing] #enter { opacity: 1; transform: none; }
 #composer:not([data-typing]) #enter { display: none; }
 
 /* the instant "got it": a light runs along the composer's top edge while Monad works */

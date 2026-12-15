@@ -2,7 +2,7 @@
 // It never decides what to show. That is the agent's job.
 
 import { Idiomorph } from "/vendor/idiomorph.js";
-import { VOID, tagEnd } from "/page/html.js";
+import { VOID, oneLine, tagEnd } from "/page/html.js";
 import { createZoom, ZOOMABLE } from "/page/zoom.js";
 import { createReporter, overflow } from "/page/report.js";
 import { createSessions, hm } from "/page/sessions.js";
@@ -66,7 +66,7 @@ const inOrder = (fn) => (chain = chain.then(fn).catch((e) => problems.push(`erro
 const known = new Set();
 function prepaint(html) {
   const fresh = new Set();
-  for (const m of html.matchAll(/\bclass\s*=\s*["']([^"']*)["']/g)) for (const c of m[1].split(/\s+/)) if (c && !known.has(c)) fresh.add(c);
+  for (const m of html.matchAll(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) for (const c of (m[1] ?? m[2]).split(/\s+/)) if (c && !known.has(c)) fresh.add(c);
   if (!fresh.size) return;
   for (const c of fresh) known.add(c);
   const probe = document.createElement("div");
@@ -89,6 +89,7 @@ function render(html, { v, look = false } = {}) {
   enter(added);
   glide(before);
   if (v >= 0 && !past) marked(added);
+  else if (v < 0) revalued = [];   // a look back or an overlay: what changed there is no news
   delete stage.dataset.building;
   if (zoom.current && !zoom.current.src.isConnected) zoom.close(true);
   if (v !== -1 && past) scrubbed({ live: true });
@@ -116,7 +117,7 @@ function streamed(msg) {
     const cut = whole(s.text);
     if (!streams.has(msg.id) || cut === s.cut) return;
     const into = s.at ? stage.querySelector(`#${CSS.escape(s.at)}`) : stage;
-    if (!into || !stage.contains(into)) return;
+    if (!into) return;
     await prepaint(cut);
     if (!streams.has(msg.id)) return;
     if (!s.cut) clear(into);
@@ -184,7 +185,7 @@ function enter(nodes) {
   if (reduced) return;
   const fresh = new Set(nodes);
   for (const n of nodes) {
-    if (fresh.has(n.parentElement) || !n.animate || RAW.has(n.localName) || !n.isConnected) continue;
+    if (fresh.has(n.parentElement) || RAW.has(n.localName) || !n.isConnected) continue;
     n.animate(FADE, motion);
     n.animate(RISE, { ...motion, composite: "add" });
   }
@@ -196,9 +197,8 @@ const FIGURE = /\d/;
 function marked(added) {
   const now = revalued; revalued = [];
   if (reduced) return;
-  const fresh = new Set(added);
   for (const el of now) {
-    if (!el.isConnected || [...fresh].some((n) => n.contains?.(el))) continue;
+    if (!el.isConnected || added.some((n) => n.contains(el))) continue;
     el.animate([{ backgroundColor: "color-mix(in oklab, var(--highlight) 24%, transparent)" }, { backgroundColor: "transparent" }],
       { duration: 1400, easing: ease });
   }
@@ -320,9 +320,9 @@ function runScripts() {
 
 const loading = new Set();
 function autoload(root = stage) {
-  for (const el of root.querySelectorAll("*")) {
+  for (const el of root.querySelectorAll(":not(:defined)")) {   // custom elements nothing has defined yet
     const tag = el.localName;
-    if (!tag.startsWith("m-") || loading.has(tag) || customElements.get(tag)) continue;
+    if (!tag.startsWith("m-") || loading.has(tag)) continue;
     loading.add(tag);
     import(`/ui/components/${tag}/${tag}.js`).catch(() => {
       loading.delete(tag);   // nothing will define it, so nothing should wait for it
@@ -380,7 +380,7 @@ function event(action, { target, label, values = {} }, deliver = "now") {
 // table is sorted and filtered. It goes with every tap and message, so Monad builds on their moves.
 function pageState() {
   const out = {};
-  const key = (el) => el.name || el.id || el.getAttribute("aria-label") || el.labels?.[0]?.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
+  const key = (el) => el.name || el.id || el.getAttribute("aria-label") || oneLine(el.labels?.[0]?.textContent, 40) || undefined;
   for (const el of stage.querySelectorAll("input, select, textarea")) {
     const k = key(el);
     if (!k || el.type === "hidden" || el.type === "submit") continue;
@@ -404,7 +404,7 @@ function unbusy() {
 }
 
 function emit(el, values, busy = el) {
-  const label = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  const label = oneLine(el.getAttribute("aria-label") || el.textContent, 80);
   event(el.dataset.action, { target: el.dataset.target || el.id || undefined, label: label || undefined, values });
   if (busy) { busy.setAttribute("aria-busy", "true"); busy.dataset.tapped = ""; }   // only a tap's wait is cleared by the page
   if (!el.dataset.action.startsWith("monad.")) presence("working");
@@ -421,16 +421,16 @@ function valuesOf(el) {
 function listen(root) {
   root.addEventListener("click", (e) => {
     const link = e.target.closest("a[href]:not([data-action])");
-    if (link && root.contains(link)) { e.preventDefault(); open(link.href, "_blank", "noopener"); return; }
+    if (link) { e.preventDefault(); open(link.href, "_blank", "noopener"); return; }
     const el = e.target.closest("[data-action]");
-    if (el && root.contains(el) && !el.matches("form, input, select, textarea")) {
+    if (el && !el.matches("form, input, select, textarea")) {
       if (el.form?.matches("[data-action]") && el.type === "submit") return;
       e.preventDefault();
       return emit(el, valuesOf(el));
     }
     if (e.target.closest("a, button, input, select, textarea, label, summary, details")) return;
     const z = e.target.closest(ZOOMABLE);
-    if (root === stage && z && stage.contains(z)) zoom.open(z);
+    if (root === stage && z) zoom.open(z);
   });
 
   root.addEventListener("submit", (e) => {
@@ -552,7 +552,7 @@ function say(text, kind = "you") {
   caption.dataset.kind = kind;
   caption.setAttribute("data-on", "");
   caption.title = text;
-  if (kind === "info") fadeCaption(5000);
+  if (kind === "info" || kind === "done") fadeCaption(5000);
   if (kind === "heard" || kind === "said") fadeCaption(4000 + text.length * 30);   // spoken words, with captions on
 }
 
@@ -580,7 +580,7 @@ function speak() {
   const text = input.value.trim();
   if (!text) return;
   const msg = { type: "say", text, about: zoom.current?.about, page: pageState() };
-  if (ws?.readyState !== 1) { unsent = msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); clearInput(); return; }
+  if (ws?.readyState !== 1) { unsent = unsent ? { ...msg, text: `${unsent.text}\n${msg.text}` } : msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); clearInput(); return; }
   send(msg);
   say(text, "you");
   clearInput();
@@ -634,7 +634,7 @@ window.monad = Object.freeze({
   send(action, values = {}) {
     if (!action) return;
     event(String(action), { label: String(action), values });
-    presence("working");
+    if (!String(action).startsWith("monad.")) presence("working");   // Monad's own actions start no turn
   },
   note(text) { if (text) send({ type: "note", text: String(text).slice(0, 1000) }); },
 });

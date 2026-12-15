@@ -10,7 +10,7 @@ import { extname, join, resolve } from "node:path";
 const HELP = `office new <file.xlsx|.pptx|.docx>          an empty file
 office apply <file> <batch.jsonl>          commands, one per line ({"command": id, "params": {...}} or id={json}),
                                            applied whole or not at all; ids: gridcraft-cli commands --search <word>, deckcraft-cli commands <word>, wordcraft-cli commands
-office render <file> [--sheet S | --slide N | --page N] [out.png]
+office render <file> [--sheet S | --slide N (from 0) | --page N (from 1)] [out.png]
                                            how a sheet, slide or page looks, to look at before it is ready
 office check <file>                        what is wrong in it: formulas (xlsx), structure (docx), the story in slide titles (pptx)`;
 

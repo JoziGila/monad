@@ -6,7 +6,7 @@
 // numbers, of {label, value}, or {labels, series: [{name, values}]}. New data tweens to new values.
 // type: line (default, change over time), area, bar (columns), bars (a ranking: horizontal,
 //   sorted, labels on the left; sort="none" keeps your order), spark (a tiny inline trend).
-// format: percent, currency:EUR, compact, fixed:1, int.
+// format: percent, currency:EUR, compact, fixed:1 (fixed:0 for whole numbers).
 // highlight: the label (or index) that gets the highlight colour; note: words on that mark.
 // target="25" target-label="Bar to beat": a dashed line at a limit or goal, named on the chart.
 // It fills its box: give it a height (style="height: 12rem") or put it in a .fill container.
@@ -128,7 +128,7 @@ customElements.define("m-chart", class extends HTMLElement {
     cancelAnimationFrame(this.raf);
   }
   attributeChangedCallback() { if (this.svg) this.draw(this.shown, false); }
-  set value(v) { this.bound = true; if (this.svg) this.update(normalise(typeof v === "string" ? JSON.parse(v) : v)); else this.pending = v; }
+  set value(v) { v = typeof v === "string" ? JSON.parse(v) : v; this.bound = true; if (this.svg) this.update(normalise(v)); else this.pending = v; }
   get value() { return this.shown; }
   parse() {
     if (this.pending !== undefined) { const p = this.pending; this.pending = undefined; this.bound = true; return normalise(p); }
@@ -156,7 +156,7 @@ customElements.define("m-chart", class extends HTMLElement {
   }
 
   draw(d, animate) {
-    if (!d || !this.svg) return;
+    if (!d?.series[0]?.values.length || !this.svg) return;   // no data, nothing to draw
     animate &&= !matchMedia("(prefers-reduced-motion: reduce)").matches;   // bars animate from script, which no CSS rule stops
     const W = this.clientWidth, H = this.clientHeight;
     if (!W || !H) return;
@@ -166,6 +166,7 @@ customElements.define("m-chart", class extends HTMLElement {
     const all = d.series.flatMap((s) => s.values);
     let lo = Math.min(...all), hi = Math.max(...all);
     if (bar || (lo >= 0 && lo < hi * 0.25)) lo = Math.min(0, lo);
+    if (bar) hi = Math.max(0, hi);   // columns stand on zero, below it too
     if (hi === lo) { hi += 1; lo -= bar ? 0 : 1; }
     const span = hi - lo;
     if (!bar) { hi += span * 0.08; if (lo !== 0) lo -= span * 0.08; }
@@ -183,7 +184,7 @@ customElements.define("m-chart", class extends HTMLElement {
     const hl = this.getAttribute("highlight");
 
     if (!spark) {
-      svg.append(el("line", { class: "grid", x1: left, x2: W - right, y1: y(lo === 0 ? 0 : lo), y2: y(lo === 0 ? 0 : lo) }));
+      svg.append(el("line", { class: "grid", x1: left, x2: W - right, y1: y(lo), y2: y(lo) }));
       const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 64))));
       d.labels.forEach((l, i) => {
         if (i % every && i !== n - 1) return;

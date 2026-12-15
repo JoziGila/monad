@@ -31,7 +31,13 @@ const heading = (th) => text(th).replace(/[↑↓]/g, "").trim();   // a column'
 customElements.define("m-table", class extends HTMLElement {
   connectedCallback() {
     this.enhance();
-    this.mo = new MutationObserver(() => this.quietly(() => { this.enhance(); this.apply(); }));
+    this.mo = new MutationObserver(() => this.quietly(() => {
+      this.enhance();
+      this.apply();
+      // a redraw puts rows back in source order while the header keeps its arrow: sort again
+      const th = this.heads.find((h) => h.hasAttribute("aria-sort"));
+      if (th) this.sort(this.heads.indexOf(th), th.getAttribute("aria-sort"));
+    }));
     this.mo.observe(this, { childList: true, subtree: true, characterData: true });
   }
   disconnectedCallback() { this.mo?.disconnect(); }

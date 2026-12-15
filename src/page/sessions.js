@@ -61,7 +61,8 @@ export function createSessions({ send, done }) {
       // from the drawer itself, the arrows start at the session they are in
       const all = [...root.querySelectorAll("button")];
       const at = all.includes(document.activeElement) ? all.indexOf(document.activeElement) : all.indexOf(list.querySelector("[aria-current]"));
-      all[(at + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus();
+      const next = at < 0 ? (e.key === "ArrowDown" ? 0 : all.length - 1) : (at + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length;
+      all[next]?.focus();
       return;
     }
     if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== " ") close();   // typing goes back to the conversation

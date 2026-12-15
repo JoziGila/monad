@@ -108,7 +108,7 @@
 
 /* The reading floor also holds for sizes written by hand (text-[10px], text-[0.6rem]): utilities
    win over the base layer, so this one rule sits outside it. */
-#stage :is([class*="text-[8px]"], [class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[12px]"],
+:is(#stage, #zoom, #ghost, #proof) :is([class*="text-[8px]"], [class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[12px]"],
   [class*="text-[0.5"], [class*="text-[0.6"], [class*="text-[0.7"]) { font-size: 13px; }
 
 /* Cards line up whatever goes in them: every part of a .card (not only section and div) sits on

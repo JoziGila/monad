@@ -535,7 +535,7 @@ function words({ text, done }) {
     say(pages[i], "monad");
     caption.title = line;
     paging = i < pages.length - 1;
-    if (i < pages.length - 1) captionTimer = setTimeout(() => show(i + 1), 1800 + pages[i].length * 45);
+    if (paging) captionTimer = setTimeout(() => show(i + 1), 1800 + pages[i].length * 45);
     else if (state !== "working") fadeCaption(4000 + pages[i].length * 30);
   };
   show(0);
@@ -595,8 +595,7 @@ function speak() {
   const text = input.value.trim();
   if (!text) return;
   const msg = { type: "say", text, about: zoom.current?.about, page: pageState() };
-  if (ws?.readyState !== 1) { unsent = unsent ? { ...msg, text: `${unsent.text}\n${msg.text}` } : msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); clearInput(); return; }
-  send(msg);
+  if (!send(msg)) { unsent = unsent ? { ...msg, text: `${unsent.text}\n${msg.text}` } : msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); clearInput(); return; }
   say(text, "you");
   clearInput();
   presence("working");
@@ -618,7 +617,8 @@ function waiting(msg) {
 }
 
 addEventListener("keydown", (e) => {
-  if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !input.value) {
+  const t = e.target;   // Alt+arrows jump words while there are words to jump: in the box or a field on the screen
+  if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !(t.isContentEditable || (t.matches?.("input, textarea") && t.value))) {
     e.preventDefault();
     return send({ type: "scrub", step: e.key === "ArrowLeft" ? -1 : 1 });
   }
@@ -630,10 +630,10 @@ addEventListener("keydown", (e) => {
     else if (typing && state === "working") send({ type: "stop" });
     return;
   }
-  if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
-  const t = document.activeElement;
-  if (t === input || t?.matches?.("input, textarea, select, [contenteditable]")) return;
-  if (e.key === " " && t !== document.body) return;   // Space presses the button or opens the summary it is on
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;   // a key the screen's own script took stays its
+  const at = document.activeElement;
+  if (at === input || at?.matches?.("input, textarea, select, [contenteditable]")) return;
+  if (e.key === " " && at !== document.body) return;   // Space presses the button or opens the summary it is on
   input.focus();
 });
 

@@ -34,6 +34,7 @@ export function createZoom({ zoomLayer, event, placeholder, reduced, ease }) {
     zoomLayer.removeAttribute("data-closing");
     zoomLayer.replaceChildren(clone);
     zoomLayer.hidden = false;
+    closeBtn.focus({ preventScroll: true });   // keys go to the card, not the stage behind it
     src.setAttribute("data-zoom-source", "");
     zoomed = { src, clone, about: { id: src.id || undefined, label: titleOf(src) } };
     if (!reduced) {
@@ -47,7 +48,14 @@ export function createZoom({ zoomLayer, event, placeholder, reduced, ease }) {
     if (!zoomed) return;
     const { src, clone } = zoomed;
     zoomed = null;
-    const done = () => { zoomLayer.hidden = true; zoomLayer.replaceChildren(); src.removeAttribute("data-zoom-source"); };
+    const refocus = zoomLayer.contains(document.activeElement);
+    const done = () => {
+      if (zoomed?.src !== src) src.removeAttribute("data-zoom-source");
+      if (refocus && !zoomed) src.focus?.({ preventScroll: true });
+      if (zoomed) return;   // another card opened while this one closed: it keeps the layer
+      zoomLayer.hidden = true;
+      zoomLayer.replaceChildren();
+    };
     placeholder();
     if (instant || reduced || !src.isConnected) return done();
     zoomLayer.setAttribute("data-closing", "");

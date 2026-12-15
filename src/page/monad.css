@@ -336,6 +336,7 @@ body[data-muted] #aura { opacity: 0.3; }
   #orb, #orb::after { animation: none !important; }
   #sessions, #sessions > nav { transition: none; }
   #caption[data-kind="step"], #aura .rim { animation: none; }
+  #caption { transform: none; }
   #mute .slash { transition: none; }
   #composer[data-working]::before { animation: none; background-size: 100% 100%; opacity: 0.25; }
   :is(#stage, #ghost, #proof)::before, :is(#stage, #ghost, #proof)::after { transition: none; }

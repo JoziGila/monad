@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { standIns } from "../hush.js";
+import { fromMonad, standIns } from "../hush.js";
 import { stepsFile } from "../steps.js";
 
 const cli = join(import.meta.dirname, "..", "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
@@ -18,11 +18,9 @@ const hush = join(import.meta.dirname, "..", "hush.js"), steps = join(import.met
 // from Monad: where pi's logins and MCP servers are, and which keys it can call with
 let env = process.env;
 if (!process.env.MONAD_HELPER) {
-  let url = null;
-  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
-  const helper = url && await fetch(`${url}/helper`, { headers: { "x-monad-token": process.env.MONAD_TOKEN || "" } }).then((r) => r.ok && r.json()).catch(() => null);
+  const { helper, door } = await fromMonad();
   if (helper) {
-    env = { ...process.env, MONAD_DOOR: `${url}/keys/${process.env.MONAD_TOKEN}`, ...standIns(Object.fromEntries(helper.keys.map((k) => [k, "held"]))) };
+    env = { ...process.env, MONAD_DOOR: door, ...standIns(Object.fromEntries(helper.keys.map((k) => [k, "held"]))) };
     if (helper.agentDir) env.PI_CODING_AGENT_DIR = helper.agentDir;
   }
 }

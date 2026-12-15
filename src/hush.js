@@ -16,6 +16,15 @@ const HOSTS = {
 };
 export const keyHosts = () => ({ ...HOSTS, ...Object.fromEntries((process.env.MONAD_KEY_HOSTS || "").split(",").filter(Boolean).map((p) => p.split("=").map((s) => s.trim()))) });
 export const STANDIN = "monad-key:";
+
+/** The Monad this shell runs under, from the world it is in: its url, and what /helper tells (pi's
+ *  logins, the keys it holds); { url: null } when none answers. */
+export async function fromMonad() {
+  let url = null;
+  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
+  const helper = url && process.env.MONAD_TOKEN && await fetch(`${url}/helper`, { headers: { [TOKEN_HEADER]: process.env.MONAD_TOKEN } }).then((r) => r.ok && r.json()).catch(() => null);
+  return { url, helper: helper || null, door: url && `${url}/keys/${process.env.MONAD_TOKEN}` };
+}
 export const TOKEN_HEADER = "x-monad-token";
 
 /** Load the keys file into this process, and note what no shell may hold: its names, any

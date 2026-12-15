@@ -78,7 +78,7 @@ const MAKE_FIT = "Make it fit: shorter text, tighter rows, fewer columns, cq uni
 
 export async function createAgent({
   world, screen, src, model: modelSpec, thinking, modelRuntime, extensions,
-  onState, onNotice, onNeedsAuth, onSpeech = () => {}, onStep = () => {}, listening = () => false, onNews = null,
+  onState, onNotice, onNeedsAuth, onSpeech, onStep = () => {}, listening = () => false, onNews = null,
 }) {
   let mcpTrouble = "";
   let heardAt = 0, away = 0;   // when they last said or did something, and how long they had been away before this
@@ -112,7 +112,7 @@ export async function createAgent({
     return lines.filter(Boolean).join("\n\n");
   };
 
-  const cycle = { current: freshCycle() };
+  let cycle = freshCycle();
   const bridged = () => session.model?.provider === BRIDGE_PROVIDER;
 
   // world/bin/ and src/bin/ (web, proof, pi) on PATH; Monad's node_modules on NODE_PATH for Playwright scripts
@@ -201,16 +201,15 @@ export async function createAgent({
         }
 
         // what was drawn stays drawn: a page that doesn't fit is shown faded where it is cut, and refined in place
-        // a page or part a subagent proofed is ready: no picture to judge again
         const wantLook = written && Boolean(session.model?.input?.includes("image"));
-        cycle.current.presented = true;
+        cycle.presented = true;
         const report = await screen.present({ stream: id, file: target, look: wantLook });
         const v = report.v;
         const cut = report.problems.filter((p) => p.startsWith("cut off"));
-        cycle.current.cut = cut.length ? v : null;
+        cycle.cut = cut.length ? v : null;
         // only commit clean, fitting screens so Alt-arrow history stays crisp
         if (!cut.length) {
-          await world.commit(`v${v} ${target}: ${cycle.current.trigger || "update"}`);
+          await world.commit(`v${v} ${target}: ${cycle.trigger || "update"}`);
           keepPicture(report.image);
         }
 
@@ -229,11 +228,10 @@ export async function createAgent({
         else if (!report.problems.length && (!report.unseen || report.image)) lines.push("Nothing is cut off or broken.");
         if (params.wake_in_minutes) lines.push(`You'll be woken at ${clock(wake.at)}.`);
 
-        const shot = report.image;
         return {
           content: [
             { type: "text", text: lines.join("\n") },
-            ...(shot ? [{ type: "image", data: shot.slice(shot.indexOf(",") + 1), mimeType: "image/jpeg" }] : []),
+            ...(report.image ? [{ type: "image", data: base64(report.image), mimeType: "image/jpeg" }] : []),
           ],
           details: { v, file: target },
         };
@@ -268,16 +266,16 @@ export async function createAgent({
     });
 
     pi.on("tool_result", (e) => {
-      if (e.parentToolCallId || --cycle.current.waiting !== 0) return;
+      if (e.parentToolCallId || --cycle.waiting !== 0) return;
       const words = e.content.filter((c) => c.type !== "image");
       const pictures = e.content.filter((c) => c.type === "image");
-      return { content: [...words, { type: "text", text: `\n${meterLine(cycle.current, session.model?.contextWindow)}` }, ...pictures] };
+      return { content: [...words, { type: "text", text: `\n${meterLine(cycle, session.model?.contextWindow)}` }, ...pictures] };
     });
 
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
-      const c = cycle.current;
+      const c = cycle;
       c.steps += 1;
       c.waiting = (m.content || []).filter((x) => x.type === "toolCall").length;
       const u = m.usage;
@@ -295,14 +293,11 @@ export async function createAgent({
           if (x.type === "toolCall" && x.name === "present") screen.settleStream(x.id);
         }
       }
-      if (m.stopReason === "error" && m.errorMessage) {
-        if (AUTH.test(m.errorMessage)) onNeedsAuth(m.errorMessage);
-        else onNotice({ level: "error", text: friendly(m.errorMessage) });
-      }
+      if (m.stopReason === "error" && m.errorMessage) trouble(m.errorMessage);
     });
 
     pi.on("agent_before_settle", (e) => {
-      const c = cycle.current;
+      const c = cycle;
       if (!c.trigger || c.nudged) return;
       // while they talk, silence can be the answer (they aren't done, or it was a nod), but a screen alone never is
       const content = listening()
@@ -320,8 +315,8 @@ export async function createAgent({
 
     pi.on("agent_settled", () => {
       heard?.(false);
-      world.commit(`turn: ${cycle.current.trigger || "turn"}`);
-      cycle.current = freshCycle();
+      world.commit(`turn: ${cycle.trigger || "turn"}`);
+      cycle = freshCycle();
       onState("idle", wake);
     });
   };
@@ -364,8 +359,7 @@ export async function createAgent({
     heardAt ||= session.messages.findLast((m) => m.role === "user")?.timestamp || 0;
     unsubscribe = session.subscribe((e) => {
       if (e.type !== "agent_start") return;
-      // a pending wake holds through other runs: only a present replaces or clears it
-      cycle.current.started ||= Date.now();
+      cycle.started ||= Date.now();
       onState("working");
     });
   }
@@ -376,7 +370,7 @@ export async function createAgent({
   function keepPicture(image) {
     if (!image) return;
     mkdirSync(world.path(".state", "shots"), { recursive: true });
-    writeFileSync(picture(session.sessionId), Buffer.from(image.slice(image.indexOf(",") + 1), "base64"));
+    writeFileSync(picture(session.sessionId), Buffer.from(base64(image), "base64"));
   }
   // a session's screens are the committed versions its presents showed, read from its own record
   const screensOf = (entries, all = world.screens()) => {
@@ -385,15 +379,19 @@ export async function createAgent({
     return all.filter((s) => shown.has(s.v));
   };
 
-  const run = (p) => p.catch((err) => {
-    if (AUTH.test(err.message)) onNeedsAuth(err.message);
-    else onNotice({ level: "error", text: friendly(err.message) });
-    onState("idle", wake);
-  });
+  // a sign-in that lapsed asks for one; anything else is one short line on their screen
+  const trouble = (message = "") => (AUTH.test(message) ? onNeedsAuth(message) : onNotice({ level: "error", text: message.split("\n")[0].slice(0, 240) }));
+  const run = (p) => p.catch((err) => { trouble(err.message); onState("idle", wake); });
+  /** Words for the mind: a turn of their own, or steered into the one going on. */
+  const ask = (words) => {
+    if (session.isStreaming) return run(session.steer(words));
+    onState("working");
+    return run(session.prompt(words));
+  };
 
   /** Something for the mind that isn't their words: a wake, the inbox, a window. Starts a turn, or joins the one going on. */
   function tell(customType, content, trigger) {
-    cycle.current.trigger ||= trigger;
+    cycle.trigger ||= trigger;
     onState("working");
     return run(session.sendCustomMessage({ customType, content, display: true }, { deliverAs: "steer", triggerTurn: true }));
   }
@@ -450,10 +448,8 @@ export async function createAgent({
       markHeard();
       heard?.(false);
       const answered = new Promise((resolve) => { heard = (v) => { heard = null; resolve(v); }; });
-      cycle.current.trigger ||= text;
-      const words = `${text}\n\n(${how})`;
-      if (session.isStreaming) run(session.steer(words));
-      else { onState("working"); run(session.prompt(words)); }
+      cycle.trigger ||= text;
+      ask(`${text}\n\n(${how})`);
       return answered;
     },
     get model() {
@@ -465,10 +461,8 @@ export async function createAgent({
     say(text) {
       if (listening()) return this.hear(text, "Typed while you talk.");
       markHeard();
-      cycle.current.trigger ||= text;
-      if (session.isStreaming) return run(session.steer(text));
-      onState("working");
-      return run(session.prompt(text));
+      cycle.trigger ||= text;
+      return ask(text);
     },
 
     event(ev) {
@@ -483,7 +477,7 @@ export async function createAgent({
       const message = { customType: "ui_event", content: `ui_event ${body}${context ? `\n(${context})` : ""}`, display: true, details: ev };
       if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));   // context for the next turn, e.g. a card they opened
       markHeard();
-      cycle.current.trigger ||= `tap: ${label || action}`;
+      cycle.trigger ||= `tap: ${label || action}`;
       onState("working");
       return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
     },
@@ -537,7 +531,7 @@ export async function createAgent({
         await runtime.newSession();
       }
       await bind();
-      cycle.current = freshCycle();
+      cycle = freshCycle();
       onState("idle", wake);
     },
 
@@ -557,9 +551,7 @@ export async function createAgent({
 
 /** Helpers running in the background (bin/pi --bg), each with its steps so far (src/steps.js). */
 export function helpersIn(dir) {
-  let names = [];
-  try { names = readdirSync(dir).filter((n) => n.endsWith(".pid")).map((n) => n.slice(0, -4)).sort(); } catch { return []; }
-  return names.map((name) => {
+  return running(dir).map((name) => {
     let steps = [];
     try { steps = readFileSync(stepsFile(dir, name), "utf8").split("\n").filter(Boolean); } catch {}
     return { name, steps };
@@ -568,14 +560,19 @@ export function helpersIn(dir) {
 
 /** Helpers still running in the background (bin/pi --bg) stop with Monad: none goes on spending alone. */
 function stopHelpers(dir) {
-  let names = [];
-  try { names = readdirSync(dir).filter((n) => n.endsWith(".pid")); } catch { return; }
-  for (const n of names) {
-    const pid = Number(readFileSync(join(dir, n), "utf8"));
+  for (const name of running(dir)) {
+    const file = join(dir, `${name}.pid`), pid = Number(readFileSync(file, "utf8"));
     try { if (pid > 0) process.kill(-pid, "SIGTERM"); } catch {}
-    rmSync(join(dir, n), { force: true });
+    rmSync(file, { force: true });
   }
 }
+
+/** The names of the helpers with a .pid in `dir`. */
+function running(dir) {
+  try { return readdirSync(dir).filter((n) => n.endsWith(".pid")).map((n) => n.slice(0, -4)).sort(); } catch { return []; }
+}
+
+const base64 = (dataUrl) => dataUrl.slice(dataUrl.indexOf(",") + 1);
 
 function freshCycle() {
   return {
@@ -584,8 +581,6 @@ function freshCycle() {
     cost: 0, context: 0, wrote: 0, fresh: 0, read: 0, cached: 0,
   };
 }
-
-const friendly = (message = "") => message.split("\n")[0].slice(0, 240);
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 /** The first heading of a screen, as plain text. */
@@ -603,4 +598,4 @@ function meterLine({ started, steps, context, wrote, cost, fresh, read, cached }
   return `[meter] ${s}s into this turn, step ${steps}, context ${k(context)}${window ? ` of ${k(window)}` : ""} tokens${cachePart}, wrote ${k(wrote)}${cost > 0 ? `, $${cost.toFixed(2)} so far` : ""}`;
 }
 
-const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+export const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });

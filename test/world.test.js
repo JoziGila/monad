@@ -4,8 +4,7 @@ import fs, { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync 
 import { syncBuiltinESMExports } from "node:module";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { openWorld } from "../src/world.js";
 
 /** Run fn as on a network volume that accepts chmod and ignores it. */
@@ -16,7 +15,7 @@ function chmodIgnored(fn) {
   try { return fn(); } finally { fs.chmodSync = real; syncBuiltinESMExports(); }
 }
 
-const seed = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "seed");
+const seed = join(import.meta.dirname, "..", "src", "seed");
 
 test("a world whose first start died before its first commit is finished on the next start", () => {
   const dir = mkdtempSync(join(tmpdir(), "world-"));

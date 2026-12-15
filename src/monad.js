@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { openWorld } from "./world.js";
 import { createScreen, sizeClass } from "./screen.js";
-import { createAgent } from "./agent.js";
+import { clock, createAgent } from "./agent.js";
 import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
 import { lockFromEnv } from "./lock.js";
@@ -24,10 +24,8 @@ import { converse, journal, plain, stepNote } from "./voice.js";
 import { loadKeys } from "./hush.js";
 
 const src = import.meta.dirname;
-const repo = resolve(process.env.MONAD_REPO || join(src, ".."));
 const args = process.argv.slice(2);
 const isMain = process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename;
-const hm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 if (isMain) await main();
 
@@ -35,7 +33,7 @@ async function main() {
   const { values } = parseArgs({
     args,
     options: {
-      dir: { type: "string", default: process.env.MONAD_WORLD || join(repo, "world") },
+      dir: { type: "string", default: process.env.MONAD_WORLD || join(src, "..", "world") },
       host: { type: "string", default: process.env.MONAD_HOST || "127.0.0.1" }, port: { type: "string", default: process.env.MONAD_PORT || "4747" },
       model: { type: "string" }, thinking: { type: "string", default: "low" },
       extension: { type: "string", multiple: true, default: [] }, "no-open": { type: "boolean" },
@@ -64,7 +62,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const aloud = journal(world.path("log", "voice.jsonl"));
   let voice = null;                   // { page, talk }: the conversation going on, if any
 
-  let state = "idle", since = 0, wake = null, missed = false, recheck = () => {}, idle = [];
+  let state = "idle", since = 0, wake = null, missed = false, idle = [];
   const setState = (next, nextWake = null) => {
     const at = nextWake?.at ?? null;
     if (next === state && at === (wake?.at ?? null)) return;
@@ -109,7 +107,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
 
   let kindTimer, cutWoke = null;
   const resized = (page) => { if (page.scrub === undefined) recheck(); };
-  recheck = () => {
+  function recheck() {
     clearTimeout(kindTimer);
     kindTimer = setTimeout(() => {
       const now = sizeClass(screen.viewport), was = screen.shownClass;
@@ -127,7 +125,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       const change = was && now !== was ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
       agent.window(`${change} (${w}×${h} window), and ui/${screen.file} (v${screen.version}) no longer fits: ${cut.join(" ")} They can't scroll, so recompose it for this screen and present again.`);
     }, 800);
-  };
+  }
 
   // Another conversation over the same world. Opening an earlier one puts back the screen it
   // showed last; a new one starts on the opening screen.
@@ -194,13 +192,13 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         page.told = line;
         const context = [
           about && `They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.`,
-          back && `They wrote this while looking back at an earlier screen, ui/${back.file} (v${back.v}, ${hm(back.at)}).`,
+          back && `They wrote this while looking back at an earlier screen, ui/${back.file} (v${back.v}, ${clock(back.at)}).`,
           fresh && `On the page they have set: ${line}.`,
         ].filter(Boolean);
         const message = context.length ? `${text}\n\n(${context.join(" ")})` : text;
         if (screen.overlaid || !(await connect.ready())) {
           waiting = message;
-          setState("idle", agent?.wake);
+          setState("idle", agent.wake);
           page.send(JSON.stringify({ type: "state", state, since, wake }));   // the page set itself working
           if (!screen.overlaid) connect.open();
           break;
@@ -210,7 +208,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       }
       case "event": {
         if (!msg.action) return;
-        if (msg.action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
+        if (msg.action.startsWith("monad.")) { setState("idle", agent.wake); connect.event(msg); break; }
         const back = msg.deliver === "later" ? undefined : lookingBack(page);
         if (back) page.scrub = undefined;   // acting on an earlier screen brings it back: the next one lands on their page
         page.told = pageLine(msg.page);
@@ -279,7 +277,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
 
   await new Promise((r) => server.listen(port, host, r));
   const url = `http://localhost:${server.address().port}`;
-  writeFileSync(world.path(".state", "server.json"), JSON.stringify({ url, repo }));
+  writeFileSync(world.path(".state", "server.json"), JSON.stringify({ url }));
   const search = await startSearch({ state: world.path(".state"), log: (text) => console.log(`  ${text}`) }).catch(() => null);
   if (probe) {
     browser = await startBrowser({ url, log: (text) => console.log(`  ${text}`) });
@@ -287,7 +285,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     browser?.fit(screen.viewport).catch((e) => console.log(`  ! the probe page didn't open: ${e.message}`));
   }
 
-  const self = {
+  return {
     url, world, screen, agent,
     /** Resolves when no turn is running, or after `ms`. */
     drain: (ms) => new Promise((r) => { const t = setTimeout(r, ms); whenIdle(() => { clearTimeout(t); r(); }); }),
@@ -302,7 +300,6 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       server.close();
     },
   };
-  return self;
 }
 
 function openBrowser(url) {

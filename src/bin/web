@@ -5,6 +5,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { fromMonad, STANDIN } from "../hush.js";
 const require = createRequire(import.meta.url);   // finds Playwright through NODE_PATH
 
 const HELP = `web: the internet from your shell
@@ -91,7 +92,7 @@ async function render(url, { wait = 1500, shot } = {}) {
 
 // ---- read -----------------------------------------------------------------------------------
 async function fetchPage(url, js) {
-  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  url = withScheme(url);
   if (js) { const r = await render(url); return { url: r.url, ...toText(r.html), via: "chromium" }; }
   const res = await fetch(url, { headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5", "accept-language": "en,*;q=0.5" }, redirect: "follow", signal: AbortSignal.timeout(20000) });
   const type = res.headers.get("content-type") || "";
@@ -129,13 +130,22 @@ async function read(urls, max, js) {
 // holds a key, src/hush.js).
 
 /** Monad's door for a keyed call, or the key itself when web runs on its own. */
+let monad;   // asked once a run
 async function keyed(name, href) {
-  let url = null;
-  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
-  const held = url && process.env.MONAD_TOKEN && await fetch(`${url}/helper`, { headers: { "x-monad-token": process.env.MONAD_TOKEN } }).then((r) => r.ok && r.json()).catch(() => null);
-  if (held?.keys.includes(name)) return { key: `monad-key:${name}`, url: href.replace(/^https:\/\//, `${url}/keys/${process.env.MONAD_TOKEN}/https/`) };
+  const { helper, door } = await (monad ??= fromMonad());
+  if (helper?.keys.includes(name)) return { key: STANDIN + name, url: href.replace(/^https:\/\//, `${door}/https/`) };
   return process.env[name] ? { key: process.env[name], url: href } : null;
 }
+
+const plain = (h) => decode((h || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+/** A result's own address: DuckDuckGo wraps it in a redirect (uddg=) and may leave off the scheme. */
+function realHref(h) {
+  h = decode(h);
+  const real = /[?&]uddg=([^&]+)/.exec(h);
+  if (real) h = decodeURIComponent(real[1]);
+  return h.startsWith("//") ? "https:" + h : h;
+}
+const withScheme = (url) => (/^https?:\/\//i.test(url) ? url : "https://" + url);
 
 /** DuckDuckGo's HTML results page, as results. */
 function ddgResults(html, n) {
@@ -143,13 +153,9 @@ function ddgResults(html, n) {
   for (const block of html.split(/class="result results_links/).slice(1)) {
     const a = /class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
     if (!a) continue;
-    let href = decode(a[1]);
-    const real = /[?&]uddg=([^&]+)/.exec(href);
-    if (real) href = decodeURIComponent(real[1]);
-    if (href.startsWith("//")) href = "https:" + href;
+    const href = realHref(a[1]);
     if (/duckduckgo\.com\/y\.js|[?&]ad_domain=/.test(href)) continue;   // ads
     const snip = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(block);
-    const plain = (h) => decode((h || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
     out.push({ title: plain(a[2]), url: href, snippet: plain(snip?.[1]) });
     if (out.length >= n) break;
   }
@@ -159,14 +165,10 @@ function ddgResults(html, n) {
 /** DuckDuckGo's lite page, as results. */
 function liteResults(html, n) {
   const out = [];
-  const plain = (h) => decode((h || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
   const links = [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>|<a[^>]*class=['"]result-link['"][^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
   const snippets = [...html.matchAll(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/g)].map((m) => plain(m[1]));
   links.forEach((m, i) => {
-    let href = decode(m[1] || m[3]);
-    const real = /[?&]uddg=([^&]+)/.exec(href);
-    if (real) href = decodeURIComponent(real[1]);
-    if (href.startsWith("//")) href = "https:" + href;
+    const href = realHref(m[1] || m[3]);
     if (out.length < n && !/duckduckgo\.com\/y\.js/.test(href)) out.push({ title: plain(m[2] || m[4]), url: href, snippet: snippets[i] || "" });
   });
   return out;
@@ -215,7 +217,7 @@ async function search(q, n) {
       break;
     case "browse": {
       if (!rest[0]) { console.error("web browse <url>"); process.exit(1); }
-      const url = /^https?:\/\//i.test(rest[0]) ? rest[0] : "https://" + rest[0];
+      const url = withScheme(rest[0]);
       const r = await render(url, { wait: flags.wait, shot: flags.shot });
       const p = { url: r.url, ...toText(r.html) };
       const file = keep(p);

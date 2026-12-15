@@ -1,6 +1,7 @@
 // The screen: what the person sees. Any HTML page in world/ui/ can be presented; `file`
 // tracks which page is live. Streaming sends partial HTML while the model writes; `present`
-// settles it in one round-trip (morph → report + optional screenshot from the active tab).
+// settles it in one round-trip (morph → report, and a picture from the server's probe, or from
+// their own page when there is no probe).
 
 import { readFileSync } from "node:fs";
 import { normalize } from "node:path";
@@ -14,7 +15,7 @@ export function resolveScreenFile(name) {
   if (!clean) return null;
   if (!clean.endsWith(".html")) clean += ".html";
   const norm = normalize(clean).replaceAll("\\", "/");
-  if (norm.startsWith("..") || norm.includes("/../") || norm.startsWith("/")) return null;
+  if (norm.startsWith("..")) return null;   // normalize leaves ".." only in front, and the leading "/" is gone
   return norm;
 }
 
@@ -71,13 +72,9 @@ export function createScreen(world) {
       const checker = overlay ? null : await readyProbe();
       if (overlay || (!checker && !people().length)) return { v: version, problems: own, unseen: true, image: null };
       const active = checker ?? theirs();
-      const plain = JSON.stringify({ type: "view", v: version, file, html, stream });
-      for (const p of pages) {
-        p.send(p === active
-          // the probe reports; the server takes the picture itself
-          ? JSON.stringify({ type: "view", v: version, file, html, stream, look: look && !checker, report: true })
-          : plain);
-      }
+      const view = { type: "view", v: version, file, html, stream }, plain = JSON.stringify(view);
+      // the probe reports; the server takes the picture itself
+      for (const p of pages) p.send(p === active ? JSON.stringify({ ...view, look: look && !checker, report: true }) : plain);
       const report = await new Promise((resolve) => {
         waiting = { v: version, page: active, resolve };
         setTimeout(() => resolve({ v: version, problems: [], image: null }), look ? 7000 : 3000);

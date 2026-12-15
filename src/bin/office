@@ -51,7 +51,6 @@ const temp = mkdtempSync(join(tmpdir(), "office-"));
 try {
   if (verb === "new") {
     if (engine === "gridcraft-cli") run(["run", "--out", file, "--quiet"]);
-    else if (engine === "deckcraft-cli") run(["run", "--save", file]);
     else run(["run", "--save", file]);
     console.log(`Made ${file}.`);
   } else if (verb === "apply") {

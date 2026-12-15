@@ -39,7 +39,8 @@ export function openWorld(dir, seed) {
       (e, out) => (e ? fail(e) : ok(out.trim()))));
   if (!existsSync(join(dir, ".git"))) git("init", "-q", "-b", "main");
   // Nothing else touches this repo at start, so a lock left by a killed save is stale.
-  rmSync(join(dir, ".git", "index.lock"), { force: true });
+  const unlock = () => rmSync(join(dir, ".git", "index.lock"), { force: true });
+  unlock();
   const exclude = join(dir, ".git", "info", "exclude");
   mkdirSync(join(dir, ".git", "info"), { recursive: true });
   const had = existsSync(exclude) ? readFileSync(exclude, "utf8").split("\n") : [];
@@ -74,7 +75,7 @@ export function openWorld(dir, seed) {
         await gitAsync("add", "-A");
         await gitAsync("commit", "-q", ...(screen ? ["--allow-empty"] : []), "-m", message.slice(0, 200));
       }).catch((e) => {
-        rmSync(join(dir, ".git", "index.lock"), { force: true });
+        unlock();
         console.error(`monad: could not save "${message.slice(0, 60)}": ${e.killed ? "git took too long" : e.message.split("\n")[0]}`);
       }));
     },

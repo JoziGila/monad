@@ -16,7 +16,8 @@ office check <file>                        what is wrong in it: formulas (xlsx),
 
 const ENGINES = { ".xlsx": "gridcraft-cli", ".xlsm": "gridcraft-cli", ".csv": "gridcraft-cli", ".pptx": "deckcraft-cli", ".docx": "wordcraft-cli" };
 const [verb, file, ...rest] = process.argv.slice(2);
-if (!verb || verb === "-h" || verb === "--help" || !file) { console.log(HELP); process.exit(verb && verb !== "-h" && verb !== "--help" ? 1 : 0); }
+const help = !verb || verb === "-h" || verb === "--help";
+if (help || !file) { console.log(HELP); process.exit(help ? 0 : 1); }
 const ext = extname(file).toLowerCase();
 const engine = ENGINES[ext];
 if (!engine) fail(`office: ${ext || "no extension"} isn't a file it makes (.xlsx, .pptx or .docx)`);
@@ -33,6 +34,7 @@ function run(args) {
   }
 }
 
+const temp = mkdtempSync(join(tmpdir(), "office-"));
 /** An engine's own output, without the lines about where it saved the temporary file. */
 const quiet = (text) => text.split("\n").filter((l) => !l.includes(temp)).join("\n");
 
@@ -47,7 +49,6 @@ function commands(path) {
   });
 }
 
-const temp = mkdtempSync(join(tmpdir(), "office-"));
 try {
   if (verb === "new") {
     if (engine === "gridcraft-cli") run(["run", "--out", file, "--quiet"]);

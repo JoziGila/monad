@@ -273,9 +273,9 @@ export async function createAgent({
     pi.on("message_end", (e) => {
       const m = e.message;
       if (m.role !== "assistant") return;
-      const c = cycle;
+      const c = cycle, content = m.content || [];
       c.steps += 1;
-      c.waiting = (m.content || []).filter((x) => x.type === "toolCall").length;
+      c.waiting = content.filter((x) => x.type === "toolCall").length;
       const u = m.usage;
       if (u) {
         c.cost += u.cost?.total || 0;
@@ -285,11 +285,9 @@ export async function createAgent({
         c.cached += u.cacheWrite || 0;
         c.context = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
       }
-      if ((m.content || []).some((x) => x.type === "text" && x.text.trim())) c.spoke = true;
+      if (content.some((x) => x.type === "text" && x.text.trim())) c.spoke = true;
       if (m.stopReason === "error" || m.stopReason === "aborted" || m.stopReason === "length") {
-        for (const x of m.content || []) {
-          if (x.type === "toolCall" && x.name === "present") screen.settleStream(x.id);
-        }
+        for (const x of content) if (x.type === "toolCall" && x.name === "present") screen.settleStream(x.id);
       }
       if (m.stopReason === "error" && m.errorMessage) trouble(m.errorMessage);
     });
@@ -388,10 +386,10 @@ export async function createAgent({
   };
 
   /** Something for the mind that isn't their words: a wake, the inbox, a window. Starts a turn, or joins the one going on. */
-  function tell(customType, content, trigger) {
+  function tell(message, trigger) {
     cycle.trigger ||= trigger;
     onState("working");
-    return run(session.sendCustomMessage({ customType, content, display: true }, { deliverAs: "steer", triggerTurn: true }));
+    return run(session.sendCustomMessage({ display: true, ...message }, { deliverAs: "steer", triggerTurn: true }));
   }
 
   const wakeFile = world.path(".state", "wake.json");
@@ -411,7 +409,7 @@ export async function createAgent({
     if (!w) return;
     if (session.isStreaming) { wakeTimer = setTimeout(fireWake, 15_000); return; }   // busy: it fires once the turn is over
     setWake(null);
-    tell("monad_wake", `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.`, `wake: ${w.why || "check in"}`);
+    tell({ customType: "monad_wake", content: `wake: you asked to be woken now${w.why ? `: ${w.why}` : ""}.` }, `wake: ${w.why || "check in"}`);
   }
   try { setWake(JSON.parse(readFileSync(wakeFile, "utf8"))); } catch {}
 
@@ -431,7 +429,7 @@ export async function createAgent({
         try { if (!statSync(path).isFile()) continue; text = readFileSync(path, "utf8").trim(); rmSync(path, { force: true }); } catch { continue; }
         const news = `(inbox/${name}: ${text.slice(0, INBOX_CHARS) || "(empty)"}${text.length > INBOX_CHARS ? " …" : ""})`;
         if (onNews?.(news)) continue;
-        tell("monad_inbox", news, `inbox: ${name}`);
+        tell({ customType: "monad_inbox", content: news }, `inbox: ${name}`);
       }
     }, 150);   // a file still being written is read once it settles
   }
@@ -466,7 +464,7 @@ export async function createAgent({
     event(ev) {
       const { action, target, label, values, page, back, v } = ev;
       const body = JSON.stringify(Object.fromEntries(
-        Object.entries({ action, target, label, values }).filter(([, v]) => v !== undefined && !(typeof v === "object" && !Object.keys(v).length)),
+        Object.entries({ action, target, label, values }).filter(([, x]) => x !== undefined && !(typeof x === "object" && !Object.keys(x).length)),
       ));
       const where = back
         ? `Tapped on an earlier screen they were looking back at: ui/${back.file} (v${back.v}, ${clock(back.at)}). It is on their screen now.`
@@ -475,9 +473,7 @@ export async function createAgent({
       const message = { customType: "ui_event", content: `ui_event ${body}${context ? `\n(${context})` : ""}`, display: true, details: ev };
       if (ev.deliver === "later") return run(session.sendCustomMessage(message, { deliverAs: "nextTurn" }));   // context for the next turn, e.g. a card they opened
       markHeard();
-      cycle.trigger ||= `tap: ${label || action}`;
-      onState("working");
-      return run(session.sendCustomMessage(message, { deliverAs: "steer", triggerTurn: true }));
+      return tell(message, `tap: ${label || action}`);
     },
 
     /** A page's quiet word (monad.note): heard with the next thing they say. */
@@ -488,7 +484,7 @@ export async function createAgent({
     /** Their screen no longer fits what it shows: the mind recomposes it. */
     window(note) {
       if (session.isStreaming) return;
-      return tell("monad_window", note, "window resized");
+      return tell({ customType: "monad_window", content: note }, "window resized");
     },
 
     get wake() { return wake; },

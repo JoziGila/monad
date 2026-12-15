@@ -16,16 +16,21 @@ const HOSTS = {
 };
 export const keyHosts = () => ({ ...HOSTS, ...Object.fromEntries((process.env.MONAD_KEY_HOSTS || "").split(",").filter(Boolean).map((p) => p.split("=").map((s) => s.trim()))) });
 export const STANDIN = "monad-key:";
+export const TOKEN_HEADER = "x-monad-token";
+const hushNames = () => (process.env.MONAD_HUSH || "").split(/\s+/).filter((n) => /^[A-Za-z_]\w*$/.test(n));
+
+/** Where the Monad this shell runs under listens, from the world it is in; null when it isn't running. */
+export function monadUrl() {
+  try { return JSON.parse(readFileSync(join(".state", "server.json"), "utf8")).url; } catch { return null; }
+}
 
 /** The Monad this shell runs under, from the world it is in: its url, and what /helper tells (pi's
  *  logins, the keys it holds); { url: null } when none answers. */
 export async function fromMonad() {
-  let url = null;
-  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
+  const url = monadUrl();
   const helper = url && process.env.MONAD_TOKEN && await fetch(`${url}/helper`, { headers: { [TOKEN_HEADER]: process.env.MONAD_TOKEN } }).then((r) => r.ok && r.json()).catch(() => null);
   return { url, helper: helper || null, door: url && `${url}/keys/${process.env.MONAD_TOKEN}` };
 }
-export const TOKEN_HEADER = "x-monad-token";
 
 /** Load the keys file into this process, and note what no shell may hold: its names, any
  *  *_API_KEY, and where keys and logins live. */
@@ -41,15 +46,15 @@ export function loadKeys(dir) {
 }
 
 /** A bash command that runs without the keys in its environment. */
-export function hushed(command) {
-  const names = (process.env.MONAD_HUSH || "").split(/\s+/).filter((n) => /^[A-Za-z_]\w*$/.test(n));
+function hushed(command) {
+  const names = hushNames();
   return names.length && typeof command === "string" ? `unset ${names.join(" ")}\n${command}` : command;
 }
 
 /** This process's environment without the keys, for a program Monad starts that needs none. */
 export function keyless(env = process.env) {
   const out = { ...env };
-  for (const n of (env.MONAD_HUSH || "").split(/\s+/)) if (n) delete out[n];
+  for (const n of (env.MONAD_HUSH || "").split(/\s+/)) if (n) delete out[n];   // every name, odd or not: fails closed
   for (const n of ["MONAD_TOKEN", "MONAD_BROWSER"]) delete out[n];
   return out;
 }

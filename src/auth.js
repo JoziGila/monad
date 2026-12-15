@@ -45,16 +45,14 @@ function claudeStatus() {
   });
 }
 
+/** A provider's name for this way of signing in. */
+const label = (p, kind) => (kind === "api_key" ? p.auth?.apiKey?.name : p.auth?.oauth?.name) || p.name;
+
 function claudeLogin({ notify, prompt, signal }) {
   return new Promise((resolve, reject) => {
     const child = runClaude(["auth", "login", "--claudeai"], { signal });
-    let out = "", shown = false, asked = null, settled = false;
-    const finish = (err) => {
-      if (settled) return;
-      settled = true;
-      asked?.abort();
-      err ? reject(err) : resolve();
-    };
+    let out = "", shown = false, asked = null;
+    const finish = (err) => { asked?.abort(); err ? reject(err) : resolve(); };   // a promise settles once: later calls change nothing
     const read = (d) => {
       out += d;
       const url = /https:\/\/\S+oauth\S+/.exec(out)?.[0];
@@ -127,7 +125,7 @@ export function createConnect({ runtime, agent, show, done }) {
 
   function pick(kind) {
     const list = providers(kind);
-    const options = list.map((p) => `<option value="${esc(p.id)}">${esc(kind === "api_key" ? p.auth.apiKey.name || p.name : p.auth.oauth.name || p.name)}</option>`).join("");
+    const options = list.map((p) => `<option value="${esc(p.id)}">${esc(label(p, kind))}</option>`).join("");
     step({
       title: kind === "api_key" ? "Use an API key" : "Other sign-ins",
       lede: kind === "api_key" ? "Pick the provider. The key is stored by pi on this computer and never shown again." : "Subscriptions pi can sign in to.",
@@ -182,7 +180,7 @@ export function createConnect({ runtime, agent, show, done }) {
     const provider = runtime.getProviders().find((p) => p.id === providerId);
     if (type !== "claude-code" && !provider) return choose(`Unknown provider ${providerId}.`);
     const controller = new AbortController();
-    const name = type === "claude-code" ? "Claude, through Claude Code" : type === "oauth" ? provider.auth?.oauth?.name || provider.name : provider.auth?.apiKey?.name || provider.name;
+    const name = type === "claude-code" ? "Claude, through Claude Code" : label(provider, type);
     flow = { controller, title: name };
     render();
     const interaction = {

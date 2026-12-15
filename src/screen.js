@@ -86,9 +86,9 @@ export function createScreen(world) {
     /** Lay a would-be screen out, unseen, at the person's size: { problems, image }. With picture,
      *  the server's headless page also pictures it (the person's own page never does). */
     async proof(html, { picture = false } = {}) {
-      const checker = overlay ? null : await readyProbe();
-      const page = checker ?? theirs();
-      if (!page || overlay) return { problems: [], image: null };
+      if (overlay) return { problems: [], image: null };
+      const checker = await readyProbe(), page = checker ?? theirs();
+      if (!page || overlay) return { problems: [], image: null };   // a sign-in may have come up while the probe woke
       const id = ++seq;
       const hold = picture && !!checker;
       page.send(JSON.stringify({ type: "proof", id, html, hold }));
@@ -155,7 +155,7 @@ export function createScreen(world) {
       if (page !== theirs()) return;
       shownClass ??= sizeClass(viewport);
       lastReport = report;
-      if (report.v === waiting?.v && !waiting.page?.probe) waiting.resolve(report);
+      if (report.v === waiting?.v && !waiting.page.probe) waiting.resolve(report);
     },
 
     /** The server's headless browser tools ({ fit, picture }), once it has one. */

@@ -69,8 +69,9 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     state = next;
     wake = next === "idle" && at ? { at } : null;
     screen.broadcast({ type: "state", state, wake });
-    if (state === "idle" && missed) { missed = false; recheck(); }
-    if (state === "idle") for (const fn of idle.splice(0)) fn();
+    if (state !== "idle") return;
+    if (missed) { missed = false; recheck(); }
+    for (const fn of idle.splice(0)) fn();
   };
   const whenIdle = (fn) => (state === "idle" ? fn() : idle.push(fn));
   const notice = ({ level, text }) => {
@@ -113,12 +114,9 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       const cut = (screen.lastReport.v === screen.version ? screen.lastReport.problems : []).filter((p) => p.startsWith("cut off"));
       // a screen that reflowed and still fits needs nobody: only one that no longer fits wakes the mind
       const newlyCut = cut.length && cutWoke !== screen.version;
-      if (!newlyCut || screen.overlaid) { screen.shownClass = now; return; }
-      if (state !== "idle") {
-        missed = true;
-        return;
-      }
+      if (newlyCut && !screen.overlaid && state !== "idle") { missed = true; return; }   // looked at again once the turn ends
       screen.shownClass = now;
+      if (!newlyCut || screen.overlaid) return;
       cutWoke = screen.version;
       const [w, h] = screen.viewport.window;
       const change = was && now !== was ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
@@ -151,15 +149,16 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     return s ? { v: s.v, file: s.file, at: s.at } : undefined;
   };
   // what they changed on the page, in a line, told only when it changed since they last wrote
-  const pageLine = (state) => state && typeof state === "object" && Object.keys(state).length
-    ? Object.entries(state).slice(0, 24).map(([k, v]) => `${String(k).slice(0, 60)}: ${Array.isArray(v) ? v.join(", ") : String(v)}`.slice(0, 240)).join("; ")
+  const connected = async () => !screen.overlaid && (await connect.ready());   // a model to talk to, and no sign-in on their screen
+  const pageLine = (set) => set && typeof set === "object" && Object.keys(set).length
+    ? Object.entries(set).slice(0, 24).map(([k, v]) => `${String(k).slice(0, 60)}: ${Array.isArray(v) ? v.join(", ") : String(v)}`.slice(0, 240)).join("; ")
     : "";
 
   // Voice: one conversation at a time, with the page whose mic was pressed last.
   async function openVoice(page) {
     voice?.talk.close();
     const send = (m) => page.send(Buffer.isBuffer(m) ? m : JSON.stringify(m));
-    if (screen.overlaid || !(await connect.ready())) return send({ type: "voice", state: "off", reason: "Connect a model first." });
+    if (!(await connected())) return send({ type: "voice", state: "off", reason: "Connect a model first." });
     try {
       const { openSound } = await import("./sound.js");
       const mine = { page };
@@ -195,7 +194,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
           fresh && `On the page they have set: ${line}.`,
         ].filter(Boolean);
         const message = context.length ? `${text}\n\n(${context.join(" ")})` : text;
-        if (screen.overlaid || !(await connect.ready())) {
+        if (!(await connected())) {
           waiting = message;
           setState("idle", agent.wake);
           page.send(JSON.stringify({ type: "state", state, wake }));   // the page set itself working

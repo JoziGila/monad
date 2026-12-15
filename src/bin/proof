@@ -4,6 +4,7 @@
 // the page as they would see it, to look at before saying it is ready. Run it from the world folder.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { monadUrl, TOKEN_HEADER } from "../hush.js";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--picture");
@@ -16,10 +17,9 @@ const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return nul
 const html = read(file) ?? read(join("ui", file)) ?? read(join("ui", `${file}.html`));
 if (html === null) { console.error(`proof: no page at ${file}`); process.exit(1); }
 const out = at < 0 ? null : args[at + 1] && !args[at + 1].startsWith("-") ? args[at + 1] : join("files", "proofs", `${basename(file, ".html")}.jpg`);
-let url;
-try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); }
-catch { console.error("proof: run it from your world folder, while Monad is running"); process.exit(1); }
-const res = await fetch(`${url}/proof${out ? "?picture" : ""}`, { method: "POST", headers: { "x-monad-token": process.env.MONAD_TOKEN || "" }, body: html });
+const url = monadUrl();
+if (!url) { console.error("proof: run it from your world folder, while Monad is running"); process.exit(1); }
+const res = await fetch(`${url}/proof${out ? "?picture" : ""}`, { method: "POST", headers: { [TOKEN_HEADER]: process.env.MONAD_TOKEN || "" }, body: html });
 if (!res.ok) { console.error(`proof: Monad said ${res.status}`); process.exit(1); }
 const { viewport: { width, height }, problems, image } = await res.json();
 console.log(problems.length ? `At their ${width}×${height} stage:\n- ${problems.join("\n- ")}` : `Fits their ${width}×${height} stage; nothing cut off or broken.`);

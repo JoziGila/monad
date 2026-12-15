@@ -58,8 +58,8 @@ export function createScreen(world) {
   };
 
   return {
-    /** Show `targetFile` directly: sends one `view` (with `look`/`checkControls` flags on the active tab) and waits for one `render` reply. */
-    async present({ stream, file: targetFile = file, look = false, checkControls = true } = {}) {
+    /** Show `targetFile` directly: sends one `view` (the active tab marked to report, with `look`) and waits for one `render` reply. */
+    async present({ stream, file: targetFile = file, look = false } = {}) {
       file = targetFile;
       html = readUi(file);
       v += 1;
@@ -75,7 +75,7 @@ export function createScreen(world) {
       for (const p of pages) {
         p.send(p === active
           // the probe reports; the server takes the picture itself
-          ? JSON.stringify({ type: "view", v: version, file, html, stream, look: look && !checker, checkControls })
+          ? JSON.stringify({ type: "view", v: version, file, html, stream, look: look && !checker, report: true })
           : plain);
       }
       const report = await new Promise((resolve) => {
@@ -86,18 +86,23 @@ export function createScreen(world) {
       return { ...report, image, problems: [...own, ...(report.problems || [])], ...(people().length ? {} : { unseen: true }) };
     },
 
-    /** Lay a would-be screen out, unseen, on the person's own page: the problems it finds, or []
-     *  if there is no page or it can't say in time. */
-    async proof(html) {
+    /** Lay a would-be screen out, unseen, at the person's size: { problems, image }. With picture,
+     *  the server's headless page also pictures it (the person's own page never does). */
+    async proof(html, { picture = false } = {}) {
       const checker = overlay ? null : await readyProbe();
       const page = checker ?? theirs();
-      if (!page || overlay) return [];
+      if (!page || overlay) return { problems: [], image: null };
       const id = ++seq;
-      page.send(JSON.stringify({ type: "proof", id, html }));
-      return new Promise((resolve) => {
+      const hold = picture && !!checker;
+      page.send(JSON.stringify({ type: "proof", id, html, hold }));
+      const problems = await new Promise((resolve) => {
         proofs.set(id, resolve);
         setTimeout(() => { proofs.delete(id); resolve([]); }, 3000);
       });
+      if (!hold) return { problems, image: null };
+      const image = await probeTools.picture("#proof").catch(() => null);
+      page.send(JSON.stringify({ type: "proof-drop" }));
+      return { problems, image };
     },
     answered({ id, answer }) { proofs.get(id)?.(answer); proofs.delete(id); },
 

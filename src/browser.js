@@ -47,10 +47,10 @@ export async function startBrowser({ url, log = () => {} }) {
   return {
     secret,
     fit,
-    /** The stage as the person would see it, as a JPEG data URL. */
-    async picture() {
+    /** The stage (or a proof laid over it) as the person would see it, as a JPEG data URL. */
+    async picture(at = "#stage") {
       if (!page || page.isClosed()) return null;
-      const buf = await page.locator("#stage").screenshot({ type: "jpeg", quality: 80, animations: "disabled", timeout: 5000 });
+      const buf = await page.locator(at).screenshot({ type: "jpeg", quality: 80, animations: "disabled", timeout: 5000 });
       return `data:image/jpeg;base64,${buf.toString("base64")}`;
     },
     async close() {

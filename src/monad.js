@@ -19,12 +19,15 @@ import { createServer } from "./server.js";
 import { createConnect, bridgePath } from "./auth.js";
 import { lockFromEnv } from "./lock.js";
 import { startBrowser } from "./browser.js";
-import { converse, journal, plain } from "./voice.js";
+import { startSearch } from "./search.js";
+import { converse, journal, plain, stepNote } from "./voice.js";
+import { loadKeys } from "./hush.js";
 
 const src = import.meta.dirname;
 const repo = resolve(process.env.MONAD_REPO || join(src, ".."));
 const args = process.argv.slice(2);
 const isMain = process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename;
+const hm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 if (isMain) await main();
 
@@ -41,7 +44,8 @@ async function main() {
   const dir = resolve(values.dir);
   const keys = resolve(process.env.MONAD_KEYS || join(homedir(), ".monad", "keys"));
   process.env.PI_CODING_AGENT_DIR ||= join(keys, "pi");
-  try { process.loadEnvFile(join(keys, "env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  process.env.MONAD_KEYS = keys;   // a path, not a secret: tools that need a key read it from there
+  loadKeys(keys);
   let lock;
   try { lock = lockFromEnv(); } catch (e) { console.error(`  ! ${e.message}`); process.exit(1); }   // fails closed
   const app = await startMonad({ dir, host: values.host, port: Number(values.port), model: values.model, thinking: values.thinking, extensions: values.extension.map((e) => resolve(e)), lock });
@@ -85,8 +89,10 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   agent = await createAgent({
     world, screen, src, model, thinking, extensions: bridge ? [...extensions, bridge] : extensions, modelRuntime,
     onState: setState, onNotice: notice, onNeedsAuth: needsAuth,
-    onThought: (text) => screen.broadcast({ type: "thought", text: text.slice(0, 600) }),
-    listening: () => !!voice, onSpeech: (e) => voice?.talk.speech(e), onNews: (text) => !!voice?.talk.news(text),
+    // its words: spoken while they talk (the voice captions them as heard), else a caption above the box
+    onSpeech: (e) => (voice ? voice.talk.speech(e) : screen.broadcast({ type: "words", id: e.id, text: e.done ? e.text.slice(0, 1200) : e.text.slice(-600), done: e.done })),
+    onStep: ({ tool, args }) => { const text = stepNote(tool, args); if (text) screen.broadcast({ type: "step", text }); },
+    listening: () => !!voice, onNews: (text) => !!voice?.talk.news(text),
   });
   connect = createConnect({
     runtime: agent.models,
@@ -108,19 +114,18 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     kindTimer = setTimeout(() => {
       const now = sizeClass(screen.viewport), was = screen.shownClass;
       const cut = (screen.lastReport.v === screen.version ? screen.lastReport.problems : []).filter((p) => p.startsWith("cut off"));
-      const newKind = was && now !== was, newlyCut = cut.length && cutWoke !== screen.version;
-      if (!(newKind || newlyCut) || screen.overlaid) return;
+      // a screen that reflowed and still fits needs nobody: only one that no longer fits wakes the mind
+      const newlyCut = cut.length && cutWoke !== screen.version;
+      if (!newlyCut || screen.overlaid) { screen.shownClass = now; return; }
       if (state !== "idle") {
         missed = true;
         return;
       }
       screen.shownClass = now;
-      if (cut.length) cutWoke = screen.version;
+      cutWoke = screen.version;
       const [w, h] = screen.viewport.window;
-      const change = newKind ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
-      agent.window(cut.length
-        ? `${change} (${w}×${h} window), and ui/${screen.file} (v${screen.version}) no longer fits: ${cut.join(" ")} They can't scroll, so recompose it for this screen and present again.`
-        : `${change} (${w}×${h} window). It reflowed and everything still fits; recompose only if this kind of screen deserves a different layout.`);
+      const change = was && now !== was ? `Their screen changed from ${was} to ${now}` : `Their ${now} window changed size`;
+      agent.window(`${change} (${w}×${h} window), and ui/${screen.file} (v${screen.version}) no longer fits: ${cut.join(" ")} They can't scroll, so recompose it for this screen and present again.`);
     }, 800);
   };
 
@@ -132,7 +137,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     const last = agent.screens().at(-1);
     const file = last?.file ?? "home.html";
     writeFileSync(world.path("ui", file), (last && world.fileAt(last.commit, file)) ?? readFileSync(join(src, "seed", "ui", "home.html"), "utf8"));
-    const shown = await screen.present({ file, look: Boolean(last), checkControls: false });
+    const shown = await screen.present({ file, look: Boolean(last) });
     await world.commit(`v${shown.v} ${file}: ${last ? "back to an earlier session" : "a new session"}`);
     if (last) agent.keepPicture(shown.image);
     screen.broadcast({ type: "sessions", list: await agent.sessions() });
@@ -140,9 +145,18 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
 
   const backToLive = (page) => {
     page.scrub = undefined;
-    page.send(JSON.stringify(screen.current()));
     page.send(JSON.stringify({ type: "scrubbed", live: true }));
+    page.send(JSON.stringify(screen.current()));
   };
+  // the earlier screen a page is looking back at, if it is
+  const lookingBack = (page) => {
+    const s = page.scrub !== undefined && agent.screens()[page.scrub];
+    return s ? { v: s.v, file: s.file, at: s.at } : undefined;
+  };
+  // what they changed on the page, in a line, told only when it changed since they last wrote
+  const pageLine = (state) => state && typeof state === "object" && Object.keys(state).length
+    ? Object.entries(state).slice(0, 24).map(([k, v]) => `${String(k).slice(0, 60)}: ${Array.isArray(v) ? v.join(", ") : String(v)}`.slice(0, 240)).join("; ")
+    : "";
 
   // Voice: one conversation at a time, with the page whose mic was pressed last.
   async function openVoice(page) {
@@ -153,12 +167,11 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       const { openSound } = await import("./sound.js");
       const mine = { page };
       mine.talk = converse({
-        mind: { hear: (words) => agent.hear(words), get jobs() { return agent.jobs; }, progress: () => agent.progress() }, openSound, send, log: aloud.log,
+        mind: { hear: (words) => agent.hear(words) }, openSound, send, log: aloud.log,
         names: () => [...new Set(`Monad ${plain(screen.html)}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
-        ended: (why, timeline) => { if (voice === mine) voice = null; agent.quiet(timeline); },
+        ended: () => { if (voice === mine) voice = null; },
       });
       voice = mine;
-      agent.listen().catch(() => {});   // its first words then hit a warm cache
     } catch (e) { send({ type: "voice", state: "off", reason: e.message }); }
   }
   const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };
@@ -172,11 +185,19 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       case "say": {
         const text = String(msg.text || "").trim().slice(0, 8000);
         if (!text) return;
-        if (page.scrub !== undefined) backToLive(page);
+        const back = lookingBack(page);
+        if (back) backToLive(page);
         if (text === "/connect" || text === "/model") { connect.open(); break; }
         const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
         screen.broadcast({ type: "said", text });
-        const message = about ? `${text}\n\n(They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.)` : text;
+        const line = pageLine(msg.page), fresh = line && line !== page.told;
+        page.told = line;
+        const context = [
+          about && `They are looking at the opened card "${about.label}"${about.id ? ` #${about.id}` : ""}.`,
+          back && `They wrote this while looking back at an earlier screen, ui/${back.file} (v${back.v}, ${hm(back.at)}).`,
+          fresh && `On the page they have set: ${line}.`,
+        ].filter(Boolean);
+        const message = context.length ? `${text}\n\n(${context.join(" ")})` : text;
         if (screen.overlaid || !(await connect.ready())) {
           waiting = message;
           setState("idle", agent?.wake);
@@ -190,9 +211,15 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       case "event": {
         if (!msg.action) return;
         if (msg.action.startsWith("monad.")) { setState("idle", agent?.wake); connect.event(msg); break; }
-        agent.event(msg);
+        const back = msg.deliver === "later" ? undefined : lookingBack(page);
+        if (back) page.scrub = undefined;   // acting on an earlier screen brings it back: the next one lands on their page
+        page.told = pageLine(msg.page);
+        agent.event({ ...msg, page: page.told || undefined, back });
         break;
       }
+      case "note":
+        if (msg.text) agent.note(String(msg.text));
+        break;
       case "voice":          // { on } opens or ends a conversation; { reply, played, gaps } is how much was heard, and the ms it stuttered
         if (msg.on === true) openVoice(page);
         else if (voice?.page !== page) break;
@@ -253,6 +280,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   await new Promise((r) => server.listen(port, host, r));
   const url = `http://localhost:${server.address().port}`;
   writeFileSync(world.path(".state", "server.json"), JSON.stringify({ url, repo }));
+  const search = await startSearch({ state: world.path(".state"), log: (text) => console.log(`  ${text}`) }).catch(() => null);
   if (probe) {
     browser = await startBrowser({ url, log: (text) => console.log(`  ${text}`) });
     screen.useProbe(browser);
@@ -269,6 +297,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
       voice?.talk.close();
       await agent.dispose();
       await browser?.close();
+      search?.close();
       server.closeAllConnections();
       server.close();
     },

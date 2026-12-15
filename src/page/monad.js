@@ -10,21 +10,24 @@ import { createVoice } from "/page/voice.js";
 
 const $ = (s) => document.querySelector(s);
 const stage = $("#stage"), zoomLayer = $("#zoom"), input = $("#input");
-const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status"), thoughtEl = $("#thought");
+const orb = $("#orb"), caption = $("#caption"), statusEl = $("#status");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // theme.css's curve (a module runs only once the stylesheets before it have loaded); a theme
 // without one gets CSS's own default, as the stylesheets do
 const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim() || "ease";
 const motion = { duration: 420, easing: ease };
 
-let ws, backoff = 400, version = 0, state = "offline";
+let ws, backoff = 400, version = 0, state = "offline", unsent = null;
 const problems = [];
 
 // ---------------------------------------------------------------- wire
 
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { backoff = 400; send({ type: "hello", viewport: reporter.viewport() }); };
+  ws.onopen = () => {
+    backoff = 400; send({ type: "hello", viewport: reporter.viewport() });
+    if (unsent) { send(unsent); unsent = null; presence("working"); }   // what they said while the line was down
+  };
   ws.binaryType = "arraybuffer";
   ws.onmessage = (e) => (typeof e.data === "string" ? receive(JSON.parse(e.data)) : voice.play(e.data));
   ws.onclose = () => { presence("offline"); voice.left(); setTimeout(connect, backoff = Math.min(backoff * 2, 4000)); };
@@ -33,7 +36,10 @@ const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
 
 function receive(msg) {
   switch (msg.type) {
-    case "view": streams.delete(msg.stream); return inOrder(async () => { await prepaint(msg.html); render(msg.html, msg); });
+    case "view":
+      streams.delete(msg.stream);
+      if (past && !follow && msg.v >= 0 && !msg.report) return waiting(msg);
+      return inOrder(async () => { await prepaint(msg.html); render(msg.html, msg); });
     case "stream": return streamed(msg);
     case "change": return changed(msg.path);
     case "state": return presence(msg.state, msg.since, msg.wake);
@@ -41,9 +47,11 @@ function receive(msg) {
     case "notice": return say(msg.text, msg.level);
     case "reload": return location.reload();
     case "scrubbed": return scrubbed(msg);
-    case "thought": return thought(msg.text);
+    case "words": return words(msg);
+    case "step": return step(msg.text);
     case "voice": return voice.receive(msg);
     case "proof": return inOrder(() => proof(msg));
+    case "proof-drop": return dropProof?.();
     case "sessions": return sessions.show(msg.list);
   }
 }
@@ -74,26 +82,29 @@ function prepaint(html) {
 }
 
 let live = "";
-function render(html, { v, look = false, checkControls = false } = {}) {
+function render(html, { v, look = false } = {}) {
   if (v >= 0) live = html;
   const before = measure();
-  enter(morph(html));
+  const added = morph(html);
+  enter(added);
   glide(before);
+  if (v >= 0 && !past) marked(added);
   delete stage.dataset.building;
   if (zoom.current && !zoom.current.src.isConnected) zoom.close(true);
   if (v !== -1 && past) scrubbed({ live: true });
+  if (v >= 0) held = null;
   if (v === undefined) { runScripts(); return; }
   version = v;
-  for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
+  unbusy();
   runScripts();
-  reporter.settle(v, { look, checkControls });
+  reporter.settle(v, { look });
 }
 
 // Streaming: cut only at complete elements so no half-sentence or empty box flashes.
 const streams = new Map();
 function streamed(msg) {
   if (msg.cancel) { if (streams.delete(msg.id)) inOrder(() => render(live)); return; }
-  if (past) return;
+  if (past && !follow) return;
   let s = streams.get(msg.id);
   if (!s) streams.set(msg.id, (s = { text: "", cut: "", queued: false }));
   s.at = msg.at;
@@ -115,6 +126,7 @@ function streamed(msg) {
     if (into !== stage) into.removeAttribute("aria-busy");
     enter(added);
     glide(before);
+    marked(added);
   });
 }
 
@@ -178,6 +190,20 @@ function enter(nodes) {
   }
 }
 
+// A short value that changes in place (a total, a count, a date) glows once, so the eye finds what moved.
+let revalued = [];
+const FIGURE = /\d/;
+function marked(added) {
+  const now = revalued; revalued = [];
+  if (reduced) return;
+  const fresh = new Set(added);
+  for (const el of now) {
+    if (!el.isConnected || [...fresh].some((n) => n.contains?.(el))) continue;
+    el.animate([{ backgroundColor: "color-mix(in oklab, var(--highlight) 24%, transparent)" }, { backgroundColor: "transparent" }],
+      { duration: 1400, easing: ease });
+  }
+}
+
 function measure() {
   const at = new Map();
   if (!reduced) for (const el of stage.querySelectorAll("[id]")) at.set(el, el.getBoundingClientRect());
@@ -203,18 +229,23 @@ function glide(before) {
 
 // Translate shadcn/older Basecoat class spellings (btn-outline, badge-secondary) to data-variant/data-size
 const SPELLED = /^(btn|badge)-(?:(xs|sm|lg|icon)(?:-(icon))?-?)?(primary|secondary|outline|ghost|link|destructive)?$/;
-function variants(root) {
-  for (const el of root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
+function variants(root, again = false) {
+  for (const el of again ? [root] : root.querySelectorAll('[class*="btn-"], [class*="badge-"]')) {
     for (const c of [...el.classList]) {
       const m = c.match(SPELLED);
       if (!m || !(m[2] || m[4])) continue;
       const [, base, size, icon, variant] = m;
       el.classList.replace(c, base);
+      // a page's own script that sets the class again (a filter marking its pick) means the new look
+      if (again) { delete el.dataset.variant; delete el.dataset.size; }
       if (variant && variant !== "primary") el.dataset.variant ??= variant;
       if (size) el.dataset.size ??= icon ? `icon-${size}` : size;
     }
   }
 }
+new MutationObserver((records) => {
+  for (const r of records) if (/\b(btn|badge)-/.test(r.target.className)) variants(r.target, true);
+}).observe(stage, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 // Keep local script/DOM mutations intact across morphs unless the new HTML explicitly changed them
 const INERT = "text/x-monad";
@@ -251,8 +282,15 @@ function morph(html, { into = stage, partial = false } = {}) {
     restoreFocus: true,
     callbacks: {
       afterNodeAdded(n) { remember(n); if (n.nodeType === 1) added.push(n); },
-      beforeNodeMorphed(from, to) { keepLive(from, to); return true; },
-      beforeAttributeUpdated: (name, _el, how) => !(how === "remove" && name === "aria-busy"),
+      beforeNodeMorphed(from, to) {
+        keepLive(from, to);
+        if (from.nodeType === 1 && !from.childElementCount && !to.childElementCount) {
+          const was = from.textContent.trim(), now = to.textContent.trim();
+          if (was && now && was !== now && now.length <= 40 && FIGURE.test(now)) revalued.push(from);
+        }
+        return true;
+      },
+      beforeAttributeUpdated: (name, el, how) => !(how === "remove" && (name === "aria-busy" || name === "data-tapped") && el.hasAttribute("data-tapped")),
     },
   });
   const auto = !partial && added.flatMap((n) => [n, ...n.querySelectorAll("*")]).find((n) => n.hasAttribute?.("autofocus"));
@@ -304,9 +342,10 @@ async function loaded(root, ms) {
 
 // ---------------------------------------------------------------- proof
 
-// Before a screen is shown, it is laid out here, unseen, on a stage of the same size: if it
-// doesn't fit, it never reaches them, and the agent hears what to fix.
-async function proof({ id, html }) {
+// A page file laid out here, on a stage of the same size, unseen: what is cut off or broken in it.
+// With hold (on the server's headless page only), it stays in view until the server has pictured it.
+let dropProof = null;
+async function proof({ id, html, hold }) {
   const layer = Object.assign(document.createElement("main"), { id: "proof" });
   try {
     await prepaint(html);
@@ -314,8 +353,11 @@ async function proof({ id, html }) {
     document.body.append(layer);
     autoload(layer);
     await loaded(layer, 1500);
+    if (hold) layer.dataset.hold = "";
     send({ type: "answer", id, answer: overflow(layer) });
+    if (hold) await new Promise((r) => { dropProof = r; setTimeout(r, 6000); });
   } finally {
+    dropProof = null;
     layer.remove();
   }
 }
@@ -330,17 +372,45 @@ const reporter = createReporter({ stage, problems, send, loaded, getVersion: () 
 // Every event has this shape: a tap, a form or a change wakes the agent now; an opened card waits
 // for the next thing they say.
 function event(action, { target, label, values = {} }, deliver = "now") {
-  send({ type: "event", action, target, label, values, deliver, v: version });
+  if (past && deliver === "now") follow = true;   // acting on an earlier screen brings it back: the answer lands here
+  send({ type: "event", action, target, label, values, deliver, v: version, page: pageState() });
+}
+
+// What they changed on the page: every named control not at the value it came with, and how each
+// table is sorted and filtered. It goes with every tap and message, so Monad builds on their moves.
+function pageState() {
+  const out = {};
+  const key = (el) => el.name || el.id || el.getAttribute("aria-label") || el.labels?.[0]?.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
+  for (const el of stage.querySelectorAll("input, select, textarea")) {
+    const k = key(el);
+    if (!k || el.type === "hidden" || el.type === "submit") continue;
+    if (el.type === "checkbox" || el.type === "radio") {
+      if (el.checked === el.defaultChecked || (el.type === "radio" && !el.checked)) continue;
+      out[k] = el.type === "radio" ? el.value : el.checked;
+    } else if (el.localName === "select") {
+      if ([...el.options].every((o) => o.selected === o.defaultSelected)) continue;
+      out[k] = el.multiple ? [...el.selectedOptions].map((o) => o.value) : el.value;
+    } else if (el.value !== el.defaultValue) out[k] = el.value.slice(0, 200);
+    if (Object.keys(out).length >= 24) break;
+  }
+  for (const t of stage.querySelectorAll("m-table")) if (t.state) out[`table ${t.id || t.querySelector("caption")?.textContent.trim().slice(0, 40) || ""}`.trim()] = t.state;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A tap's wait ends with the next screen or the end of the turn; a part the mind marked as still
+ *  coming stays marked (a helper may still be on it) until something fills it. */
+function unbusy() {
+  for (const el of stage.querySelectorAll("[data-tapped]")) { el.removeAttribute("aria-busy"); delete el.dataset.tapped; }
 }
 
 function emit(el, values, busy = el) {
   const label = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
   event(el.dataset.action, { target: el.dataset.target || el.id || undefined, label: label || undefined, values });
-  busy?.setAttribute("aria-busy", "true");
+  if (busy) { busy.setAttribute("aria-busy", "true"); busy.dataset.tapped = ""; }   // only a tap's wait is cleared by the page
   if (!el.dataset.action.startsWith("monad.")) presence("working");
 }
 
-const PLUMBING = new Set(["action", "target", "variant", "size", "side", "align", "tooltip", "zoom", "state", "orientation"]);
+const PLUMBING = new Set(["tapped", "action", "target", "variant", "size", "side", "align", "tooltip", "zoom", "state", "orientation"]);
 function valuesOf(el) {
   const out = {};
   for (const [k, v] of Object.entries(el.dataset)) if (!PLUMBING.has(k)) out[k] = v;
@@ -403,43 +473,83 @@ addEventListener("resize", () => {
 
 // ---------------------------------------------------------------- dock
 
-let since = 0, clockIv, captionTimer;
+let captionTimer, steps = 0;
 
 function presence(next, at, wake) {
-  if (next === "working" && state !== "working") thoughtEl.hidden = true;
+  if (next === "working" && state !== "working") steps = 0;
+  const finished = state === "working" && next === "idle";
   state = next;
-  if (next === "working") since = at || since || Date.now(); else since = 0;
   orb.dataset.state = next === "idle" && document.activeElement === input && input.value ? "listening" : next;
   $("#composer").toggleAttribute("data-working", next === "working");
   placeholder();
-  clearInterval(clockIv);
   statusEl.removeAttribute("data-on"); statusEl.title = "";
-  if (next === "working") clockIv = setInterval(tick, 1000);
   if (next === "idle") {
     if (wake?.at) {
       statusEl.textContent = `back ${hm(wake.at)}`;
       statusEl.setAttribute("data-on", "");
       statusEl.title = "Monad will check back by itself then";
     }
-    for (const el of stage.querySelectorAll("[aria-busy]")) el.removeAttribute("aria-busy");
-    if (caption.dataset.kind === "you") fadeCaption(2500);
+    unbusy();
+    // a clear finish: the work line says so, then goes quiet
+    if (finished && (caption.dataset.kind === "step" || caption.dataset.kind === "you")) say(steps > 1 ? `Done · ${steps} steps` : "Done", "done");
+    if (caption.dataset.kind === "monad" && !paging) fadeCaption(4000 + caption.textContent.length * 30);
   }
 }
 
 // the line in the box: the conversation while there is one, else what words would do now
 function placeholder() {
   input.placeholder = voice.line || (zoom.current ? "Ask about this"
-    : state === "working" ? "Add to that, or press Esc to stop"
+    : state === "working" ? "Add to that"
     : state === "offline" ? "Reconnecting…" : "Say something");
 }
 
-function tick() {
-  const s = Math.round((Date.now() - since) / 1000);
-  if (s >= 8) { statusEl.textContent = `${s}s`; statusEl.setAttribute("data-on", ""); }
+// The work line: Monad's own words as it writes them (spoken too, while they talk), and between
+// them the step it is on, in plain words. Nothing here is guessed: words and steps are real.
+let wordsAt = 0, paging = false;
+function words({ text, done }) {
+  const line = text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
+  if (!line) return;
+  wordsAt = Date.now();
+  // while it is being written, the latest words, as much as two lines hold; once done, all of it,
+  // two lines at a time like subtitles (a short answer must never lose its end)
+  if (!done) {
+    paging = false;
+    const tail = line.length > 170 ? `…${line.slice(-170).replace(/^\S*\s/, "")}` : line;
+    return say(tail, "monad");
+  }
+  const pages = paginate(line.length > 600 ? `${line.slice(0, 600).replace(/\s\S*$/, "")}…` : line);
+  const show = (i) => {
+    say(pages[i], "monad");
+    caption.title = line;
+    paging = i < pages.length - 1;
+    if (i < pages.length - 1) captionTimer = setTimeout(() => show(i + 1), 1800 + pages[i].length * 45);
+    else if (state !== "working") fadeCaption(4000 + pages[i].length * 30);
+  };
+  show(0);
+}
+/** Words split into captions that each fit the line's two rows. */
+function paginate(line) {
+  caption.dataset.kind = "monad";
+  const out = [], words = line.split(" ");
+  let page = "";
+  for (const w of words) {
+    const next = page ? `${page} ${w}` : w;
+    caption.textContent = next;
+    if (page && caption.scrollHeight > caption.clientHeight + 1) { out.push(page); page = w; }
+    else page = next;
+  }
+  if (page) out.push(page);
+  return out;
+}
+function step(text) {
+  steps += 1;
+  if (paging || (Date.now() - wordsAt < 4000 && caption.dataset.kind === "monad")) return;   // its own words lead
+  say(text, "step");
 }
 
 function say(text, kind = "you") {
   clearTimeout(captionTimer);
+  if (kind !== "monad") paging = false;
   caption.textContent = text;
   caption.dataset.kind = kind;
   caption.setAttribute("data-on", "");
@@ -468,43 +578,31 @@ input.addEventListener("keydown", (e) => {
 
 function speak() {
   const text = input.value.trim();
-  if (!text || ws?.readyState !== 1) return;
-  send({ type: "say", text, about: zoom.current?.about });
+  if (!text) return;
+  const msg = { type: "say", text, about: zoom.current?.about, page: pageState() };
+  if (ws?.readyState !== 1) { unsent = msg; say("Not connected. It goes as soon as the line is back.", "info-hold"); input.value = ""; grow(); return; }
+  send(msg);
   say(text, "you");
   input.value = ""; grow(); $("#composer").removeAttribute("data-typing");
   presence("working");
 }
 
 // History scrubbing (Alt+← / Alt+→)
-let past = false;
+let past = false, follow = false, held = null;
 function scrubbed(msg) {
   past = !msg.live;
+  if (!past) follow = false;
   stage.toggleAttribute("data-past", past);
-  if (past) say(`Looking back · ${msg.index + 1} of ${msg.total} · ${hm(msg.at)} · Alt → to return`, "info-hold");
+  if (past) say(`Looking back · ${msg.index + 1} of ${msg.total} · ${hm(msg.at)} · ${held ? "a new screen is waiting · " : ""}Alt → to return`, "info-hold");
   else if (caption.dataset.kind === "info-hold") fadeCaption(0);
 }
-
-// Inner voice (Alt+T)
-let thoughtsOn = localStorage.getItem("monad.thoughts") === "1";
-let thoughtTimer;
-function thought(text) {
-  if (!thoughtsOn) return;
-  thoughtEl.textContent = text.replace(/\*\*|__|`/g, "");
-  thoughtEl.hidden = false;
-  thoughtEl.removeAttribute("data-fading");
-  clearTimeout(thoughtTimer);
-  thoughtTimer = setTimeout(() => thoughtEl.setAttribute("data-fading", ""), 12000);
+// a new screen arrived while they look back: it waits, and returning shows it
+function waiting(msg) {
+  held = msg; live = msg.html; version = msg.v;
+  say("A new screen is ready · Alt → or Esc to see it", "info-hold");
 }
 
 addEventListener("keydown", (e) => {
-  if (e.altKey && e.code === "KeyT") {
-    e.preventDefault();
-    thoughtsOn = !thoughtsOn;
-    localStorage.setItem("monad.thoughts", thoughtsOn ? "1" : "0");
-    if (!thoughtsOn) thoughtEl.hidden = true;
-    say(thoughtsOn ? "Showing Monad's inner voice · Alt T to hide" : "Inner voice hidden", "info");
-    return;
-  }
   if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !input.value) {
     e.preventDefault();
     return send({ type: "scrub", step: e.key === "ArrowLeft" ? -1 : 1 });
@@ -525,12 +623,20 @@ addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- SDK
 //   monad.on("change", fn)     fn("/ui/stats.json") the moment that file changes
+//   monad.send(action, values) a page's own logic asks Monad, like a tap on a data-action control
+//   monad.note(text)           tells Monad quietly; it hears it with the next thing they say
 const listeners = new Set();
 function changed(path) {
   for (const fn of listeners) try { fn(path); } catch (e) { problems.push(`error in monad.on("change"): ${e.message}`); }
 }
 window.monad = Object.freeze({
   on(kind, fn) { if (kind === "change") listeners.add(fn); return () => listeners.delete(fn); },
+  send(action, values = {}) {
+    if (!action) return;
+    event(String(action), { label: String(action), values });
+    presence("working");
+  },
+  note(text) { if (text) send({ type: "note", text: String(text).slice(0, 1000) }); },
 });
 
 const sessions = createSessions({ send, done: () => input.focus() });

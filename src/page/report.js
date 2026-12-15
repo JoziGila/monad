@@ -1,4 +1,4 @@
-// Self-report, real-DOM control checks, and active-tab screenshotting (modern-screenshot).
+// Self-report: what doesn't fit, images that didn't load, and active-tab screenshotting (modern-screenshot).
 
 const SPILL = 6;   // a few px into dock margin isn't a real cut
 
@@ -48,6 +48,7 @@ export function overflow(stage) {
     if (worstX > SPILL) parts.push(`${Math.round(worstX)}px too wide`);
     found.push(`cut off: the screen is ${parts.join(" and ")} for the ${v.width}×${v.height} stage (${cut.slice(0, 4).map(describe).join("; ")}).`);
   }
+  stage.toggleAttribute("data-cut", worstY > SPILL);   // what doesn't fit stays in view, faded where it is cut
   const hidden = [];
   for (const el of stage.querySelectorAll("*")) {
     const o = getComputedStyle(el);
@@ -61,24 +62,22 @@ export function overflow(stage) {
       found.push(`cut off: ${describe(el)} hides ${dy >= 3 ? `${Math.round(dy)}px of what it holds` : `${Math.round(dx)}px of its width`}.`);
     }
   }
+  // text too small to read on this stage, wherever its size came from (an arbitrary text-[10px] too)
+  const tiny = [];
+  for (const el of stage.querySelectorAll("*")) {
+    if (el.closest("svg") || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    const o = getComputedStyle(el);
+    if (parseFloat(o.fontSize) < 12.5 && o.visibility !== "hidden" && el.getClientRects().length) tiny.push(el);
+  }
+  // a table whose rows are all hidden (a filter that passes nothing) reads as an empty answer
+  for (const t of stage.querySelectorAll("table")) {
+    const rows = [...(t.tBodies[0]?.rows ?? [])];
+    if (rows.length && rows.every((r) => r.hidden || !r.getClientRects().length)) {
+      found.push(`empty: ${describe(t.closest("m-table") || t)} shows 0 of ${rows.length} rows (its filter or style hides them all).`);
+    }
+  }
+  if (tiny.length) found.push(`too small to read: ${tiny.length} text${tiny.length > 1 ? "s" : ""} under 13px (${tiny.slice(0, 3).map(describe).join("; ")}).`);
   return found;
-}
-
-/** Check real DOM for missing interactive controls or buttons wired to nothing. */
-function controlProblems(stage) {
-  const wired = !!stage.querySelector("[data-action], input, form, summary");
-  const scripts = [...stage.querySelectorAll("script")].map((s) => s.textContent).join("\n");
-  const scripted = /\baddEventListener\b/.test(scripts);
-  const buttons = [...stage.querySelectorAll("button")];
-  const idle = scripted
-    ? 0
-    : buttons.filter((b) => !b.matches('[data-action], [type="submit"], [role="tab"], [data-zoom], [popovertarget], [onclick]')).length;
-  return [
-    ...(wired || scripted
-      ? []
-      : ["Nothing on this screen can be tapped. End it with a button (data-action) for the next step they'd take, or a slider or chips for the dimension they can explore."]),
-    ...(idle ? [`${idle} button${idle === 1 ? " has" : "s have"} no data-action, so tapping ${idle === 1 ? "it does" : "them does"} nothing. Wire ${idle === 1 ? "it" : "each"} or remove it.`] : []),
-  ];
 }
 
 export function createReporter({ stage, problems, send, loaded, getVersion, reduced }) {
@@ -93,7 +92,7 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
       const data = await domToJpeg(document.body, {
         width: innerWidth, height: innerHeight, scale: 1, quality: 0.8,
         backgroundColor: getComputedStyle(document.body).backgroundColor,
-        filter: (n) => !["dock", "thought", "ghost", "aura"].includes(n.id),
+        filter: (n) => !["dock", "ghost", "aura"].includes(n.id),
       });
       return typeof data === "string" && data.startsWith("data:image/jpeg;base64,") ? data : null;
     } catch (e) {
@@ -102,13 +101,12 @@ export function createReporter({ stage, problems, send, loaded, getVersion, redu
     }
   }
 
-  async function report(v = getVersion(), { look = false, checkControls = false, reply = false } = {}) {
+  async function report(v = getVersion(), { look = false, reply = false } = {}) {
     const found = [...new Set(problems.splice(0))];
     found.push(...overflow(stage));
     for (const i of stage.querySelectorAll("img[src]")) {
       if (i.complete && !i.naturalWidth) found.push(`image didn't load: ${i.getAttribute("src").slice(0, 120)}`);
     }
-    if (checkControls) found.push(...controlProblems(stage));
     const image = look ? await capture() : null;
     send({ type: "render", v, reply, problems: found, viewport: viewportOf(stage), ...(image ? { image } : {}) });
   }

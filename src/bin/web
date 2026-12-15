@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// web: the internet from the shell. Search (with a search API key), read many pages at once as plain text, or open one
+// web: the internet from the shell. Search (free, no key), read many pages at once as plain text, or open one
 // in a real browser. Every page read is also kept whole in log/web/, so it can be grepped later
 // instead of fetched again. This is a starting point: change it, or write your own next to it.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);   // finds Playwright through NODE_PATH
@@ -15,7 +15,8 @@ const HELP = `web: the internet from your shell
   web browse <url> [--shot file.png] [--wait ms]
                                        open it in Chromium, print the text, optionally save a
                                        picture you can look at with read
-Search needs TAVILY_API_KEY, BRAVE_API_KEY or EXA_API_KEY, in the environment (Monad reads ~/.monad/keys/env).
+Search is free: SearXNG when installed or SEARXNG_URL is set, else DuckDuckGo. A BRAVE_API_KEY or
+EXA_API_KEY in Monad's keys is used instead when set.
 For clicks, forms and sign-ins, write a script: require("playwright") works here, and
 chromium.connect(process.env.MONAD_BROWSER) reaches the browser Monad already runs.`;
 
@@ -123,22 +124,84 @@ async function read(urls, max, js) {
 }
 
 // ---- search ---------------------------------------------------------------------------------
-async function search(q, n) {
-  const env = process.env;
-  const json = async (res) => { if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); return res.json(); };
-  if (env.TAVILY_API_KEY) {
-    const r = await json(await fetch("https://api.tavily.com/search", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.TAVILY_API_KEY}` }, body: JSON.stringify({ query: q, max_results: n }) }));
-    return r.results.map((x) => ({ title: x.title, url: x.url, snippet: x.content }));
+// Free and keyless, plain HTTP: SearXNG when SEARXNG_URL names one (Monad starts its own when installed,
+// src/search.js), else DuckDuckGo's HTML results (its lite page if the first says nothing). A Brave or Exa key, if Monad holds one, is used instead (through Monad's door: no shell
+// holds a key, src/hush.js).
+
+/** Monad's door for a keyed call, or the key itself when web runs on its own. */
+async function keyed(name, href) {
+  let url = null;
+  try { ({ url } = JSON.parse(readFileSync(join(".state", "server.json"), "utf8"))); } catch {}
+  const held = url && process.env.MONAD_TOKEN && await fetch(`${url}/helper`, { headers: { "x-monad-token": process.env.MONAD_TOKEN } }).then((r) => r.ok && r.json()).catch(() => null);
+  if (held?.keys.includes(name)) return { key: `monad-key:${name}`, url: href.replace(/^https:\/\//, `${url}/keys/${process.env.MONAD_TOKEN}/https/`) };
+  return process.env[name] ? { key: process.env[name], url: href } : null;
+}
+
+/** DuckDuckGo's HTML results page, as results. */
+function ddgResults(html, n) {
+  const out = [];
+  for (const block of html.split(/class="result results_links/).slice(1)) {
+    const a = /class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    if (!a) continue;
+    let href = decode(a[1]);
+    const real = /[?&]uddg=([^&]+)/.exec(href);
+    if (real) href = decodeURIComponent(real[1]);
+    if (href.startsWith("//")) href = "https:" + href;
+    if (/duckduckgo\.com\/y\.js|[?&]ad_domain=/.test(href)) continue;   // ads
+    const snip = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    const plain = (h) => decode((h || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+    out.push({ title: plain(a[2]), url: href, snippet: plain(snip?.[1]) });
+    if (out.length >= n) break;
   }
-  if (env.BRAVE_API_KEY) {
-    const r = await json(await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`, { headers: { accept: "application/json", "x-subscription-token": env.BRAVE_API_KEY } }));
+  return out;
+}
+
+/** DuckDuckGo's lite page, as results. */
+function liteResults(html, n) {
+  const out = [];
+  const plain = (h) => decode((h || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+  const links = [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>|<a[^>]*class=['"]result-link['"][^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const snippets = [...html.matchAll(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/g)].map((m) => plain(m[1]));
+  links.forEach((m, i) => {
+    let href = decode(m[1] || m[3]);
+    const real = /[?&]uddg=([^&]+)/.exec(href);
+    if (real) href = decodeURIComponent(real[1]);
+    if (href.startsWith("//")) href = "https:" + href;
+    if (out.length < n && !/duckduckgo\.com\/y\.js/.test(href)) out.push({ title: plain(m[2] || m[4]), url: href, snippet: snippets[i] || "" });
+  });
+  return out;
+}
+
+async function search(q, n) {
+  const json = async (res) => { if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`); return res.json(); };
+  let k;
+  if ((k = await keyed("BRAVE_API_KEY", `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`))) {
+    const r = await json(await fetch(k.url, { headers: { accept: "application/json", "x-subscription-token": k.key } }));
     return (r.web?.results || []).map((x) => ({ title: x.title, url: x.url, snippet: decode((x.description || "").replace(/<[^>]+>/g, "")) }));
   }
-  if (env.EXA_API_KEY) {
-    const r = await json(await fetch("https://api.exa.ai/search", { method: "POST", headers: { "content-type": "application/json", "x-api-key": env.EXA_API_KEY }, body: JSON.stringify({ query: q, numResults: n, contents: { text: { maxCharacters: 400 } } }) }));
+  if ((k = await keyed("EXA_API_KEY", "https://api.exa.ai/search"))) {
+    const r = await json(await fetch(k.url, { method: "POST", headers: { "content-type": "application/json", "x-api-key": k.key }, body: JSON.stringify({ query: q, numResults: n, contents: { text: { maxCharacters: 400 } } }) }));
     return r.results.map((x) => ({ title: x.title, url: x.url, snippet: x.text }));
   }
-  throw new Error("search needs a key and none is set. Put one line such as TAVILY_API_KEY=... in ~/.monad/keys/env (Tavily gives 1,000 free searches a month at tavily.com; BRAVE_API_KEY and EXA_API_KEY work too). web read and web browse work without one.");
+  const get = async (url, body) => {
+    const res = await fetch(url, { method: body ? "POST" : "GET", body, headers: { "user-agent": UA, "accept-language": "en,*;q=0.5", ...(body ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, signal: AbortSignal.timeout(8000) });
+    return res.ok ? res.text() : "";
+  };
+  if (process.env.SEARXNG_URL) {   // SearXNG (Monad's own, src/search.js, or theirs): many engines at once, no quota
+    const r = await fetch(`${process.env.SEARXNG_URL.replace(/\/$/, "")}/search?q=${encodeURIComponent(q)}&format=json`, { signal: AbortSignal.timeout(15000) })
+      .then((res) => res.ok ? res.json() : null).catch(() => null);
+    const found = (r?.results || []).slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content || "" }));
+    if (found.length) return found;   // down, still starting, or nothing found: DuckDuckGo next
+    const quiet = (r?.unresponsive_engines || []).map((e) => e.join?.(": ") ?? String(e));
+    if (quiet.length) console.error(`web: SearXNG found nothing; engines not answering: ${quiet.join("; ")}`);
+    // DuckDuckGo already turned SearXNG away: asking it again only waits to fail
+    if (r && quiet.some((e) => e.startsWith("duckduckgo"))) throw new Error("search found nothing; try other words, or web read a site's own search page");
+  }
+  const form = `q=${encodeURIComponent(q)}`;
+  let found = ddgResults(await get(`https://html.duckduckgo.com/html/?${form}`).catch(() => ""), n);
+  if (!found.length) found = liteResults(await get("https://lite.duckduckgo.com/lite/", form).catch(() => ""), n);
+  if (!found.length) throw new Error("search found nothing (DuckDuckGo may be asking for a check); try other words, or web read a site's own search page");
+  return found;
 }
 
 // ---- main -----------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 // and the helpers on both sides. Free, offline, no models.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
@@ -14,28 +14,23 @@ import { startMonad } from "../src/monad.js";
 import { createAgent } from "../src/agent.js";
 import { openWorld } from "../src/world.js";
 import { createScreen } from "../src/screen.js";
-import { fauxRuntime, fauxAssistantMessage, fauxText, fauxToolCall, lastInput } from "./faux.js";
+import { fauxRuntime, fauxAssistantMessage, fauxText, lastInput } from "./faux.js";
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms; await pause(10)) { const v = fn(); if (v) return v; } assert.fail(`never: ${what}`); };
 
-/** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time ("[go on]": earlier "back"). */
-function talk(answer, { work = null, clock = Date.now } = {}) {
+/** A conversation with a made-up Monad: `answer(words)` yields what it says, a piece at a time; yielding nothing is silence. */
+function talk(answer, { clock = Date.now } = {}) {
   const t = { told: [], spoken: [], sent: [], log: [], dropped: [] };
   let n = 0;
-  const mind = { get jobs() { return work ? [work.name] : []; }, progress: () => (work ? [{ name: work.name, steps: work.steps.splice(0) }] : []), async hear(words) {
+  const mind = { async hear(words) {
     t.told.push(words);
     const id = `say${++n}`;
-    let text = "", any = false;
-    t.talk.speech({ begun: true });                    // the model's first word, as the agent reports it
-    for await (const piece of answer(words)) {
-      any = true;
-      if (piece === "[go on]") { t.talk.speech({ id, back: true, done: true }); return true; }
-      if (piece === "[settle]") { t.talk.speech({ id, settled: true }); continue; }
-      t.talk.speech({ id, text: text += piece });
-    }
-    if (any) t.talk.speech({ id, text, done: true });
-    return any;
+    let text = "";
+    t.talk.speech({ id, text });                        // the model's first token, as the agent reports it
+    for await (const piece of answer(words)) t.talk.speech({ id, text: text += piece });
+    if (text) t.talk.speech({ id, text, done: true });
+    return !!text;
   } };
   const openSound = ({ on }) => { t.on = on; setTimeout(() => on({ ready: true })); return {
     hear: (pcm, speaking) => { t.speaking = speaking; },
@@ -106,7 +101,7 @@ test("stopped by a sound that wasn't words, it goes on from where it stopped", a
 });
 
 test('"yeah, continue" goes on with the rest; asked again with nothing left, it answers in words', async () => {
-  const t = talk(async function* (words) { yield /continue$/.test(words) ? "[go on]" : /Nothing is left/.test(words) ? "That was all. " : "First, the price. Then the plan for spring. "; });
+  const t = talk(async function* (words) { if (/continue$/.test(words) && /A sound stopped you/.test(words)) return; yield /continue$/.test(words) ? "That was all. " : "First, the price. Then the plan for spring. "; });
   t.heard = 1000;
   t.say("Tell me");
   await until("sound", () => t.sounded() === 2);
@@ -122,36 +117,20 @@ test('"yeah, continue" goes on with the rest; asked again with nothing left, it 
   t.talk.close();
 });
 
-test('"wait, I\'m thinking" after a cut-off keeps it quiet, even through a cough', async () => {
-  const t = talk(async function* (words) { if (!/thinking$/.test(words)) yield "First, the price. Then the plan for spring. "; });
+test('"wait, I\'m thinking" after a cut-off is answered in words, and a cough after it never brings the old reply back', async () => {
+  const t = talk(async function* (words) { yield /thinking$/.test(words) ? "Take your time. " : "First, the price. Then the plan for spring. "; });
   t.heard = 1000;
   t.say("Tell me");
   await until("sound", () => t.sounded() === 2);
   t.on({ ear: { type: "floor" } });
   t.say("Wait, I'm thinking");
-  await until("the second turn", () => t.told[1]); await pause(50);
+  await until("the answer", () => t.spoken.includes("Take your time."));
+  t.over(); await pause(50);
   t.on({ ear: { type: "nod" } });
   await pause(600);
-  assert.equal(t.sounded(), 2);
+  assert.equal(t.sounded(), 3, "only the answer was added");
   t.talk.close();
-});
-
-test("what was cut off is told once, with the first words after it", async () => {
-  const t = talk(async function* (words) { if (words === "Tell me") yield "First, the price. Then the plan for spring. "; });
-  t.heard = 1000;
-  t.say("Tell me");
-  await until("sound", () => t.sounded() === 2);
-  t.on({ ear: { type: "floor" } });
-  t.say("Hmm");
-  await until("the second turn", () => t.told[1]);
-  t.say("Let me think");
-  await until("the third turn", () => t.told[2]);
-  assert.match(t.told[1], /A sound stopped you/);
-  assert.doesNotMatch(t.told[2], /A sound stopped you/, "told again, it answered the same cut-off twice");
-  assert.match(t.told[2], /Your thread is still open\. Not said yet: "Then the plan for spring\."/, "but what it hadn't said yet stays with it");
-  t.talk.close();
-  assert.deepEqual(t.timeline.thread, { heard: "First, the price.", unsaid: "Then the plan for spring." }, "and goes to the main session when they stop");
-  assert.deepEqual(t.timeline.story.map((e) => e.who), ["them", "monad", "them", "them"], "with what was heard, in order");
+  assert.equal(t.timeline.thread, null);
 });
 
 /** Talks about Roosevelt; a sound cuts it after the first sentence and `cutIn` is asked. */
@@ -165,46 +144,45 @@ async function cutRoosevelt(answer, cutIn) {
   return t;
 }
 
-test("thread: after a side question it is answered, then the voice goes back on its own, once", async () => {
+test("thread: a side question is answered, then it goes back with a short Anyway, in the same breath", async () => {
   const t = await cutRoosevelt(async function* (words) {
-    if (/what year/.test(words)) yield "2026. ";
-    else if (/thread is waiting/.test(words)) { yield "[settle]"; yield "Anyway, he broke up the trusts. "; }
+    if (/what year/.test(words)) yield "2026. Anyway, he broke up the trusts. ";
     else yield "He was the 26th president. He broke up the trusts. ";
   }, "wait, what year is it?");
-  await until("the side answer", () => t.spoken.includes("2026."));
-  t.over();
-  await until("going back", () => t.spoken.includes("Anyway, he broke up the trusts."), 4000);
-  assert.match(t.told.at(-1), /Your thread is still open\. Not said yet: "He broke up the trusts\."[\s\S]*thread is waiting/);
-  t.over(); await pause(1500);
-  assert.equal(t.told.filter((w) => /thread is waiting/.test(w)).length, 1, "settled: never asked again");
+  await until("going back", () => t.spoken.includes("Anyway, he broke up the trusts."));
+  assert.match(t.told[1], /A sound stopped you\. They heard: "He was the 26th president\."\. Not said yet: "He broke up the trusts\."/);
+  t.over(); await pause(700);
+  assert.equal(t.told.length, 2, "nothing more is asked of it");
   t.talk.close();
   assert.equal(t.timeline.thread, null);
 });
 
-test('thread: "never mind" lets it go, and it never comes back', async () => {
+test('thread: "never mind" is answered, and the old reply never comes back', async () => {
   const t = await cutRoosevelt(async function* (words) {
-    if (/never mind/.test(words)) { yield "[settle]"; yield "Sure, a budget. "; }
+    if (/never mind/.test(words)) yield "Sure, a budget. ";
     else yield "He was the 26th president. He broke up the trusts. ";
   }, "never mind, build me a budget");
   await until("the answer", () => t.spoken.includes("Sure, a budget."));
   t.over(); await pause(1500);
-  assert.ok(!t.told.some((w) => /thread is waiting/.test(w)), "no cue for a thread let go");
+  assert.equal(t.told.length, 2);
+  assert.ok(!t.log.some((e) => e.type === "resumed"), "never played on");
+  assert.ok(t.log.some((e) => e.type === "replaced"), "the new answer took its place");
   t.talk.close();
 });
 
-test("thread: news never plays over a reply; it comes in the next quiet, before the thread", async () => {
+test("news from the inbox never plays over a reply; it comes in the next quiet", async () => {
   const t = await cutRoosevelt(async function* (words) {
     if (/what year/.test(words)) yield "2026. ";
-    else if (/Back from/.test(words)) yield "The timeline is on your screen. ";
+    else if (/inbox\/timeline/.test(words)) yield "The timeline is ready. ";
     else yield "He was the 26th president. He broke up the trusts. ";
   }, "wait, what year is it?");
   await until("the side answer", () => t.spoken.includes("2026."));
-  t.talk.news('(Back from "timeline": done)');
+  assert.equal(t.talk.news("(inbox/timeline: ready: ui/timeline.html)"), true);
   await pause(400);
   assert.equal(t.told.length, 2, "not while the answer plays");
   t.over();
-  await until("the news", () => t.spoken.includes("The timeline is on your screen."), 4000);
-  assert.match(t.told[2], /^\(Back from "timeline": done\)\n\(Your thread is still open/, "the news first, then the thread");
+  await until("the news", () => t.spoken.includes("The timeline is ready."), 4000);
+  assert.match(t.told[2], /^\(inbox\/timeline: ready: ui\/timeline\.html\)/);
   t.talk.close();
 });
 
@@ -275,23 +253,6 @@ test("paused while still being written, a reply keeps what comes after: never a 
   t.talk.close();
 });
 
-test("while work goes on, word of how it is going comes every so often, whatever noise there is, and never secrets", async () => {
-  let now = Date.now();
-  const work = { name: "Tirana weather", steps: [{ tool: "bash", args: { command: 'curl -s -H "Authorization: Bearer sk-secret" https://api.open-meteo.com/v1/forecast' } }] };
-  const t = talk(async function* () { yield "Fetching it now. "; }, { work, clock: () => now });
-  await pause(50);
-  now += 6_000; t.on({ ear: { type: "sound" } }); t.on({ ear: { type: "nod" } });   // a cough halfway: no words
-  now += 7_000;
-  await until("an update", () => t.told[0]);
-  assert.match(t.told[0], /Still at work: "Tirana weather": Fetching data from api\.open-meteo\.com/);
-  assert.doesNotMatch(t.told[0], /sk-secret/);
-  t.over();
-  now += 13_000;
-  await until("another, with nothing new done", () => t.told[1]);
-  assert.match(t.told[1], /"Tirana weather": still going, nothing new to tell/);
-  t.talk.close();
-});
-
 test("a conversation's numbers come from its log alone", () => {
   const at = (s) => `2026-12-13T18:00:${String(s).padStart(2, "0")}.000Z`;
   const log = [
@@ -312,19 +273,6 @@ test("a conversation's numbers come from its log alone", () => {
   assert.match(report(s), /first word +p50 2\.0 s/);
   assert.deepEqual([s.begun.p50, s.say.p50, s.sentence.p50], [900, 1100, 1500]);
   assert.match(report(s), /model +p50 900 ms/);
-});
-
-test("progress: first after 6 s, then every 12 s, three at most per piece of work", async () => {
-  let now = 1_000_000;
-  const work = { name: "timeline", steps: [] };
-  const t = talk(async function* () { yield "Getting there. "; }, { work, clock: () => now });
-  await until("live", () => t.sent.some((m) => m.state === "live"));
-  const updates = () => t.told.filter((w) => /Still at work/.test(w)).length;
-  for (const [wait, want] of [[5_000, 0], [2_000, 1], [11_000, 1], [2_000, 2], [13_000, 3], [13_000, 3]]) {
-    now += wait; await pause(260); t.over();
-    assert.equal(updates(), want, `after ${wait} ms more`);
-  }
-  t.talk.close();
 });
 
 test("Monad's steps become a few true words; housekeeping and secrets stay out", () => {
@@ -365,64 +313,32 @@ test("only this machine's own page reaches the host", async () => {
   for (const h of [{ host: "evil.example:4747" }, { host: "localhost:4747", origin: "https://evil.example" }, { host: "localhost:4747", origin: "http://localhost:3000" }]) assert.ok(!trusted(h));
 });
 
-test("the voice: a small quick session answers aloud, hands slow work to copies with all of the memory, and the main session hears it all after", async () => {
+test("one mind: typed and spoken words reach the same session, its text is its voice, and inbox news waits for the voice", async () => {
   process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-one-keys-"));
-  const f = await fauxRuntime({ tokensPerSecond: 5000 }), copies = [];
-  f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
-    const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
-    if (/forked to do/.test(last)) { copies.push(JSON.stringify(ctx.messages)); return fauxAssistantMessage([fauxText("A nut-free vegetarian menu: dal, then pears.")]); }
-    if (/Back from/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "Your menu is ready." })]);
-    if (/plan my dinners/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "On its way." }), fauxToolCall("do", { name: "dinner menu", task: "Plan a week of dinners for them." })]);
-    if (/vegetarian/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "Noted." })]);
-    return fauxAssistantMessage([fauxText("")]);
-  }));
-  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-one-")), join(import.meta.dirname, "..", "src", "seed"));
-  const speech = [], states = [];
-  const typed = "I typed this before the mic: my city is Tirana";
-  const agent = await createAgent({
-    world, screen: createScreen(world), src: join(import.meta.dirname, "..", "src"), model: f.model, modelRuntime: f.runtime, extensions: [],
-    onState: (s) => states.push(s), onNotice: () => {}, onThought: () => {}, onNeedsAuth: () => {},
-    listening: () => true, onSpeech: (e) => speech.push(e),
-  });
-  try {
-    await agent.say(typed);
-    await agent.listen();                                  // the mic opens: a silent warm-up turn
-    assert.equal(await agent.hear("I'm vegetarian, and my sister Ana can't eat nuts"), true, "answered aloud");
-    assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
-    await agent.hear("plan my dinners");
-    await until("the copy's result, told aloud", () => speech.some((e) => e.done && e.text === "Your menu is ready."), 8000);
-    assert.match(copies[0], /I'm vegetarian, and my sister Ana can't eat nuts/, "the copy remembers what was said before it");
-    assert.match(copies[0], /my city is Tirana/, "and what was typed before the voice began");
-    assert.deepEqual(agent.jobs, [], "and is gone when done");
-    await agent.quiet({ story: [{ who: "them", text: "I'm vegetarian, and my sister Ana can't eat nuts" }, { who: "monad", text: "Noted." }, { who: "them", text: "plan my dinners" }, { who: "monad", text: "Your menu is ready." }], thread: { heard: "", unsaid: "Pears go well with it." } });
-    const main = JSON.stringify(agent.session.messages);
-    assert.doesNotMatch(main, /Said aloud just now/, "the main session hears it on its next turn, not as a turn of its own");
-    await agent.say("what did I tell you?");
-    const after = JSON.stringify(agent.session.messages);
-    assert.match(after, /Said aloud just now:.*They: I'm vegetarian.*You: Noted\..*You: Your menu is ready\..*Left unsaid when they stopped: \\"Pears go well with it\.\\"/);
-  } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
-});
-
-test("work asked for before anything was typed never writes the conversation's own file", async () => {
-  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-first-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   f.faux.setResponses(Array.from({ length: 8 }, () => (ctx) => {
     const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
-    if (/forked to do/.test(last)) return fauxAssistantMessage([fauxText("Done.")]);
-    if (/a clock/.test(last)) return fauxAssistantMessage([fauxToolCall("say", { text: "On it." }), fauxToolCall("do", { name: "clock", task: "Show a clock." })]);
+    if (/vegetarian/.test(last)) return fauxAssistantMessage([fauxText("Noted.")]);
     return fauxAssistantMessage([fauxText("")]);
   }));
-  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-first-")), join(import.meta.dirname, "..", "src", "seed"));
-  const notices = [];
+  const world = openWorld(mkdtempSync(join(tmpdir(), "monad-one-")), join(import.meta.dirname, "..", "src", "seed"));
+  const speech = [], news = [];
+  let talking = false;
   const agent = await createAgent({
     world, screen: createScreen(world), src: join(import.meta.dirname, "..", "src"), model: f.model, modelRuntime: f.runtime, extensions: [],
-    onState: () => {}, onNotice: (n) => notices.push(n.text), onThought: () => {}, onNeedsAuth: () => {}, listening: () => true, onSpeech: () => {},
+    onState: () => {}, onNotice: () => {}, onNeedsAuth: () => {},
+    listening: () => talking, onSpeech: (e) => speech.push(e), onNews: (text) => talking && !!news.push(text),
   });
   try {
-    await agent.hear("show me a clock");
-    await until("the copy is done", () => !agent.jobs.length, 8000);
-    await agent.say("hello");
-    assert.deepEqual(notices.filter((n) => /EEXIST/.test(n)), []);
+    await agent.say("I typed this before the mic: my city is Tirana");
+    talking = true;
+    assert.equal(await agent.hear("I'm vegetarian"), true, "answered aloud");
+    assert.deepEqual(speech.filter((e) => e.done).map((e) => e.text), ["Noted."]);
+    const theirs = JSON.stringify(agent.session.messages.filter((m) => m.role === "user"));
+    assert.match(theirs, /my city is Tirana.*I'm vegetarian\\n\\n\(Said aloud\.\)/s, "one session heard both");
+    writeFileSync(world.path("inbox", "menu"), "menu ready: ui/menu.html");
+    await until("the news, through the voice", () => news.length, 2000);
+    assert.equal(news[0], "(inbox/menu: menu ready: ui/menu.html)");
   } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
 });
 

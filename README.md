@@ -28,8 +28,8 @@ and changes it in place as the work moves.</p>
 
 Chat buries every answer in a wall of text, and the thing you wanted scrolls
 away. Monad gives the agent a screen instead: a table when you compare, a plan
-when you organise, a live tool when you need one. Its words are private
-thought. The screen is how it speaks.
+when you organise, a live tool when you need one. Its words are a line of
+caption, or its voice when you talk. The screen holds the answer.
 
 <table>
   <tr>
@@ -92,8 +92,19 @@ something.
 
 Monad is a stock [pi](https://github.com/earendil-works/pi) agent with one
 tool of its own: `present`, which shows a page. HTML streams onto your screen
-as the model writes it and morphs in place, never flashing. Plain text never
-reaches you (`Alt T` shows it, faintly).
+as the model writes it and morphs in place, never flashing. Its plain text is
+its voice: a caption above the box while you type, spoken while you talk.
+
+**One mind, many hands.** The main agent talks with you and keeps the screen;
+the work goes to other pi runs it starts from its shell (`pi -p --model …`),
+several at once, on cheaper models where they fit. Each builds a page or one
+part of it, checks it with `proof` (fit at your screen size, and a picture it
+looks at), and drops a note in `inbox/` when it is ready. A file there wakes
+the main agent, which puts the ready page or part on screen. `office` makes
+Excel, PowerPoint and Word files with the open
+[GridCraft](https://github.com/storytold/gridcraft),
+[DeckCraft](https://github.com/storytold/deckcraft) and
+[WordCraft](https://github.com/storytold/wordcraft) engines (in the Docker image).
 
 **A shell and a meter.** After Microsoft's
 [FreeHand](https://github.com/microsoft/FreeHand): few tools, a prompt that
@@ -118,6 +129,7 @@ monad/
   world/           the agent's world, its own git repo
     ui/            pages, data and components
     bin/           scripts the agent writes
+    inbox/         a file dropped here wakes the agent (a subagent's "ready")
     mind/          what the agent knows and how things are done, as markdown pages
     files/         the person's things: what they hand over, what it makes to keep
 ~/.monad/keys/     logins and secrets, outside the clone
@@ -130,12 +142,18 @@ monad/
 by default (skip it with `npm install --omit=optional`). Type `/connect` or
 `/model` to switch.
 
-**Web search** needs one of `TAVILY_API_KEY` (1,000 free searches a month),
-`BRAVE_API_KEY` or `EXA_API_KEY`. Secrets live in `~/.monad/keys`, outside the
-clone, so nothing can commit them.
+**Web search** is free and needs no key. Monad runs its own
+[SearXNG](https://github.com/searxng/searxng), which asks many engines at once,
+so none of them throttles an agent searching at full pace. The image has it; on
+your machine, install it in a folder and point `MONAD_SEARXNG` at it (a venv in
+`bin/`, the source in `src/`), or set `SEARXNG_URL` to one you run. Without it,
+search falls back to DuckDuckGo's results over plain HTTP. A `BRAVE_API_KEY` or
+an `EXA_API_KEY` is used instead if you add one.
+Secrets live in `~/.monad/keys`, outside the clone, so nothing can commit them; Monad adds a key to a call itself, so no shell or helper ever
+holds one.
 
 ```sh
-mkdir -p ~/.monad/keys && echo "TAVILY_API_KEY=tvly-..." >> ~/.monad/keys/env
+mkdir -p ~/.monad/keys && echo "BRAVE_API_KEY=..." >> ~/.monad/keys/env   # optional
 ```
 
 For the browser, install Chromium once: `npx playwright install chromium`.
@@ -195,7 +213,6 @@ lock on; without a login Monad won't start.
 | `Alt ←` `Alt →` | scrub through this session's screens |
 | `⌘ \` (`Ctrl \`) | show sessions: go back to one, or start one |
 | `Alt N` | start a new session |
-| `Alt T` | show the inner voice |
 | `Alt M`, `Alt C` | mute, captions (in a conversation) |
 
 </details>

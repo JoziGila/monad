@@ -99,3 +99,16 @@ test("the server: /healthz is open and says nothing, every other route and the s
     assert.equal(opened, true);
   } finally { server.close(); }
 });
+
+test("the probe passes the lock with its cookie only, never with a header any site could be sent", async () => {
+  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
+  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: async () => false, probeSecret: () => "s3cret" });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const status = (headers) => fetch(`${base}/page/nothing.css`, { headers }).then((r) => r.status);
+    assert.equal(await status({ cookie: "monad_probe=s3cret" }), 404, "let in: the file just isn't there");
+    assert.equal(await status({ "x-monad-probe": "s3cret" }), 403);
+    assert.equal(await status({ cookie: "monad_probe=wrong!" }), 403);
+  } finally { server.close(); }
+});

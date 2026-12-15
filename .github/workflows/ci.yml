@@ -1,6 +1,12 @@
 # Every pull request runs the tests, the lock's included, so an engine change can't merge if it
 # opens the lock, and builds the image. Every merge to main also pushes the engine image to
 # ghcr.io; where it runs is set outside this repo.
+#
+# Speed: the office engines and SearXNG (~15 min of compiling) are built once per pin, as
+# ghcr.io/<repo>:tools-<hash of the Dockerfile above its runtime line>, and handed to every later
+# image build in place of the Dockerfile's "tools" stage. The image build itself is then npm,
+# Chromium and our code: about a minute. It runs beside the tests; on main, :main moves only
+# after both pass.
 name: ci
 on:
   pull_request:
@@ -19,9 +25,53 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: npm test
-  image:
-    needs: test
+
+  tools:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+      ready: ${{ steps.have.outputs.ready || steps.built.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ref
+        run: |
+          hash=$(awk '/^# ---- runtime/{exit} {print}' Dockerfile | sha256sum | cut -c1-12)
+          echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:tools-$hash" >> "$GITHUB_OUTPUT"
+      # A pull request from a fork can't push; its image build compiles the tools itself.
+      - id: push
+        run: echo "ok=${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: have
+        run: |
+          if docker buildx imagetools inspect "${{ steps.ref.outputs.ref }}" > /dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.push.outputs.ok }}" = true ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.have.outputs.build
+        uses: docker/setup-buildx-action@v3
+      - if: steps.have.outputs.build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: tools
+          push: true
+          tags: ${{ steps.ref.outputs.ref }}
+          cache-from: type=gha,scope=tools
+          cache-to: type=gha,scope=tools,mode=max
+      - if: steps.have.outputs.build
+        id: built
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -29,16 +79,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
-        if: github.event_name == 'push'
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
+          # The prebuilt tools stand in for the Dockerfile's "tools" stage (none on a fork's PR).
+          build-contexts: ${{ needs.tools.outputs.ready == 'true' && format('tools=docker-image://{0}', needs.tools.outputs.ref) || '' }}
           push: ${{ github.event_name == 'push' }}
-          tags: |
-            ${{ steps.name.outputs.image }}:main
-            ${{ steps.name.outputs.image }}:sha-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: ${{ steps.name.outputs.image }}:sha-${{ github.sha }}
+          # Main keeps its layers in the registry, which every later build reads (a gha cache written by
+          # a pull request is invisible to main). Pull requests write theirs to gha.
+          cache-from: |
+            type=registry,ref=${{ steps.name.outputs.image }}:buildcache
+            type=gha
+          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0}:buildcache,mode=max', steps.name.outputs.image) || 'type=gha,mode=max' }}
+
+  # :main is what gets deployed, so it moves only once the tests pass too. A retag, a few seconds.
+  release:
+    if: github.event_name == 'push'
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker buildx imagetools create -t "$image:main" "$image:sha-${{ github.sha }}"

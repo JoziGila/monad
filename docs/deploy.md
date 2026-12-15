@@ -1,7 +1,8 @@
 # Monad on the web
 
 One container, one volume. The engine is the image, built by CI from `main`
-(`ghcr.io/jozigila/monad:main`, and `:sha-<commit>` for pinning). The world, the
+(`ghcr.io/jozigila/monad:main`, and `:sha-<commit>` for pinning; `:main` moves only once the
+tests pass). The world, the
 sessions and the keys live on the volume at `/data`:
 
 ```

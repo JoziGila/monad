@@ -19,6 +19,13 @@ function token(claims, { kid = "k1", key = privateKey } = {}) {
 }
 const good = (over = {}) => ({ iss: `https://${TEAM}`, aud: [AUD], email: "Owner@Example.com", exp: Date.now() / 1000 + 600, ...over });
 const lock = () => createWebLock({ origin: ORIGIN, owners: "owner@example.com, second@example.com", team: TEAM, aud: AUD, fetchImpl: keysFetch });
+/** A server with no world behind it, listening on a free local port. */
+async function serve(over) {
+  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
+  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, ...over });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return server;
+}
 const req = (t, over = {}) => ({ host: "monad.example.com", origin: ORIGIN, "cf-access-jwt-assertion": t, ...over });
 
 test("on the web, a signed Access token for an owner opens the lock, by header or cookie", async () => {
@@ -73,9 +80,7 @@ test("locally, only this machine by name, as before", async () => {
 });
 
 test("the server: /healthz is open and says nothing, every other route and the socket are locked", async () => {
-  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
-  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: lock() });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const server = await serve({ lock: lock() });
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const health = await fetch(`${base}/healthz`);
@@ -102,9 +107,7 @@ test("the server: /healthz is open and says nothing, every other route and the s
 });
 
 test("a token or probe cookie of the right length in characters but not in bytes is refused, and the server stays up", async () => {
-  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
-  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: async () => false, probeSecret: () => "a".repeat(48) });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const server = await serve({ lock: async () => false, probeSecret: () => "a".repeat(48) });
   const { port } = server.address(), { connect } = await import("node:net");
   try {
     for (const header of ["Cookie: monad_probe=", "x-monad-token: "]) {
@@ -119,9 +122,7 @@ test("a token or probe cookie of the right length in characters but not in bytes
 });
 
 test("the probe passes the lock with its cookie only, never with a header any site could be sent", async () => {
-  const world = { path: (...p) => "/nonexistent/" + p.join("/") };
-  const server = createServer({ src: import.meta.dirname + "/../src", world, screen: { attach: () => () => {} }, onPage() {}, onSound() {}, lock: async () => false, probeSecret: () => "s3cret" });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const server = await serve({ lock: async () => false, probeSecret: () => "s3cret" });
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const status = (headers) => fetch(`${base}/page/nothing.css`, { headers }).then((r) => r.status);

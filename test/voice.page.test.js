@@ -10,7 +10,6 @@ import { fauxRuntime } from "./faux.js";
 const chromium = await import("playwright").then((m) => m.chromium, () => null);
 
 test("a real click opens the microphone, speech plays and is accounted for, and End closes it all", { skip: !chromium && "no browser" }, async () => {
-  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-vp-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-vp-")), port: 0, model: f.model, modelRuntime: f.runtime });
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
@@ -78,5 +77,5 @@ test("a real click opens the microphone, speech plays and is accounted for, and 
     tell({ state: "off", reason: "Connect a model first." });
     await page.waitForFunction(() => document.querySelector("#mic").dataset.state === "off");
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+  } finally { await browser.close(); await app.close(); }
 });

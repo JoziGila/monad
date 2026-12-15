@@ -380,7 +380,6 @@ test("the line in the box says what matters, and who speaks stays steady through
 });
 
 test("one mind: typed and spoken words reach the same session, its text is its voice, and inbox news waits for the voice", async () => {
-  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-one-keys-"));
   const f = await fauxRuntime({ tokensPerSecond: 5000 });
   f.faux.setResponses(Array.from({ length: 12 }, () => (ctx) => {
     const last = ctx.messages.at(-1).role === "toolResult" ? "" : lastInput(ctx);
@@ -410,17 +409,16 @@ test("one mind: typed and spoken words reach the same session, its text is its v
     writeFileSync(world.path("inbox", "menu"), "menu ready: ui/menu.html");
     await until("the news, through the voice", () => news.length, 2000);
     assert.equal(news[0], "(inbox/menu: menu ready: ui/menu.html)");
-  } finally { await agent.dispose(); delete process.env.PI_CODING_AGENT_DIR; }
+  } finally { await agent.dispose(); }
 });
 
 test("another site's page never reaches the host", async () => {
-  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "monad-ws-keys-"));
   const f = await fauxRuntime();
   const app = await startMonad({ dir: mkdtempSync(join(tmpdir(), "monad-ws-")), port: 0, model: f.model, modelRuntime: f.runtime });
   try {
     const foreign = new WebSocket(`${app.url.replace("http", "ws")}/ws`, { origin: "https://evil.example" });
     assert.equal(await new Promise((r) => { foreign.on("open", () => r("open")); foreign.on("error", () => r("refused")); }), "refused");
-  } finally { await app.close(); delete process.env.PI_CODING_AGENT_DIR; }
+  } finally { await app.close(); }
 });
 
 test("headphones keep their sound: the computer's own microphone listens instead of theirs", () => {

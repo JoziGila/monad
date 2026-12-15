@@ -20,7 +20,7 @@ import sherpa from "sherpa-onnx-node";
 import { blank } from "./mouth.js";
 import { turnEnd } from "./turnEnd.js";
 
-export const CHUNK = 640, RATE = 16_000;
+const CHUNK = 640, RATE = 16_000;
 const MS = CHUNK / (RATE / 1000);            // 40
 const SPEECH = 0.5, SILENCE = 0.35;          // how sure that it is speech, and that it stopped
 const PAUSE = 320, SHORTEST = 160;           // ms of quiet that end a stretch; ms of speech that make one

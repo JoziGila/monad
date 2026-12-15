@@ -99,7 +99,7 @@ function accessKeys(issuer, fetchImpl, now) {
 const b64 = (s) => Buffer.from(s, "base64url");
 
 /** The claims of an RS256 token signed by one of `keys`, unexpired; otherwise null. */
-export async function verifyJwt(token, keys, now = () => Date.now()) {
+async function verifyJwt(token, keys, now = () => Date.now()) {
   const parts = String(token).split(".");
   if (parts.length !== 3) return null;
   const [h, p, s] = parts;

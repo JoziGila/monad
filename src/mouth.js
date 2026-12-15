@@ -24,7 +24,7 @@ import ort from "onnxruntime-node";
 import sherpa from "sherpa-onnx-node";
 import { THINK } from "./voice.js";
 
-export const RATE = 24_000;
+const RATE = 24_000;
 const STEPS = 2, HEAT = 0.3, LONGEST = 500;      // refinement per piece, variety, pieces at most (40 s)
 const SOONEST = 6, RING = 3;                     // pieces before an end is believed; pieces after it, so the last word isn't cut
 const OPENING = "Good, I have that ready for you now.";
@@ -43,7 +43,7 @@ export const blank = (metadata, own = (name) => name.startsWith("state_")) => Ob
 const carry = (out) => Object.fromEntries(Object.entries(out).filter(([k]) => k.startsWith("out_state_")).map(([k, v]) => [k.slice(4), v]));
 
 /** Words to the model's pieces: the likeliest split, as its tokenizer was trained. */
-export function pieces(text, vocab, score) {
+function pieces(text, vocab, score) {
   const t = `▁${text.trim().replace(/\s+/g, "▁")}`, best = [{ cost: 0 }];
   for (let end = 1; end <= t.length; end++) {
     best[end] = { cost: best[end - 1].cost - 20, from: end - 1, id: 0 };
@@ -61,7 +61,7 @@ export function pieces(text, vocab, score) {
 export const loudness = (pcm) => { let sum = 0; for (const v of pcm) sum += v * v; return Math.sqrt(sum / pcm.length); };
 
 /** The model drops or garbles words without a capital and an end mark. */
-export function tidy(text) {
+function tidy(text) {
   const t = text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim().replace(/[,;:\s]+$/, "");
   return t && `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]["')]?$/.test(t) ? "" : "."}`;
 }

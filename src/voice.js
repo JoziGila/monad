@@ -80,7 +80,7 @@ export function heardOf(parts, ms) {
 }
 
 /** Where the last pause before sample `at` is: the quietest 20 ms of the second and a half before it. */
-export function quietBefore(pcm, at) {
+function quietBefore(pcm, at) {
   let best = 0, least = Infinity;
   for (let i = Math.max(0, Math.floor(at) - 36_000); i + 480 <= Math.min(at, pcm.length); i += 240) {
     let sum = 0;

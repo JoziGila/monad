@@ -52,7 +52,6 @@ COPY --from=office /out/bin/ /usr/local/bin/
 COPY --from=office /out/licenses/ /usr/share/licenses/
 COPY --from=search /opt/searxng /opt/searxng
 COPY src ./src
-COPY checks ./checks
 
 RUN useradd --uid 10001 --create-home --home-dir /home/monad monad \
  && mkdir -p /data && chown monad:monad /data

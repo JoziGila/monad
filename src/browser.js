@@ -18,15 +18,16 @@ export const PROBE_COOKIE = "monad_probe";
 export async function startBrowser({ url, log = () => {} }) {
   let chromium;
   try { ({ chromium } = require("playwright")); } catch { return null; }
-  let server;
+  let server, browser;
   try {
     server = await chromium.launchServer({ headless: true, args: ["--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage"] });
+    browser = await chromium.connect(server.wsEndpoint());
   } catch (e) {
+    await server?.close().catch(() => {});   // started but not reached: no Chromium left running
     log(`no headless Chromium (${e.message.split("\n")[0]}); the person's page proofs and pictures screens`);
     return null;
   }
   process.env.MONAD_BROWSER = server.wsEndpoint();
-  const browser = await chromium.connect(server.wsEndpoint());
   const secret = randomBytes(24).toString("hex");
   let context = null, page = null, size = null, dark = null;
 

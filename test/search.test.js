@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { startSearch } from "../src/search.js";
 import { until } from "./faux.js";
@@ -64,4 +65,28 @@ test("without SearXNG installed nothing starts", async () => {
     delete process.env.MONAD_SEARXNG;
     if (before) process.env.SEARXNG_URL = before;
   }
+});
+
+test("web reads a page with an impossible character, refuses a file that isn't text, and keeps a -word in a query", async () => {
+  const asked = [];
+  const site = createServer((req, res) => {
+    const u = new URL(req.url, "http://x");
+    if (u.pathname === "/search") { asked.push(u.searchParams.get("q")); res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ results: [] })); }
+    if (u.pathname === "/doc.pdf") { res.setHeader("content-type", "application/pdf"); return res.end("%PDF-1.7 binary"); }
+    res.setHeader("content-type", "text/html");
+    res.end(`<html><head><title>Tides</title></head><body><main><h1>Tide tables</h1><p>High water at 6:12 &#99999999; and low at noon, every day this week on the coast.</p></main></body></html>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => site.once("listening", r));
+  const at = `http://127.0.0.1:${site.address().port}`;
+  const cwd = mkdtempSync(join(tmpdir(), "web-"));
+  const env = { ...process.env, SEARXNG_URL: at };
+  try {
+    const page = await run(process.execPath, [web, "read", `${at}/tides`], { cwd, env });
+    assert.match(page.stdout, /High water at 6:12 &#99999999; and low/);
+    const pdf = await run(process.execPath, [web, "read", `${at}/doc.pdf`], { cwd, env }).catch((e) => e);
+    assert.match(pdf.stdout + pdf.stderr, /application\/pdf isn't text/);
+    assert.doesNotMatch(pdf.stdout, /%PDF/);
+    await run(process.execPath, [web, "search", "rust", "-lang", "go"], { cwd, env }).catch((e) => e);
+    assert.deepEqual(asked, ["rust -lang go"]);
+  } finally { site.close(); }
 });

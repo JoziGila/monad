@@ -2,7 +2,7 @@
 // web: the internet from the shell. Search (free, no key), read many pages at once as plain text, or open one
 // in a real browser. Every page read is also kept whole in log/web/, so it can be grepped later
 // instead of fetched again. This is a starting point: change it, or write your own next to it.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fromMonad, STANDIN } from "../hush.js";
@@ -31,14 +31,14 @@ const flags = {}, rest = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--js") flags.js = true;
-  else if (a.startsWith("-") && argv[i + 1] !== undefined) flags[a.replace(/^-+/, "")] = argv[++i];
+  else if ((a.startsWith("--") || a === "-n") && argv[i + 1] !== undefined) flags[a.replace(/^-+/, "")] = argv[++i];
   else rest.push(a);
 }
 
 // ---- html to text ---------------------------------------------------------------------------
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", euro: "€", pound: "£", copy: "©", middot: "·", times: "×" };
 const decode = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => {
-  if (e[0] === "#") { const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) ? String.fromCodePoint(n) : m; }
+  if (e[0] === "#") { const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n <= 0x10ffff ? String.fromCodePoint(n) : m; }
   return ENT[e.toLowerCase()] ?? m;
 });
 
@@ -97,7 +97,10 @@ async function fetchPage(url, js) {
   const res = await fetch(url, { headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5", "accept-language": "en,*;q=0.5" }, redirect: "follow", signal: AbortSignal.timeout(20000) });
   const type = res.headers.get("content-type") || "";
   const body = await res.text();
-  if (!/html/i.test(type)) return { url: res.url, title: "", text: body.trim(), status: res.status, type };
+  if (!/html/i.test(type)) {
+    if (type && !/^text\/|json|xml/i.test(type)) throw new Error(`${type} isn't text; save it with curl -o`);
+    return { url: res.url, title: "", text: body.trim(), status: res.status, type };
+  }
   const page = toText(body);
   if (needsJs(page.text) || res.status === 403 || res.status === 429) {
     try { const r = await render(url); const p2 = toText(r.html); if (p2.text.length > page.text.length) return { url: r.url, ...p2, via: "chromium" }; } catch {}

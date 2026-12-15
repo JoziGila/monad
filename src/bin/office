@@ -4,8 +4,7 @@
 // commands (info, cat, convert, commands --search) stay there for everything else.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 
 const HELP = `office new <file.xlsx|.pptx|.docx>          an empty file
 office apply <file> <batch.jsonl>          commands, one per line ({"command": id, "params": {...}} or id={json}),
@@ -34,19 +33,19 @@ function run(args) {
   }
 }
 
-const temp = mkdtempSync(join(tmpdir(), "office-"));
+const temp = mkdtempSync(join(dirname(resolve(file)), ".office-"));   // beside the file: a rename across disks (EXDEV) fails
 process.on("exit", () => rmSync(temp, { recursive: true, force: true }));   // fail() exits too, past any finally
 /** An engine's own output, without the lines about where it saved the temporary file. */
 const quiet = (text) => text.split("\n").filter((l) => !l.includes(temp)).join("\n");
 
 /** The batch as [id, params] pairs, from JSON lines or id={json} lines. */
 function commands(path) {
-  return readFileSync(path, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((line, i) => {
+  return readFileSync(path, "utf8").split("\n").map((l, i) => [l.trim(), i + 1]).filter(([l]) => l && !l.startsWith("#")).map(([line, n]) => {
     try {
-      if (line.startsWith("{")) { const c = JSON.parse(line); return [c.command, c.params ?? {}]; }
+      if (line.startsWith("{")) { const c = JSON.parse(line); if (typeof c.command !== "string") throw 0; return [c.command, c.params ?? {}]; }
       const m = /^([\w.-]+)(?:\s*=?\s*(\{.*\}))?$/.exec(line);
       return [m[1], m[2] ? JSON.parse(m[2]) : {}];
-    } catch { fail(`office: line ${i + 1} of ${path} isn't a command: ${line.slice(0, 120)}`); }
+    } catch { fail(`office: line ${n} of ${path} isn't a command: ${line.slice(0, 120)}`); }
   });
 }
 

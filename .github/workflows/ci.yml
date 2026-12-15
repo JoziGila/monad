@@ -29,7 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
-        if: github.event_name == 'push'
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
@@ -40,5 +39,10 @@ jobs:
           tags: |
             ${{ steps.name.outputs.image }}:main
             ${{ steps.name.outputs.image }}:sha-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The office engines and SearXNG take ~25 min from scratch and change only when their pins do.
+          # Main keeps every layer in the registry, which pull requests and later main builds both read
+          # (a gha cache written by a pull request is invisible to main), so a usual build takes minutes.
+          cache-from: |
+            type=registry,ref=${{ steps.name.outputs.image }}:buildcache
+            type=gha
+          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0}:buildcache,mode=max', steps.name.outputs.image) || 'type=gha,mode=max' }}

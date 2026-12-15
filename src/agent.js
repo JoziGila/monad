@@ -589,10 +589,10 @@ function freshCycle() {
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 /** The first heading of a screen, as plain text. */
-function heading(html = "") {
+export function heading(html = "") {
   const m = /<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/i.exec(html);
   return m?.[2].replace(/<[^>]*>/g, "").replace(/&(#\d+|[a-z]+);/gi, (all, e) =>
-    e[0] === "#" ? String.fromCodePoint(+e.slice(1)) : ENTITIES[e.toLowerCase()] ?? all).replace(/\s+/g, " ").trim().slice(0, 90) || "";
+    e[0] === "#" ? (+e.slice(1) <= 0x10ffff ? String.fromCodePoint(+e.slice(1)) : all) : ENTITIES[e.toLowerCase()] ?? all).replace(/\s+/g, " ").trim().slice(0, 90) || "";
 }
 
 /** One line of what this turn has cost so far (including cache hit rate when reported). */

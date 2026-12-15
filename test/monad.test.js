@@ -11,7 +11,7 @@ import { fillById, resolveScreenFile, createScreen } from "../src/screen.js";
 import { openWorld } from "../src/world.js";
 import { iconSvg, iconProblems } from "../src/icons.js";
 import { startMonad } from "../src/monad.js";
-import { helpersIn, scriptLimit } from "../src/agent.js";
+import { heading, helpersIn, scriptLimit } from "../src/agent.js";
 import { noteSteps, stepsFile } from "../src/steps.js";
 import { standIns } from "../src/hush.js";
 import { fauxRuntime, fauxAssistantMessage, fauxToolCall, lastInput } from "./faux.js";
@@ -269,6 +269,17 @@ e2e("a table whose filter hides every row is reported empty", async () => {
   const range = await page.evaluate(() => bikes.rows.map((r) => r.Range));
   assert.deepEqual(range, [65, null, 90], "a gap doesn't turn the column into text");
   assert.equal(await page.evaluate(() => bikes.querySelector("th").dataset.sort), "text", "a digit inside a name isn't a number");
+});
+
+e2e("a page message that fails is a notice, never the end of Monad", async () => {
+  const { WebSocket } = await import("ws");
+  const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
+  await new Promise((r, j) => { ws.on("open", r); ws.on("error", j); });
+  ws.send(JSON.stringify({ type: "event", action: 1 }));
+  await new Promise((r) => setTimeout(r, 200));
+  ws.close();
+  assert.equal((await fetch(`${app.url}/healthz`)).status, 200, "still up");
+  assert.equal(heading("<h1>Mail &#99999999; &amp; more</h1>"), "Mail &#99999999; & more", "a code point past Unicode is left as written");
 });
 
 e2e("a turn with no words and no present is nudged once", async () => {

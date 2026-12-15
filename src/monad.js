@@ -173,7 +173,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   }
   const onSound = (pcm, page) => { if (voice?.page === page) voice.talk.mic(pcm); };
 
-  const onPage = async (msg, page) => {
+  async function handle(msg, page) {
     switch (msg.type) {
       case "hello":
         page.send(JSON.stringify({ type: "state", state, wake }));
@@ -206,7 +206,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         break;
       }
       case "event": {
-        if (!msg.action) return;
+        if (typeof msg.action !== "string" || !msg.action) return;
         if (msg.action.startsWith("monad.")) { setState("idle", agent.wake); connect.event(msg); break; }
         const back = msg.deliver === "later" ? undefined : lookingBack(page);
         if (back) page.scrub = undefined;   // acting on an earlier screen brings it back: the next one lands on their page
@@ -258,7 +258,9 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         break;
       }
     }
-  };
+  }
+  // a message that fails is a notice on their screen, never an unhandled rejection that ends Monad
+  const onPage = (msg, page) => handle(msg, page).catch((e) => notice({ level: "error", text: e.message }));
 
   let browser = null;
   const server = createServer({ src, world, screen, onPage, onSound, lock, probeSecret: () => browser?.secret });

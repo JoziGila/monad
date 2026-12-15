@@ -117,7 +117,7 @@
 +			} };
 +			resting.set(piSessionId, entry);
 +		};
-+		queryCtx.rest = rest;
++		queryCtx.rest = piSessionId == null ? null : rest;   // with nowhere to rest, a finished query ends as before
  		const onAbort = () => {
  			if (wasAborted || queryCtx.discarded) return;
 +			// Cut off mid-answer: stop the answer, keep the process.

@@ -1,5 +1,6 @@
 // One HTTP server: the page runtime, the living world's ui/, Lucide icons, vendor bundles and one
-// WebSocket, behind the lock (src/lock.js). /healthz is the one open route, and it says only "ok".
+// WebSocket, behind the lock (src/lock.js). /healthz is open and says only "ok";
+// the token doors (/keys, /helper, /proof) skip the lock for this machine's own programs.
 
 import { keyHosts, passOn, TOKEN_HEADER } from "./hush.js";
 import http from "node:http";

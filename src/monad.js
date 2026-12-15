@@ -64,6 +64,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
   const screen = createScreen(world);
   const aloud = journal(world.path("log", "voice.jsonl"));
   let voice = null;                   // { page, talk }: the conversation going on, if any
+  let opening = null;                 // { page }: the one being opened; a later tap, "off" or leaving cancels it
 
   let state = "idle", wake = null, missed = false, idle = [];
   const setState = (next, nextWake = null) => {
@@ -151,20 +152,22 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     const s = page.scrub !== undefined && agent.screens()[page.scrub];
     return s ? { v: s.v, file: s.file, at: s.at } : undefined;
   };
-  // what they changed on the page, in a line, told only when it changed since they last wrote
   const connected = async () => !screen.overlaid && (await connect.ready());   // a model to talk to, and no sign-in on their screen
+  // what they changed on the page, in a line, told only when it changed since they last wrote
   const pageLine = (set) => set && typeof set === "object" && Object.keys(set).length
     ? Object.entries(set).slice(0, 24).map(([k, v]) => `${String(k).slice(0, 60)}: ${Array.isArray(v) ? v.join(", ") : String(v)}`.slice(0, 240)).join("; ")
     : "";
 
   // Voice: one conversation at a time, with the page whose mic was pressed last.
   async function openVoice(page) {
-    voice?.talk.close();
+    const mine = opening = { page };
     const send = (m) => page.send(Buffer.isBuffer(m) ? m : JSON.stringify(m));
-    if (!(await connected())) return send({ type: "voice", state: "off", reason: "Connect a model first." });
+    if (!(await connected())) return opening === mine && (opening = null, send({ type: "voice", state: "off", reason: "Connect a model first." }));
     try {
       const { openSound } = await import("./sound.js");
-      const mine = { page };
+      if (opening !== mine) return;
+      opening = null;
+      voice?.talk.close();
       mine.talk = converse({
         mind: { hear: (words) => agent.hear(words), helpers: () => agent.helpers() }, openSound, send, log: aloud.log,
         names: () => [...new Set(`Monad ${plain(screen.html)}`.match(/(?<![.!?]\s|^)\b\p{Lu}\p{Ll}{2,}\b/gmu) ?? [])].slice(0, 60),
@@ -188,7 +191,7 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         const back = lookingBack(page);
         if (back) backToLive(page);
         if (text === "/connect" || text === "/model") { connect.open(); break; }
-        const about = msg.about?.label ? { id: msg.about.id, label: String(msg.about.label).slice(0, 80) } : undefined;
+        const about = msg.about?.label ? { id: msg.about.id ? String(msg.about.id).slice(0, 80) : undefined, label: String(msg.about.label).slice(0, 80) } : undefined;
         screen.broadcast({ type: "said", text });
         const line = pageLine(msg.page), fresh = line && line !== page.told;
         page.told = line;
@@ -222,11 +225,13 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
         break;
       case "voice":          // { on } opens or ends a conversation; { reply, played, gaps } is how much was heard, and the ms it stuttered
         if (msg.on === true) openVoice(page);
+        else if (msg.on === false && opening?.page === page) opening = null;
         else if (voice?.page !== page) break;
         else if (msg.on === false) voice.talk.close();
         else if (Number.isInteger(msg.reply)) voice.talk.played(msg.reply, Math.max(0, Number(msg.played) || 0), Number(msg.gaps) || 0);
         break;
       case "gone":           // the page left
+        if (opening?.page === page) opening = null;
         if (voice?.page === page) voice.talk.close();
         break;
       case "stop":
@@ -296,6 +301,8 @@ export async function startMonad({ dir, host = "127.0.0.1", port, model, thinkin
     drain: (ms) => new Promise((r) => { const t = setTimeout(r, ms); whenIdle(() => { clearTimeout(t); r(); }); }),
     async close() {
       for (const t of timers.values()) clearTimeout(t);
+      clearTimeout(kindTimer);
+      opening = null;
       watcher.close();
       voice?.talk.close();
       await agent.dispose();

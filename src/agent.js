@@ -31,7 +31,7 @@ const GUIDE_CHARS = 16_000; // of one MCP server's own instructions in the promp
 const SCRIPT_TOKENS = 25_000; // a codemode script's output kept whole, unless it says otherwise: a guide page arrives uncut
 // beside each spoken line, where it weighs most: speech is heard only once it is written, so a
 // screen drawn first is silence they wait through (3-4 s at "what is the capital of Albania?")
-const SPOKEN = "Said aloud: say your answer first, a short sentence, before any tool; the screen after.";
+const SPOKEN = "Said aloud: if you answer, say it first, a short sentence, before any tool; the screen after.";
 const INBOX_CHARS = 4000;  // of one inbox file told to the mind
 
 // Each MCP server's own instructions, whole. pi names a server by their first line only, and the

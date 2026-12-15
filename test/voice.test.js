@@ -114,6 +114,24 @@ test("talking over it stops it, and the next words say how much was heard", asyn
   t.talk.close();
 });
 
+test("words said while it is still answering are told as said before its new words: a \"continue\" is never a yes to a question they never heard", async () => {
+  const t = talk(async function* (words) {
+    if (/Continue\.$/.test(words)) { yield "Going on."; return; }
+    if (/All right\.$/.test(words)) { await pause(300); yield "Want me to look into it? "; return; }
+    yield "The tool is crashing. ";
+  });
+  t.say("Can you work on two things?");
+  await until("the answer", () => t.spoken.includes("The tool is crashing."));
+  t.over(); await pause(50);
+  t.say("All right.");
+  await pause(50);
+  t.say("Continue.");   // said before "Want me to look into it?" was written
+  await until("the third turn", () => t.told[2]);
+  assert.match(t.told[2], /^\(Said while you were still answering\. The last they had heard from you: "…The tool is crashing\."\. Nothing you wrote after it\.\)\nContinue\.$/);
+  assert.doesNotMatch(t.told[1], /Said while you were still answering/, "words after a quiet, finished answer are plain");
+  t.talk.close();
+});
+
 /** The sound the page got for a reply: which sentence each sample is from. */
 const heardSound = (t, id) => t.sent.filter((m) => Buffer.isBuffer(m) && m.readUInt32LE(0) === id).map((m) => [m.readInt16LE(4), (m.length - 4) / 48]);
 

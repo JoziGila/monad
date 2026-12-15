@@ -103,6 +103,7 @@ function quietBefore(pcm, at) {
 export function converse({ mind, openSound, send, log, names = () => [], ended, clock = Date.now }) {
   let reply = null, count = 0, over = false, live = false, asking = null;
   let making = false, lastSound = clock(), lastWords = clock(), lastSaid = clock(), held = null, unfinished = 0, soundAt = 0;
+  let lastHeard = "";                      // its words they last heard: what words said while it still answers are an answer to
   const news = [], muted = new Set();      // news: told to Monad at the next quiet moment; muted: speech nobody will hear
   const told = new Map();                  // helper's name → { steps told, times told }
   let lastStill = 0;                       // when steps were last told
@@ -163,7 +164,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   /** The log keeps what was heard of a reply. */
   function close(r) {
     const { text, all } = heardOf(r.parts, r.from), said = text.slice(r.logged).trim();
-    if (said) log({ type: "spoken", who: "monad", text: said, cut: all ? undefined : true });
+    if (said) { log({ type: "spoken", who: "monad", text: said, cut: all ? undefined : true }); lastHeard = text; }
     r.logged = Math.max(r.logged, text.length);
   }
 
@@ -171,6 +172,9 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
   async function turn(words = "", took) {
     hold();
     let lead = "";
+    // said while it is still answering: they haven't heard what it writes now, so these words answer
+    // the last they did hear, never a question it is only now asking
+    const early = took && asking && lastHeard ? `(Said while you were still answering. The last they had heard from you: "…${lastHeard.slice(-160)}". Nothing you wrote after it.)` : "";
     const ask = asking = { took, asked: clock() };
     await held?.heard;
     if (asking !== ask) return;
@@ -185,7 +189,7 @@ export function converse({ mind, openSound, send, log, names = () => [], ended, 
     const cut = !!lead, waited = news.splice(0);
     // the cut first, then their words, then news that waited: answered in that order
     if (took && waited.length) waited.unshift("(Answer them first. Then, in a sentence, this news:)");
-    const message = took ? [lead, words, ...waited] : [lead, ...waited, words];
+    const message = took ? [lead, early, words, ...waited] : [lead, ...waited, words];
     status();
     let timer;
     const filling = took && setTimeout(() => think(ask), THINKING);

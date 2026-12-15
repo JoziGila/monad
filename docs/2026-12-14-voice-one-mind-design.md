@@ -35,7 +35,7 @@ One mind hears and speaks. Ears and mouth stay in their own child process (`src/
 - Gains: one context (no handoff loss between voice and mind), ~300 lines deleted, no Sonnet
   session to keep warm.
 - Cost: the first word now comes from the main model with the whole conversation in context.
-  Today's Sonnet voice begins in 1.0–1.7 s (measured, 2026-12-13); the one mind is unmeasured.
+  The Sonnet voice began in 1.0–1.7 s (measured, 2026-12-13).
 - Guard: measure `begun` (model's first token) in the voice journal over one real session.
   Measured (12 turns, Opus through the bridge): 1.1–4.3 s to the first word, and thinking `off`
   was no faster. The slow turns drew a screen before saying anything. So instead: each spoken line
@@ -113,8 +113,9 @@ on the wire.
 `mouth.say(text, { signal, after, made }) → async iterable of 24 kHz Float32 pieces` is already the
 seam. A second engine (ElevenLabs Flash v2.5, word-by-word streaming input, ~0.2 s to first sound,
 best voices) would be a sibling file chosen by `ELEVENLABS_API_KEY` in the keys env, with Pocket as
-the fallback. That would send every reply's text to a third party. **Not in this PR.** Decide after
-the one-mind voice is measured.
+the fallback. That would send every reply's text to a third party. **Not in this PR.** Measured
+end to end (`experiments/voice-e2e.mjs`, 4 spoken questions): first sound 1.4–1.6 s after they
+stop, a "Hmm." first on the slowest; that is the bar a cloud engine has to beat.
 
 ### 6. Bugs in PR #25 — **fixed on `voice-one-mind`, each with a regression test**
 
